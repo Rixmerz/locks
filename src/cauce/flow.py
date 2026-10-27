@@ -239,6 +239,7 @@ def queued_options(task: dict, defaults: Options) -> Options:
     return Options(
         max_attempts=int(raw.get("max_attempts", defaults.max_attempts)),
         verify=raw.get("verify", defaults.verify),
+        verify_fast=raw.get("verify_fast", defaults.verify_fast),
         kind=raw.get("kind", defaults.kind),
         start=Cell.parse(raw["start"]) if raw.get("start") else defaults.start,
         allow_approval=bool(raw.get("allow_approval", defaults.allow_approval)),

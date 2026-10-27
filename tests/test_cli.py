@@ -1425,6 +1425,32 @@ def test_tasks_lists_every_project_with_all_and_points_there_from_an_empty_one(c
     assert any(" web " in row and "web work" in row for row in rows)
 
 
+def test_a_quick_check_given_to_queue_add_and_run_detach_is_kept_with_the_task(capsys, git_repo, monkeypatch):
+    from cauce import flow
+
+    monkeypatch.setattr(dispatch, "kick", lambda cwd, key, env: "A worker takes it.")
+    fast = "npx eslint {files} && npx jest --findRelatedTests {files} --coverage=false"
+    assert cli.main(["queue", "add", "fix the totals", "--repo", str(git_repo), "--verify", "npm test",
+                     "--verify-fast", fast]) == 0
+    assert cli.main(["run", "fix the rounding", "--repo", str(git_repo), "--detach", "--verify", "npm test",
+                     "--verify-fast", fast]) == 0
+    capsys.readouterr()
+    store = Store.open()
+    tasks = store.list_tasks(status=["queued"])
+    store.close()
+    assert len(tasks) == 2
+    for task in tasks:
+        assert json.loads(task["options"])["verify_fast"] == fast
+        # what the dispatcher starts the task with
+        assert flow.queued_options(task, orchestrate.Options()).verify_fast == fast
+    # a task queued without one stores none: cauce derives it when the run starts
+    assert cli.main(["queue", "add", "plain", "--repo", str(git_repo), "--verify", "npm test"]) == 0
+    store = Store.open()
+    (plain,) = [t for t in store.list_tasks(status=["queued"]) if t["title"] == "plain"]
+    store.close()
+    assert "verify_fast" not in json.loads(plain["options"])
+
+
 def test_run_detach_queues_the_task_and_starts_its_lane(capsys, git_repo, monkeypatch):
     kicked = []
     monkeypatch.setattr(dispatch, "kick", lambda cwd, key, env: kicked.append((str(cwd), key)) or "A worker takes it.")

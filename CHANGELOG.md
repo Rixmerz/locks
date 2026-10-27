@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A two-level check: `--verify-fast`.** A worker used to re-run the whole `--verify` between
+  edits, and so did cauce on every claimed pass; on an Angular repository that was minutes each
+  time (task #2055 spent over 13 minutes mostly doing it). Now there is a quick check scoped to
+  the diff beside the full one:
+  - **`--verify-fast "<cmd>"`** on `cauce run`, `cauce queue add` and `cauce workflow run`.
+    `{files}` is the files changed against the task's base (space-separated, shell-quoted, deleted
+    ones left out) and `{base}` the base ref. Example: `npx eslint {files} && npx jest
+    --findRelatedTests {files} --coverage=false`.
+  - **Derived when not given**, and only when the repository's files make it safe: ESLint on the
+    changed lintable files (configured and installed), Jest `--findRelatedTests {files}
+    --coverage=false`, Vitest `related {files} --run --coverage.enabled=false` (called directly even
+    when the script is `ng test`), pytest on the changed tests and the tests that import a changed
+    module, ruff on the changed `.py` files. A tool that is not installed is never run (`npx` would
+    download it), and Jest and Vitest together with no script naming one leave none. A task with no
+    `--verify` has no quick check.
+  - **Used between edits and before the full check.** The worker's brief tells it to run the quick
+    check, never the full one. cauce runs it on a claimed pass before the full check and sends the work
+    back as a code bug only for a failure it can read that is not there at the base too; a timeout, a
+    tool that did not run, output it cannot read, no test near the change, or the same failure twice
+    leave the claim to the full check.
+  - **A quick pass never counts.** The full `--verify` still runs, once, and alone passes or fails the
+    task; coverage thresholds stay in it. An empty diff skips the quick check.
+  - **The ending says which one ran and how long it took** beside the full check (`quick check
+    (derived: eslint + jest) passed in 4s; the full check, run once, took 3m 12s`), on the report, the
+    verdict card and the `check_fast` event.
+
 ## [0.55.0] - 2026-10-27
 
 ### Added

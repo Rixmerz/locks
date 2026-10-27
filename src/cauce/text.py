@@ -48,6 +48,16 @@ _WORD_REACH = 0.5
 _OPENERS = {"[": "]", "(": ")"}
 
 
+def span(seconds: float) -> str:
+    """How long something took, for a person: `4s`, `3m 12s`, `1h 05m`."""
+    whole = round(seconds)
+    if whole < 60:
+        return f"{whole}s"
+    if whole < 3600:
+        return f"{whole // 60}m {whole % 60:02d}s"
+    return f"{whole // 3600}h {whole % 3600 // 60:02d}m"
+
+
 def clip(text: str, limit: int, *, one_line: bool = False) -> str:
     """`text` in at most `limit` characters, cut where a reader expects it: after a
     sentence that ends close to the limit, else at a word boundary, never inside a

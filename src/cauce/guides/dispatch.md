@@ -28,6 +28,24 @@ it needs of those. Add `--verify` whenever the repository has a command that pro
 worker's own claim of success is not evidence, and cauce runs the check
 itself, so it needs no permission. The report says what the task cost;
 nothing limits it for money: its room is its turns.
+
+When the check is slow (a full suite, an Angular build), add a quick one beside it:
+`--verify-fast "<cmd>"`, scoped to the diff. `{files}` is the files the task changed
+against its base (space-separated, shell-quoted, deleted ones left out) and `{base}` the
+base ref: `--verify-fast 'npx eslint {files} && npx jest --findRelatedTests {files}
+--coverage=false'`. The worker is told to run it between edits instead of the full
+`--verify`, and cauce runs it itself on a claimed pass before the full check: a red one
+goes back to the worker in seconds, with its output. It never decides anything: a quick
+pass only lets the full `--verify` run, once, and that alone passes or fails the task;
+coverage thresholds belong to the full check. An empty diff skips it. Left out, cauce
+derives one only when the repository's files make it safe: ESLint on the changed lintable
+files (configured and installed), Jest `--findRelatedTests`, Vitest `related` (called
+directly, even when the script is `ng test`), pytest on the changed tests and the tests
+that import a changed module, ruff on the changed `.py` files. When it cannot tell (Jest
+and Vitest both with no script naming one, a tool not installed) there is none. A task
+with no `--verify` has no quick check either. The ending says which one ran and how long
+it took beside the full check. `cauce queue add` and `cauce workflow run` take
+`--verify-fast` too.
 Pass `--kind` with the kind you read the request as, one of `explore`,
 `review-routine`, `review-critical`, `plan`, `docs`, `test`, `ui`, `refactor`,
 `implement`, `feature`, `debug-repro`, `debug-unclear` (`cauce run --help`

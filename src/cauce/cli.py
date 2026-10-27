@@ -19,6 +19,7 @@ from cauce import (
     after,
     capabilities,
     capacity,
+    ci,
     config,
     dispatch,
     flow,
@@ -179,6 +180,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         allow_approval=args.allow_approval,
         isolate=not args.no_isolate,
         verify=args.verify,
+        verify_fast=args.verify_fast,
         launch_dir=Path(args.launch_dir) if args.launch_dir else None,
         max_turns=args.max_turns,
         use_model_classifier=not args.no_model,
@@ -762,7 +764,7 @@ def cmd_pr(args: argparse.Namespace) -> int:
 
 
 #: What a piece keeps of the options of the task it splits: never its hold, start, turns or surfaces.
-_SPLIT_KEEPS = ("verify", "kind", "allow_tools", "add_dirs", "services", "livespec", "role", "carry")
+_SPLIT_KEEPS = ("verify", "verify_fast", "kind", "allow_tools", "add_dirs", "services", "livespec", "role", "carry")
 
 
 def cmd_split(args: argparse.Namespace) -> int:
@@ -1513,8 +1515,8 @@ def cmd_queue(args: argparse.Namespace) -> int:
             if (split := _split_first(args, args.text)) is not None:
                 return split
             where = Path(args.repo or os.getcwd()).resolve()
-            options = {k: v for k, v in {"verify": args.verify, "kind": args.kind,
-                                         "start": args.start, "allow_tools": args.allow,
+            options = {k: v for k, v in {"verify": args.verify, "verify_fast": args.verify_fast,
+                                         "kind": args.kind, "start": args.start, "allow_tools": args.allow,
                                          "surfaces": list(_surfaces(args.surface)) or None,
                                          "carry": args.carry or None,
                                          "add_dirs": [str(Path(d).expanduser().resolve()) for d in args.add_dir]
@@ -2482,6 +2484,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help="turns per attempt (default: 30; a feature, 60); raised once, then again while "
                             "the work moves")
         p.add_argument("--verify", help="command whose exit code decides a claimed pass")
+        p.add_argument("--verify-fast", metavar="CMD", help=ci.VERIFY_FAST_HELP)
         p.add_argument("--kind", type=_kind, metavar="KIND",
                        help=f"skip classification: {', '.join(KINDS)}")
         p.add_argument("--start", help="pin the first cell, e.g. sonnet/high", type=_cell)
@@ -2567,6 +2570,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("text")
     p.add_argument("--repo")
     p.add_argument("--verify")
+    p.add_argument("--verify-fast", metavar="CMD", help=ci.VERIFY_FAST_HELP)
     p.add_argument("--kind", type=_kind, metavar="KIND")
     p.add_argument("--start", type=_cell)
     p.add_argument("--allow", action="append", metavar="RULE", help=ALLOW_HELP)

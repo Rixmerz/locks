@@ -1188,6 +1188,8 @@ def _queue_step(store: Store, run: Mapping[str, Any], defn: Mapping[str, Any], s
         if step.get("trunk") else None
     opts = {k: v for k, v in {
         "kind": step.get("kind"), "verify": step_check(step, options, inputs), "start": step.get("start"),
+        # The run's quick check goes with every step: orchestrate uses it only where a full check runs.
+        "verify_fast": options.get("verify_fast"),
         # The files the change it reads touches: capabilities about them join it.
         "touches": touches or None,
         # A step with no kind is classified when it runs: the run's check goes with it, for

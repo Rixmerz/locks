@@ -100,6 +100,14 @@ created the routes" is never the only word on it. A worker refused the command
 that would check its work, that wrote something and did not call it a failure,
 passes only if `--verify` passes in its place.
 
+**Two levels of check.** `--verify` is the slow, whole check, and it alone decides.
+`--verify-fast "<cmd>"` is a quick one scoped to the diff (`{files}`: the files changed
+against the task's base, shell-quoted; `{base}`): the worker runs it between edits, and
+cauce runs it before the full check on a claimed pass, so a red work goes back in seconds
+instead of after minutes. Without it cauce derives one only when the repository's files
+make it safe (ESLint, Jest, Vitest, pytest, ruff), else there is none. A quick pass never
+passes a task, and the ending says which one ran and how long it took beside the full check.
+
 ### Where a task starts
 
 The first cell of its ladder, one rung up when the classifier calls it high

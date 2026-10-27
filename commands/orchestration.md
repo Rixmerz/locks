@@ -51,7 +51,10 @@ that run in rounds), `notes` (and compacting), `memory`, `relay`.
    `--verify` is the repository's own check, the same command its CI runs
    (`npm test`, `npm run lint`), never the tool behind it: a runner called
    directly skips what the script adds (coverage thresholds, a config), and
-   the plan warns when it does. A worker's own claim of success is not
+   the plan warns when it does. When that check is slow, `--verify-fast "<cmd>"`
+   (`{files}` is the files changed, `{base}` the base ref) is a quick one the worker
+   runs between edits; it never decides, and cauce derives one when it can do it
+   safely (`cauce guide dispatch`). A worker's own claim of success is not
    evidence. Write the task in full: the worker gets the person's words, none
    of your reasoning. Run it in the background when it may take a while and
    read `task #N started` before saying it runs; never pipe it through `tail`

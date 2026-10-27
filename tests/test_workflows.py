@@ -797,6 +797,19 @@ def test_a_kindless_step_carries_the_run_check_and_the_dry_run_says_so(git_repo,
     assert capsys.readouterr().out.splitlines() == ["no workflow run here; `cauce workflow list` shows what can run"]
 
 
+def test_a_workflows_quick_check_reaches_every_step_task_beside_the_runs_check(git_repo, store: Store, kicks,
+                                                                                  monkeypatch):
+    monkeypatch.chdir(git_repo)
+    _save({"name": "plain", "inputs": ["goal"], "steps": [{"id": "do", "prompt": "{goal}", "kind": "implement"}]},
+          git_repo)
+    fast = "npx eslint {files}"
+    assert cli.main(["workflow", "run", "plain", "the export", "--verify", "npm test", "--verify-fast", fast]) == 0
+    (task,) = store.run_tasks(store.list_runs()[0]["id"])
+    options = json.loads(task["options"])
+    assert options["verify"] == "npm test"
+    assert options["verify_fast"] == fast
+
+
 def test_the_line_of_a_run_names_the_step_that_waits_on_the_person():
     from cauce import workflow_cli
 

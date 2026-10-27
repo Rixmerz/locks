@@ -40,7 +40,7 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `src/cauce/roles/`, `src/cauce/skills/` | the bundled team and the skills it carries; every vendored skill keeps its license, and `skills/README.md` credits it and lists what cauce changed |
 | `src/cauce/adapters/` | neighbours the core *adopts*: read their data, brief, route and assess with it. `livespec.py` is the first; `engram.py` reads the team's engram memory over its server and writes to it only opt-in |
 | `src/cauce/config.py` | cauce's settings (`livespec`, `parallel`, `autowork`, `names`, `notes`, `scribe`, `prune`, `plugins`, `verifier`, `race`, `route`, `primer`, `trunk`, `overlap`, `late_verifier`, `specs`, `tracer`, `habit_review`, `habit_auto`, `role_trials`, `engram`, `engram_write`, `delegate`, all on/off; `compact`, a word; `max_parallel`, `auto` or a number), copied from plugin options by SessionStart |
-| `src/cauce/ci.py` | what a repository's own checks run, read from its files: the scripts a command names (package.json, deno.json), whether its tests drive a headless browser, and its CI's jobs (`.github/workflows/*.yml`, a line reader, no YAML dependency) with the services and env each sets, and the jobs a person quieted per repository |
+| `src/cauce/ci.py` | what a repository's own checks run, read from its files: the scripts a command names (package.json, deno.json), whether its tests drive a headless browser, and its CI's jobs (`.github/workflows/*.yml`, a line reader, no YAML dependency) with the services and env each sets, and the jobs a person quieted per repository; the quick check (`ci.quick`: the person's `--verify-fast` or one derived from those files, `{files}` and `{base}` filled in) |
 | `src/cauce/orchestrate.py` | the loop: plan, attempt, verify, move, remember |
 | `src/cauce/signature.py` | the tool-call signature and the append-only log the PostToolUse fast path writes; imports nothing heavy |
 | `src/cauce/habits.py` | mining sequences per repository (and the ones several repositories share), recipes for the brief, and approval-gated habit hooks |
@@ -323,6 +323,18 @@ yields the default kind, not a guess.
   that disagree are the flake still there, never the one-rerun pass and never excused by the
   base; every run failing the same tests is one steady failure, compared with the base as any
   is. The plan says so and the verdict card keeps the runs.
+- A check has two levels (`ci.quick`, `orchestrate.QuickGate`). The quick one is scoped to the diff
+  (`{files}`: the files changed against the task's base, shell-quoted, deleted ones left out; `{base}`),
+  from the person's `--verify-fast` or derived from the repository only when its files make it safe
+  (`ci.derive`: ESLint configured and installed, Jest or Vitest installed and unambiguous, pytest and ruff
+  declared; a JS tool that is not installed is never run, since `npx` would download it), else none; it
+  exists only beside a full check. A writing worker's brief tells it to run it between edits, in place of
+  the `ci.related` advice. cauce runs it itself on a claimed pass before the full check and sends the work
+  back (`code_bug`) only for a failure it can read that is not there at the base too; a timeout, a tool
+  that did not run, output it cannot read, no test near the change or the same failure twice leave the
+  claim to the full check. A quick pass never passes anything and never skips the full check, which runs
+  once and alone decides; coverage thresholds are the full check's. It is recorded as a `check_fast` event
+  and on the verdict card (`quick`), and the ending says which ran and how long it took beside the full one.
 - A writing worker's brief names the command that runs only the tests near its change
   (`ci.related`: jest, vitest, pytest), to run as it goes; the full check runs at the end, by
   cauce, and the worker is told not to run it before it reports (`bench/speed/handoff.py`).

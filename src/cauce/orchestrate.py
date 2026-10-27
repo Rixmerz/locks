@@ -51,6 +51,7 @@ from cauce import (
     notes,
     plugins,
     project,
+    pyenv,
     racing,
     repo,
     revisions,
@@ -3006,10 +3007,16 @@ def _equip(selection: caps.Selection, the_plan: Plan, repo_dir: Path, workdir: P
 
 
 def _run_check(command: str, workdir: Path) -> tuple[int | None, str]:
-    """The repository's own check: (exit code, or None on a timeout; its whole output)."""
+    """The repository's own check: (exit code, or None on a timeout; its whole output). A Python
+    program it names that does not resolve in a worktree with no environment is made first
+    (`pyenv.ensure`) instead of blocking the task on a 127; its virtualenv leads the PATH."""
+    env = {**os.environ, **runtime.env_for(workdir)}
+    if (made := pyenv.ensure(command, workdir, env)) is not None:
+        print(f"cauce: {made.text()}", file=sys.stderr)
+    env["PATH"] = pyenv.path_for(workdir, env.get("PATH"))
     try:
         proc = subprocess.run(command, shell=True, cwd=str(workdir), capture_output=True, text=True,  # noqa: S602
-                              timeout=VERIFY_TIMEOUT_S, check=False, env={**os.environ, **runtime.env_for(workdir)})
+                              timeout=VERIFY_TIMEOUT_S, check=False, env=env)
     except subprocess.TimeoutExpired:
         return None, ""
     return proc.returncode, (proc.stdout + proc.stderr).strip()

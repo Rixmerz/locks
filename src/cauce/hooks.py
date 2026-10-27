@@ -217,7 +217,8 @@ def _older_installs(root: Path, env: Mapping[str, str]) -> str | None:
     names = ", ".join(".".join(map(str, v)) for v, _ in older)
     return (f"cauce: older cauce installs remain in Claude Code's plugin cache ({names}), beside {__version__}; after "
             "a compaction a hook can run from one of them, with that version's code and text. Tell the person once; "
-            "removing them is theirs: " + " ".join(f"rm -rf {shlex.quote(f)}" for f in key))
+            "removing them is theirs: `cauce doctor --fix` moves them aside (undoably), or "
+            + " ".join(f"rm -rf {shlex.quote(f)}" for f in key))
 
 
 def _newer_plugin(root: Path, session_id: str, env: Mapping[str, str]) -> str | None:

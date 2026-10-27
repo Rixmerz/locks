@@ -1691,17 +1691,39 @@ def cmd_stats(args: argparse.Namespace) -> int:
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
-    """States the store should never hold, read, never written: 1 when something is broken now."""
-    from cauce import doctor
+    """States the store should never hold and faults of the environment tasks run in: 1 when
+    something is broken now. `--fix` runs the safe, reversible corrections, says what each did,
+    and reads again: what is still broken after it is what the exit code answers for."""
+    from cauce import doctor, environment
 
-    key = repo.key(Path(args.repo).resolve()) if args.repo else None
-    store = Store.open()
-    try:
-        found = doctor.check(store, repo=key, days=args.days)
-    finally:
-        store.close()
-    print(json.dumps([f.data() for f in found], indent=2) if args.json else doctor.text(found))
-    return 1 if any(f.severity == doctor.BROKEN for f in found) else 0
+    directory = Path(args.repo).resolve() if args.repo else Path.cwd()
+    key = repo.key(directory) if args.repo else None
+    top = repo.toplevel(directory)
+
+    def gather(probe: bool) -> list:
+        store = Store.open()
+        try:
+            found = doctor.check(store, repo=key, days=args.days)
+            found += environment.check(store, repo_dir=top, repo_key=key, days=args.days, probe_tests=probe)
+        finally:
+            store.close()
+        return sorted(found, key=lambda f: ((doctor.BROKEN, doctor.SUSPECT, doctor.FIXED).index(f.severity), f.rule,
+                                            f.task_id or 0))
+
+    found = gather(args.probe_tests)
+    done = doctor.apply(found) if args.fix else []
+    after = gather(False) if done else found
+    if args.json:
+        print(json.dumps({"findings": [f.data() for f in found], "fixed": done, "after": [f.data() for f in after]}
+                         if args.fix else [f.data() for f in found], indent=2))
+    else:
+        print(doctor.text(found))
+        if args.fix:
+            print("\n".join(["fixed:", *(f"  {line}" for line in done)] if done else
+                             ["nothing to fix: no finding carries a safe, reversible correction"]))
+            if done:
+                print("after the fix:\n" + doctor.text(after))
+    return 1 if any(f.severity == doctor.BROKEN for f in after) else 0
 
 
 def cmd_evolution(args: argparse.Namespace) -> int:
@@ -2636,11 +2658,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--csv", action="store_true", help="with --runs: CSV, for a spreadsheet")
     p.add_argument("--expensive", action="store_true", help="the runs that cost the most for their kind, and why")
     p.set_defaults(func=cmd_stats)
-    p = sub.add_parser("doctor", help="states the store should never hold: work stuck now (broken) and what went "
-                       "wrong over the last days (suspect); exits 1 when something is broken")
+    p = sub.add_parser("doctor", help="states the store should never hold (work stuck now: broken; what went wrong "
+                       "over the last days: suspect) and faults of the environment tasks run in; exits 1 when "
+                       "something is broken")
     p.add_argument("--days", type=int, default=2, help="how far back the suspect rules read (0: everything)")
     p.add_argument("--repo", help="only this repository (default: every one)")
-    p.add_argument("--json", action="store_true", help="the findings as JSON")
+    p.add_argument("--json", action="store_true", help="the findings as JSON (with --fix: also what it did)")
+    p.add_argument("--fix", action="store_true",
+                   help="run the safe, reversible corrections (a Python environment where a check finds none, old "
+                        "plugin installs moved aside, a `cauce link` shim, a stale livespec index refreshed) and say "
+                        "what each did")
+    p.add_argument("--probe-tests", action="store_true",
+                   help="run this repository's suite (minutes) and name the tests that fail with a program cauce "
+                        "probes for on the PATH and pass without it")
     p.set_defaults(func=cmd_doctor)
     p = sub.add_parser("evolution", help="how cauce evolves and why: each metric's trend, and every change of a "
                                          "standard with its reason and verdict")

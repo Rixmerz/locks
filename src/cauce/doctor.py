@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime, timedelta
 
 from cauce import after
@@ -79,9 +79,16 @@ class Finding:
     fix: str
     task_id: int | None = None
     repo: str | None = None
+    #: The safe, reversible correction `cauce doctor --fix` runs for this finding: it returns what
+    #: it did, in words. None when the fix is a person's (an edit, a deletion, a choice).
+    apply: Callable[[], str] | None = field(default=None, compare=False, repr=False)
+
+    @property
+    def fixable(self) -> bool:
+        return self.apply is not None
 
     def data(self) -> dict:
-        return asdict(self)
+        return {**{f.name: getattr(self, f.name) for f in fields(self) if f.name != "apply"}, "fixable": self.fixable}
 
 
 def _ts(value: object) -> datetime | None:
@@ -651,8 +658,23 @@ def text(found: list[Finding]) -> str:
         mine = [f for f in found if f.severity == severity]
         if mine:
             lines.append(f"{severity} ({len(mine)}):")
-            lines += [f"  [{f.rule}] {f.what}\n      → {f.fix}" for f in mine]
+            lines += [f"  [{f.rule}] {f.what}\n      → {f.fix}" + ("\n      (`cauce doctor --fix` does this)"
+                                                                if f.fixable else "") for f in mine]
     if history := [f for f in found if f.severity == FIXED]:
         lines.append("fixed since, history only:")
         lines += [f"  [{f.rule}] {f.what}" for f in history]
     return "\n".join(lines)
+
+
+def apply(found: list[Finding]) -> list[str]:
+    """Run the correction of every finding that has one, and say what each did. A correction
+    that fails says so and the rest still run: the person reads the whole account."""
+    done = []
+    for f in found:
+        if f.apply is None:
+            continue
+        try:
+            done.append(f"[{f.rule}] {f.apply()}")
+        except OSError as exc:
+            done.append(f"[{f.rule}] failed: {type(exc).__name__}: {exc}")
+    return done

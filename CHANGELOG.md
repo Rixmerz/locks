@@ -2,6 +2,45 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`cauce doctor` reads the environment tasks run in**, not only the store, and each finding
+  says what it means and the exact fix:
+  - **A check whose Python resolves nowhere:** a recent task's `--verify` naming `python`,
+    `pytest`, `ruff`… that neither the directory's `.venv/bin` nor the PATH holds (the
+    `exit 127` that blocked #2032 as `environment`).
+  - **Old plugin installs:** every cauce version in Claude Code's plugin cache older than the
+    newest, except the one running and any `installed_plugins.json` still names.
+  - **A `cauce` on PATH that runs an old version:** the first `cauce` a shell finds is a
+    versioned folder older than the newest install.
+  - **A stale livespec index:** one older than the repository's last commit.
+  - **Tests that depend on the machine:** a program cauce probes for (`rastro`) is on the PATH,
+    the code looks for it and the suite's `conftest.py` does not hide it. `--probe-tests` runs
+    the suite once and its failures again with that program hidden, and names the tests that
+    pass then.
+- **`cauce doctor --fix`** runs only the corrections that are safe and reversible, says what each
+  did, reads again, and exits 1 only for what is still broken:
+  - a Python environment made where a verify's interpreter resolves nowhere (`uv sync`, with
+    `--extra dev` when the project has it, for a project with a `uv.lock`; else `venv` and `pip`);
+  - old plugin installs moved aside, never deleted, into `work/pruned-installs/<stamp>/`, with the
+    `mv` that puts each back;
+  - a `cauce link` shim where no `cauce` of the person's is in the way;
+  - the livespec index refreshed by livespec's own CLI.
+  Editing a project's tests is never one of them. `doctor.check` itself, which the hooks and the
+  scenario tests call, still reads only the store.
+- **A task's check makes its Python environment** when a worktree has none, instead of blocking
+  on `exit 127`: the same steps as above, said on stderr, and the project's `.venv/bin` first on
+  the check's PATH. A `.venv` linked from the person's checkout is never rebuilt.
+
+### Fixed
+
+- **Three tests failed on a machine with `rastro` installed** (`test_cli::test_capabilities`,
+  `test_plugins::test_capabilities_and_neighbours_say_where_each_comes_from`,
+  `test_workflows::test_a_run_says_its_first_steps_warnings_and_an_ending_repeats_them`): the
+  suite found it on the PATH. `tests/conftest.py` now hides the programs cauce adopts from
+  `shutil.which`; a test that wants one puts its own on a PATH it sets.
+- The session-start notice about old installs now also names `cauce doctor --fix`.
+
 ## [0.55.0] - 2026-10-27
 
 ### Added

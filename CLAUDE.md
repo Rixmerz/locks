@@ -57,6 +57,8 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `src/cauce/racing.py` | whether racing a first try paid, per repository and kind: each race read from its attempts (rung, start, neither), the rung's wins and the time to pass against climbs, the judgement `race_cell` and `cauce stats` read; no model |
 | `src/cauce/cells.py` | where a lesson belongs: the area a path or a change is in, the role that met it, or everyone (`scope`); the text a failure is kept and matched by (a workflow step's goal, never its template); the cell's primer (how its workers got oriented) and its trial; no model |
 | `src/cauce/doctor.py` | `cauce doctor`: states the store should never hold, each a bug that shipped turned into a query (broken: stuck now; suspect: over the last days); read only, no model; SessionStart names what is broken |
+| `src/cauce/environment.py` | `cauce doctor`'s other half: faults of the environment tasks run in, read from the host (a verify's Python that resolves nowhere, old plugin installs and a `cauce` on PATH that runs one, a stale livespec index, tests whose outcome depends on the PATH); a finding may carry the safe, reversible fix `--fix` runs; never from a hook; stdlib |
+| `src/cauce/pyenv.py` | the Python programs a check names, whether they resolve in a worktree (its `.venv/bin` first, then PATH), and the steps that make the virtualenv there (`uv sync --extra dev`, else `venv` + `pip`); the runner makes it before the check instead of exiting 127; stdlib |
 | `bench/review/` | the review benchmark: real review chains (one review, two blind ones, two with different purposes, a classifier before a quality check) on a change with planted bugs, matched by `analyze.py`; what it measured is in its README |
 | `bench/memory/` | the memory benchmark: real workers on a small pricing engine, judged by hidden tests, cold against briefed with a teacher's memory; what it measured is in its README (real money: run on purpose) |
 | `src/cauce/notes.py` | what a project knows, by topic: notes, typed links between them, anchors to code that send them to review; filed by Haiku, recalled by topic, file and one link away; constraints, the rules a change must meet, briefed apart as requirements |
@@ -231,6 +233,27 @@ yields the default kind, not a guess.
   manifest, a tool's minimum Node) is `environment`, never a `code_bug`: its
   exit says nothing about the work, and it is no dead end. npm's EBADENGINE
   warning is not such a line. Dead ends reach a brief only on a strict match.
+- A check that names a Python program (`python`, `pytest`, `ruff`, `coverage`, `mypy`, `pip`,
+  or a `.venv/bin/…` path) that resolves neither in the work directory's `.venv/bin` nor on
+  the PATH is not blocked on its 127: `_run_check` makes the environment first
+  (`pyenv.ensure`: `uv sync`, with `--extra dev` when the project has it, for a project with
+  a `uv.lock`; else `venv` and `pip install`), says so on stderr, and puts the project's
+  virtualenv first on the check's PATH. A `.venv` that is a symlink is the person's, shared
+  with their checkout: never rebuilt, and the 127 stands as `environment`. A folder that
+  is no Python project gets nothing made.
+- `cauce doctor` also reads the host (`cauce.environment`), and its findings name what
+  they mean and the exact fix. `--fix` runs only the corrections a finding carries
+  (`Finding.apply`): a Python environment where a verify finds none, old plugin installs moved
+  aside, a `cauce link` shim where none exists (never over a `cauce` the person wrote), a
+  stale livespec index refreshed by livespec's own CLI; it says what each did, reads again,
+  and exits 1 only for what is still broken. Editing tests is never one of them. The host is
+  read by the command only: `doctor.check`, which hooks and scenarios call, stays store-only.
+  `--probe-tests` runs the repository's suite once and its failures again with the programs
+  cauce probes for (`plugins.KNOWN` on-PATH names) hidden from the PATH: the tests that pass
+  then are named. Without it a program on the PATH, a `which(` in `src/` and no autouse
+  fixture touching `which` or `PATH` in `tests/conftest.py` is said at the suite's level.
+  `tests/conftest.py` hides those programs from `shutil.which` (`_no_host_neighbours`), so
+  the suite's outcome does not change with what is installed on the machine.
 - A request that opens with a verb of change is never read as a read-only
   kind unless a tag or `--kind` says so, and is read as `test` only when its
   first change is about tests: a fix that asks for its own tests is the fix.
@@ -535,8 +558,11 @@ yields the default kind, not a guess.
   classified `implement`, never a read-only plan (`classify.asks_for_change`); a `#plan`
   tag keeps it a plan.
 - Older cauce installs in Claude Code's plugin cache are named once per set at
-  SessionStart (`hooks._older_installs`), with the command that removes them; the person
-  removes them, cauce never deletes from Claude Code's folder.
+  SessionStart (`hooks._older_installs`), with the command that removes them; a hook
+  never touches Claude Code's folder. `cauce doctor --fix`, run by the person, moves them
+  aside (never deletes) into `work/pruned-installs/<stamp>/` with the `mv` that puts each
+  back, keeping the newest, the one running and every install `installed_plugins.json`
+  names.
 - A session keeps the plugin it loaded: a command it types runs the newest install
   (`link.forward_to`, which keeps the version it came from in `link.LOADED`) and says the
   session's skills and hooks are still that version's; the prompt hook says a newer install

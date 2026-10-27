@@ -126,6 +126,11 @@ MIN_GLOBAL_SAMPLES = 5
 #: and how many recent tasks are looked at.
 MIN_TURN_SAMPLES, TURN_HISTORY = 2, 10
 VERIFY_TIMEOUT_S = 900
+#: A quick check that outlasts this is no quick check: it could not tell, and the full check decides.
+QUICK_TIMEOUT_S = 300
+#: What a test runner prints when no test is near the files it was given: nothing to check, not a failure.
+_NOTHING_TO_RUN = re.compile(r"\bNo tests? (?:found|files? found)\b|\bno tests ran\b|\bcollected 0 items\b",
+                             re.IGNORECASE)
 #: How many changed paths a task's `finished` event lists; `changed_n` counts them all.
 CHANGED_KEPT = 500
 
@@ -138,6 +143,9 @@ class Options:
     allow_approval: bool = False
     isolate: bool = True
     verify: str | None = None
+    #: A quick check scoped to the diff (`ci.quick`), run between edits and before the full `verify`;
+    #: never a verdict. None derives one from the repository when it can, safely.
+    verify_fast: str | None = None
     launch_dir: Path | None = None
     #: None: the kind's own (`matrix.turns_for`).
     max_turns: int | None = None
@@ -212,7 +220,7 @@ class Options:
         """What a resumed run is started with again, as the task's `options`. A run
         in the checkout itself resumes there: in a worktree it could not see the
         uncommitted work it was continuing."""
-        values = {"verify": self.verify, "kind": self.kind,
+        values = {"verify": self.verify, "verify_fast": self.verify_fast, "kind": self.kind,
                   "allow_approval": self.allow_approval, "allow_tools": list(self.allow_tools),
                   "livespec": self.livespec, "no_isolate": not self.isolate, "role": self.role,
                   "step_role": self.step_role, "surfaces": list(self.surfaces),
@@ -326,6 +334,8 @@ class Report:
     preexisting: dict[str, Any] | None = None
     #: Why the passing worker never ran its own check (out of turns, refused), when cauce's passed in its place.
     unchecked: str = ""
+    #: The last attempt's quick check (`QuickGate`): which one, its outcome, and its time beside the full check's.
+    quick: dict[str, Any] | None = None
 
     def checked_text(self) -> str:
         """What checked the work, said as it is: "unverified" only when no check cauce ran passed."""
@@ -369,6 +379,8 @@ class Report:
             lines.append(f"passed at {self.final_cell}")
         if self.cost_usd:
             lines.append(f"cost ${self.cost_usd:.2f}")
+        if self.quick:
+            lines.append(ci.quick_said(self.quick))
         if self.task_id and self.plan.kind not in READ_ONLY_KINDS:
             more = len(self.changed) - 8
             shown = ", ".join(self.changed[:8]) + (f" and {more} more" if more > 0 else "")
@@ -1230,6 +1242,11 @@ def run(
                         must_fix=the_plan.kind in _REPRODUCES,
                         runs=flake_fix_runs(the_plan.kind, task.get("body") or task.get("title") or "")) \
         if base_commit and options.verify else None
+    # The quick check: what a worker runs between edits, and cauce's own gate before the full check on a
+    # claimed pass. Only beside a full check that decides, and only where there is a diff to scope it to.
+    quick = ci.quick(workdir, options.verify_fast) \
+        if options.verify and base_commit and writes and not declared_read_only else None
+    gate = QuickGate(quick) if quick is not None else None
     # Turns are the one room dial, and they have one ceiling: a number asked for from
     # outside (a resume, a model's tool call) never raises it.
     cell, turns = the_plan.start, min(options.max_turns or the_plan.turns or turns_for(the_plan.kind),
@@ -1318,7 +1335,8 @@ def run(
             nth = len(store.attempts(task["id"])) + 1
             fork = bool(resume) and decision is not None and decision.move is Move.MORE_EFFORT
             prompt = brief(text, the_plan.kind, workdir, [*history, *attempts], dead, options.verify,
-                           writes and not declared_read_only, [*context, *aside], options.surfaces)
+                           writes and not declared_read_only, [*context, *aside], options.surfaces,
+                           quick=quick, base=base_commit)
             role_text = briefing.system_prompt if briefing else ""
             hints = selection.system_prompt()
             if options.trunk_for and (role_text or hints):
@@ -1427,16 +1445,27 @@ def run(
             if baseline is not None and not (raced is not None and raced.checked):
                 baseline.found = None
             ahead = None
+            quick_record: dict[str, Any] | None = None
             if (result.passed and options.verify and not (raced is not None and raced.checked)) or (
                     _settles(result, options.verify) and result.changed_paths):
                 # Where the attempt is now, for whoever watches it (`cauce.progress`): its worker is done.
                 store.add_event(task["id"], "stage", seq=nth, stage="check")
             if result.passed and options.verify and not (raced is not None and raced.checked):
-                ahead = None if late else _ahead(
-                    result, options=options, verifying=verifying, workspace=workspace, cell=cell, plan=the_plan,
-                    text=text, spec=spec, workdir=workdir, base=base_commit, ledger=ledger, launcher=launcher,
-                    registry=registry)
-                result = _verified(result, options.verify, workdir, baseline)
+                if gate is not None and base_commit:
+                    # The diff the worker's claim is about: a red one goes back before the full check runs.
+                    claimed = list(isolate.changed(workspace)) if workspace \
+                        else sorted({*changed, *result.changed_paths})
+                    result, quick_record = gate.run(result, full=options.verify, workdir=workdir, files=claimed,
+                                                    base=base_commit, baseline=baseline)
+                if result.passed:
+                    ahead = None if late else _ahead(
+                        result, options=options, verifying=verifying, workspace=workspace, cell=cell,
+                        plan=the_plan, text=text, spec=spec, workdir=workdir, base=base_commit, ledger=ledger,
+                        launcher=launcher, registry=registry)
+                    full_began = time.monotonic()
+                    result = _verified(result, options.verify, workdir, baseline)
+                    if quick_record is not None:
+                        quick_record["full_s"] = round(time.monotonic() - full_began, 2)
             elif _settles(result, options.verify) and (
                     isolate.has_changes(workspace) if workspace else bool(result.changed_paths)):
                 unchecked = "it was refused a command" if result.failure is Failure.PERMISSION else \
@@ -1464,6 +1493,9 @@ def run(
                 store.add_event(task["id"], "check_rewrote", command=options.verify, n=len(wrote),
                                 files=list(wrote[:200]))
             check_s = time.monotonic() - mark
+            report.quick = quick_record
+            if quick_record is not None:
+                store.add_event(task["id"], "check_fast", seq=nth, **quick_record)
             strayed = surfaces_mod.outside(options.surfaces, result.changed_paths)
             if strayed:
                 if workspace is not None:
@@ -1817,6 +1849,7 @@ def verdict_card(store: Store, task_id: int, report: Report, options: Options, v
                              store.last_event(task_id, "check_repeated")) if options.verify else None,
         "independent": independent,
         "attempts": len(report.cells),
+        **({"quick": report.quick} if report.quick else {}),
         **({"unchecked": f"the worker never ran its own check ({report.unchecked}); cauce's check passed in its "
                          "place, so its criteria are its word alone"} if report.unchecked else {}),
     }
@@ -2914,6 +2947,8 @@ def brief(
     writes: bool,
     context: Sequence[str] = (),
     surfaces: Sequence[str] = (),
+    quick: ci.Quick | None = None,
+    base: str | None = None,
 ) -> str:
     parts = [f"Task ({kind}):\n{text}", f"Work in: {workdir}"]
     if listed := criteria_mod.brief(text):
@@ -2932,7 +2967,14 @@ def brief(
                      "`spec_bug` when the task asks for a change, which you cannot make here.")
     if verify:
         parts.append(f"When you report a pass, it is checked by running: {verify}")
-        if writes and (near := ci.related(verify, workdir)):
+        if writes and quick is not None and base:
+            parts.append(f"While you work, run the quick check on your change, never the full `{verify}`, which is "
+                         f"slow: `{quick.shown(base)}` ({quick.source}). Write in the files you changed against "
+                         f"{base[:12]} (`git diff --name-only {base[:12]}`, and any new file), each as one "
+                         "shell-quoted word. A quick check that passes is not the verdict: cauce runs the full "
+                         "check once, as soon as you report, and hands you its failures to fix. Do not run it "
+                         "yourself before you report.")
+        elif writes and (near := ci.related(verify, workdir)):
             files = "<the test files of what you changed>" if near[0] == "pytest" else "<the files you changed>"
             parts.append(f"While you work, run only the tests near your change ({near[1].format(files=files)}): "
                          f"the full `{verify}` is slow, and cauce runs it when you are done. Do not run it yourself "
@@ -3006,7 +3048,7 @@ def _equip(selection: caps.Selection, the_plan: Plan, repo_dir: Path, workdir: P
     return caps.Selection(servers, tuple(hints), tuple(names), selection.read_dirs)
 
 
-def _run_check(command: str, workdir: Path) -> tuple[int | None, str]:
+def _run_check(command: str, workdir: Path, timeout: int = VERIFY_TIMEOUT_S) -> tuple[int | None, str]:
     """The repository's own check: (exit code, or None on a timeout; its whole output). A Python
     program it names that does not resolve in a worktree with no environment is made first
     (`pyenv.ensure`) instead of blocking the task on a 127; its virtualenv leads the PATH."""
@@ -3016,7 +3058,7 @@ def _run_check(command: str, workdir: Path) -> tuple[int | None, str]:
     env["PATH"] = pyenv.path_for(workdir, env.get("PATH"))
     try:
         proc = subprocess.run(command, shell=True, cwd=str(workdir), capture_output=True, text=True,  # noqa: S602
-                              timeout=VERIFY_TIMEOUT_S, check=False, env=env)
+                              timeout=timeout, check=False, env=env)
     except subprocess.TimeoutExpired:
         return None, ""
     return proc.returncode, (proc.stdout + proc.stderr).strip()
@@ -3302,6 +3344,68 @@ def _repeated_check(command: str, workdir: Path, baseline: Baseline, code: int |
     return (first[0] if first[0] is not None else 1), first[1] + (
         f"\n\n(cauce: this work fixes a flaky test, so `{command}` ran {n} times: it passed {passed} of {n}. A "
         "flake that is fixed passes every run; this output is the first run that failed)")
+
+
+def _flaked(command: str, workdir: Path, output: str) -> bool:
+    """A quick check red on a few tests (`FLAKY_MAX`) that passes when it runs again: those tests flake."""
+    failing = launch.check_failures(output, roots=(workdir,))
+    return 0 < len(failing) <= FLAKY_MAX and _run_check(command, workdir, QUICK_TIMEOUT_S)[0] == 0
+
+
+@dataclass
+class QuickGate:
+    """cauce's own quick check, run on a claimed pass before the full one (`ci.quick`): scoped to the
+    diff, so a red work goes back to its worker in seconds instead of after the full check. It never
+    passes anything: a quick pass only lets the full check run, and the full check alone decides. It
+    sends the work back only on a failure it can read, that is not there at the base too; anything it
+    cannot tell (a timeout, a tool that did not run, output it cannot read, the same failure twice)
+    leaves the claim to the full check."""
+    quick: ci.Quick
+    #: The failing lines of the last quick check that sent the work back: the same ones again mean the
+    #: quick check and the full one disagree, and the full one decides.
+    red: frozenset[str] = frozenset()
+
+    def run(self, result: launch.WorkerResult, *, full: str, workdir: Path, files: Sequence[str], base: str,
+            baseline: Baseline | None) -> tuple[launch.WorkerResult, dict[str, Any]]:
+        """The claim, turned into a code bug when the quick check shows the work red, and the record of
+        how it went (`ci.quick_said`): which check, its outcome and how long it took."""
+        command = self.quick.command([f for f in files if (workdir / f).is_file()], base)
+        record: dict[str, Any] = {"source": self.quick.source, "outcome": "skipped", "fast_s": None, "full_s": None,
+                                  "command": clip(command or self.quick.shown(base), 300, one_line=True)}
+        if command is None:
+            return result, {**record, "why": "nothing in the diff for it to check"}
+        began = time.monotonic()
+        code, output = _run_check(command, workdir, QUICK_TIMEOUT_S)
+        if _ran_and_failed(code, output) and _flaked(command, workdir, output):
+            code, output = 0, ""  # a pass says nothing against the work; the full check says what it says
+        record["fast_s"] = round(time.monotonic() - began, 2)
+        if code == 0:
+            return result, {**record, "outcome": "passed"}
+        unclear = {**record, "outcome": "unclear"}
+        if code is None:
+            return result, {**unclear, "why": f"it timed out after {QUICK_TIMEOUT_S}s"}
+        if not _ran_and_failed(code, output):
+            return result, {**unclear, "why": cannot_run(code, output) or "it could not run here"}
+        failing = launch.check_failures(output, roots=(workdir, baseline.repo_dir if baseline else workdir))
+        if not failing:
+            if _NOTHING_TO_RUN.search(output):
+                return result, {**record, "why": "no test is near the change"}
+            return result, {**unclear, "why": "cauce could not read what failed from its output"}
+        if failing == self.red:
+            return result, {**record, "outcome": "repeated", "why": "the same failures as the last time"}
+        self.red = failing
+        if baseline is not None:
+            at = baseline.at_base(command)
+            if not at.get("cannot") and at.get("code") != 0 and launch.preexisting(
+                    failing, frozenset(at.get("failures") or ()), must_fix=baseline.must_fix):
+                return result, {**unclear, "why": "its failures are there at the base commit too"}
+        shown = output[-CHECK_OUTPUT_KEPT:]
+        return dataclasses.replace(
+            result, passed=False, failure=Failure.CODE_BUG,
+            evidence=f"{shown}\n\n(cauce's quick check, run on the diff before the full check, exited {code}; "
+                     f"the full check `{full}` did not run and runs, once, when this passes)",
+            summary=f"claimed a pass, but the quick check `{clip(command, 200, one_line=True)}` exited {code}: "
+                    f"{result.summary}"), {**record, "outcome": "failed"}
 
 
 def _verified(result: launch.WorkerResult, command: str, workdir: Path,

@@ -14,11 +14,12 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "cauce"
 
 
 def test_every_option_a_resume_stores_reads_back_the_same():
-    full = Options(max_attempts=3, verify="make check", kind="feature", start=Cell("opus", "high"),
-                   allow_approval=True, livespec=False, allow_tools=("Bash(x:*)",), isolate=False, max_turns=99,
-                   base="abc123", role="architect", step_role="builder", surfaces=("api/**",),
-                   ledger={"role": "fix", "round": 1, "ids": ["F1"]}, keep_learned=False, carry=True,
-                   add_dirs=("/other",), services=("serve@8000",), run_verify="make test", parts=True,
+    full = Options(max_attempts=3, verify="make check", verify_fast="make fast B={base} F={files}",
+                   kind="feature", start=Cell("opus", "high"), allow_approval=True, livespec=False,
+                   allow_tools=("Bash(x:*)",), isolate=False, max_turns=99, base="abc123", role="architect",
+                   step_role="builder", surfaces=("api/**",), ledger={"role": "fix", "round": 1, "ids": ["F1"]},
+                   keep_learned=False, carry=True, add_dirs=("/other",), services=("serve@8000",),
+                   run_verify="make test", parts=True,
                    integrate={"branches": [{"part": "api", "task": 2, "branch": "b"}], "contract": "c"},
                    touches=("ui",), reviewed_next=True, loop="leads", trunk_for=True,
                    trunk={"step": "plan", "task": 4, "session": "s", "model": "m", "cell": "opus/xhigh", "base": "b"})

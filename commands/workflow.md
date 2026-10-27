@@ -149,6 +149,7 @@ cauce workflow run <name> "<value of the one required input not named>" [--verif
 cauce workflow run <name> --input goal="..." --input area="..." [--verify "<check>"] [--allow RULE] [--allow-approval] [--after <run>]
 ```
 
+`--verify-fast "<cmd>"` gives every step that writes the quick check beside it (`cauce guide dispatch`);
 `--verify` (or `--check`, the same flag) is the check of every step that writes and names none of its own;
 a reading step never gets it, and a step with no kind gets it once it is
 classified into one that writes. A memory topic a step names that holds no

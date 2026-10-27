@@ -265,3 +265,163 @@ def test_a_job_quieted_here_is_named_in_no_plan(project, monkeypatch, capsys):
     listed = capsys.readouterr().out
     assert "e2e  (quiet)" in listed and "verify\n" in listed + "\n"
     assert cli.main(["ci", "speak", "postgres"]) == 0 and "quiet here: e2e" in capsys.readouterr().out
+
+
+# --- the quick check ---------------------------------------------------------------------------
+
+
+def _node(where: Path, deps: dict[str, str], scripts: dict[str, str] | None = None, *, installed=None,
+          config: str | None = None) -> Path:
+    """A JS project: its manifest, the tools it has installed (`node_modules/.bin`) and an ESLint config."""
+    (where / "package.json").write_text(json.dumps({"devDependencies": deps, "scripts": scripts or {}}))
+    for tool in [d for d in deps if "/" not in d] if installed is None else installed:  # a scoped package has no binary
+        (where / "node_modules" / ".bin").mkdir(parents=True, exist_ok=True)
+        (where / "node_modules" / ".bin" / tool).write_text("#!/bin/sh\n")
+    if config:
+        (where / config).write_text("export default [];\n")
+    return where
+
+
+def _python(where: Path, manifest: str = "", **files: str) -> Path:
+    """A Python project: a pyproject with `manifest` in it, and files named `pkg__mod_py` → `pkg/mod.py`."""
+    (where / "pyproject.toml").write_text(manifest)
+    for name, text in files.items():
+        path = where / name.replace("__", "/").replace("_py", ".py")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return where
+
+
+def test_a_quick_checks_placeholders_fill_in_one_pass_and_every_name_is_one_shell_word(tmp_path):
+    import shlex
+    import subprocess
+
+    names = ["src/my file.ts", "it's.ts", "a;b.ts", "$(touch pwned).ts", "{base}.ts", "tab\tname.ts"]
+    said = ci.expand("npx eslint {files}", names, "abc123")
+    assert shlex.split(said) == ["npx", "eslint", *names]
+    assert ci.expand("npx eslint {files}", ["src/my file.ts", "c.ts"], "abc") == "npx eslint 'src/my file.ts' c.ts"
+    diff = ci.expand("git diff {base} -- {files}", ["a b"], "HEAD~1")
+    assert shlex.split(diff) == ["git", "diff", "HEAD~1", "--", "a b"]
+    # the shell's own `${files}` and a brace expansion are no placeholders; a name that looks like an option is not one
+    assert ci.expand("echo ${files} {a,b} {files}", ["x"], "b") == "echo ${files} {a,b} x"
+    assert ci.expand("tool {files}", ["-rf.ts"], "b") == "tool ./-rf.ts"
+    # run for real: names with spaces and shell metacharacters reach the command whole, and nothing runs
+    (tmp_path / "my file.ts").write_text("x\n")
+    (tmp_path / "$(touch pwned).ts").write_text("x\n")
+    proc = subprocess.run(ci.expand("ls {files}", ["my file.ts", "$(touch pwned).ts"], "b"), shell=True,
+                          cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert proc.returncode == 0
+    assert not (tmp_path / "pwned").exists()
+
+
+def test_a_given_quick_check_is_taken_as_typed_and_an_empty_diff_gives_it_nothing_to_run(tmp_path):
+    given = ci.quick(tmp_path, "  npx eslint {files} && npx jest --findRelatedTests {files} --coverage=false  ")
+    assert given.source == "--verify-fast"
+    assert given.command(["src/a b.ts"], "abc") == \
+        "npx eslint 'src/a b.ts' && npx jest --findRelatedTests 'src/a b.ts' --coverage=false"
+    assert given.command([], "abc") is None
+    assert ci.quick(tmp_path, "make fast BASE={base}").command(["x"], "abc") == "make fast BASE=abc"
+    assert ci.quick(tmp_path, "   ") is None  # nothing given, nothing derivable here
+    assert "<the files you changed>" in given.shown("abc") and "{files}" not in given.shown("abc")
+
+
+def test_eslint_runs_on_the_changed_files_it_lints_when_the_project_has_it_configured_and_installed(tmp_path):
+    quick = ci.derive(_node(tmp_path, {"eslint": "^9"}, config="eslint.config.js"))
+    assert quick.source == "derived: eslint"
+    assert quick.command(["src/a.ts", "src/my file.tsx", "README.md", "styles.css"], "b") \
+        == "npx eslint src/a.ts 'src/my file.tsx'"
+    assert quick.command(["README.md"], "b") is None
+
+
+def test_jest_runs_the_tests_related_to_the_change_without_coverage(tmp_path):
+    quick = ci.derive(_node(tmp_path, {"jest": "^29"}, {"test": "jest --coverage"}))
+    assert quick.source == "derived: jest"
+    assert quick.command(["src/a.js", "docs/x.md"], "b") == "npx jest --findRelatedTests src/a.js --coverage=false"
+
+
+def test_vitest_is_called_directly_even_when_the_script_is_ng_test(tmp_path):
+    quick = ci.derive(_node(tmp_path, {"vitest": "^3", "@angular/cli": "^20"}, {"test": "ng test --code-coverage"},
+                            installed=["vitest"]))
+    assert quick.command(["src/app/a b.ts"], "b") == \
+        "npx vitest related 'src/app/a b.ts' --run --coverage.enabled=false"
+
+
+def test_eslint_and_the_test_runner_chain_and_each_takes_only_what_it_can_run(tmp_path):
+    quick = ci.derive(_node(tmp_path, {"eslint": "^9", "jest": "^29"}, config=".eslintrc.json"))
+    assert quick.source == "derived: eslint + jest"
+    assert quick.command(["src/a.ts"], "b") == \
+        "npx eslint src/a.ts && npx jest --findRelatedTests src/a.ts --coverage=false"
+    assert "<the lintable files you changed> && npx jest" in quick.shown("b").replace("npx eslint ", "")
+
+
+def test_pytest_runs_the_changed_tests_and_the_ones_that_import_a_changed_module(tmp_path):
+    _python(tmp_path, "[tool.pytest.ini_options]\n", src__pkg__mod_py="X = 1\n", src__pkg____init___py="",
+            tests__test_mod_py="from pkg import mod\n", tests__test_other_py="import json\n",
+            tests__test_dotted_py="import pkg.mod as m\n", tests__helpers_py="def h(): ...\n",
+            tests__test_relative_py="from .helpers import h\n", tests__test_broken_py="def (: mod\n",
+            tests__test_climbs_py="from ... import mod\n")
+    quick = ci.derive(tmp_path)
+    assert quick.source == "derived: pytest"
+    # a module: the tests importing it, however they spell it
+    assert quick.command(["src/pkg/mod.py"], "b") == "python -m pytest -x -q tests/test_dotted.py tests/test_mod.py"
+    # a changed test runs itself; a helper the tests import by relative import finds them
+    assert quick.command(["tests/test_other.py"], "b") == "python -m pytest -x -q tests/test_other.py"
+    assert quick.command(["tests/helpers.py"], "b") == "python -m pytest -x -q tests/test_relative.py"
+    # a package's __init__ is the package: every test importing it; a file that cannot be parsed, or a
+    # relative import that climbs out of the project, is no import of it
+    assert quick.command(["src/pkg/__init__.py"], "b") == \
+        "python -m pytest -x -q tests/test_dotted.py tests/test_mod.py"
+    # a module nothing imports, or a file that is no Python, names no test: nothing to run
+    assert quick.command(["src/pkg/lonely.py", "README.md"], "b") is None
+
+
+def test_ruff_checks_the_changed_python_files_and_a_coverage_plugin_is_switched_off_for_pytest(tmp_path):
+    manifest = '[tool.ruff]\nline-length = 100\n[project.optional-dependencies]\ndev = ["pytest", "pytest-cov"]\n'
+    _python(tmp_path, manifest, pkg__mod_py="X = 1\n", tests__test_mod_py="from pkg import mod\n")
+    quick = ci.derive(tmp_path)
+    assert quick.source == "derived: ruff + pytest"
+    assert quick.command(["pkg/mod.py", "notes.md"], "b") == \
+        "python -m ruff check pkg/mod.py && python -m pytest -x -q --no-cov tests/test_mod.py"
+    assert quick.command(["notes.md"], "b") is None
+
+
+def test_a_ruff_toml_alone_gives_ruff_and_no_tests(tmp_path):
+    _python(tmp_path, "", pkg__mod_py="X = 1\n")
+    (tmp_path / "ruff.toml").write_text("line-length = 100\n")
+    assert ci.derive(tmp_path).command(["pkg/mod.py"], "b") == "python -m ruff check pkg/mod.py"
+
+
+@pytest.mark.parametrize("build", [
+    pytest.param(lambda p: None, id="no manifest at all"),
+    pytest.param(lambda p: _node(p, {"eslint": "^9"}), id="eslint with no config"),
+    pytest.param(lambda p: _node(p, {"eslint": "^9"}, installed=[], config="eslint.config.js"),
+                 id="eslint configured but not installed: npx would download it"),
+    pytest.param(lambda p: _node(p, {"jest": "^29"}, installed=[]), id="jest declared but not installed"),
+    pytest.param(lambda p: _node(p, {"jest": "^29", "vitest": "^3"}, {"test": "ng test"}),
+                 id="jest and vitest both, and no script says which runs the tests"),
+    pytest.param(lambda p: _node(p, {"jest": "^29", "vitest": "^3"}, {"test": "vitest run && jest"}),
+                 id="a script that runs both"),
+    pytest.param(lambda p: _node(p, {"mocha": "^10", "@types/jest": "^29"}), id="a runner cauce does not know"),
+    pytest.param(lambda p: _python(p, "[project]\nname = 'x'\n"), id="python with no linter or test runner declared"),
+])
+def test_no_quick_check_is_derived_when_the_repository_leaves_it_unclear(tmp_path, build):
+    build(tmp_path)
+    assert ci.derive(tmp_path) is None
+
+
+def test_two_test_runners_are_told_apart_by_the_script_that_runs_the_tests(tmp_path):
+    quick = ci.derive(_node(tmp_path, {"jest": "^29", "vitest": "^3"}, {"test": "vitest run --coverage"}))
+    assert quick.source == "derived: vitest"
+
+
+def test_a_quick_check_is_said_with_its_time_beside_the_full_checks(tmp_path):
+    from cauce.text import span
+
+    assert [span(s) for s in (0.4, 4, 59.6, 60, 192, 3725)] == ["0s", "4s", "1m 00s", "1m 00s", "3m 12s", "1h 02m"]
+    said = ci.quick_said({"source": "derived: eslint + jest", "outcome": "passed", "fast_s": 4.2, "full_s": 192})
+    assert said == "quick check (derived: eslint + jest) passed in 4s; the full check, run once, took 3m 12s"
+    assert ci.quick_said({"source": "--verify-fast", "outcome": "failed", "fast_s": 3}) == \
+        "quick check (--verify-fast) failed in 3s; the full check did not run"
+    assert ci.quick_said({"source": "--verify-fast", "outcome": "skipped", "why": "the diff is empty",
+                          "full_s": 70}) == \
+        "quick check (--verify-fast) skipped (the diff is empty); the full check, run once, took 1m 10s"

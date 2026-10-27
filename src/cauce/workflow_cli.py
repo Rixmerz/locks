@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from cauce import after, orchestrator, project, workflows
+from cauce import after, ci, orchestrator, project, workflows
 from cauce.store import Store
 from cauce.text import clip
 
@@ -415,7 +415,7 @@ def _run(args: argparse.Namespace) -> int:
     where = _cwd(args)
     inputs = _inputs(args, where)
     options = {k: v for k, v in {"allow_tools": args.allow, "allow_approval": args.allow_approval or None,
-                                 "verify": args.verify,
+                                 "verify": args.verify, "verify_fast": args.verify_fast,
                                  # A directory beside the work every step's workers may read, kept on the run.
                                  "add_dirs": [str(Path(d).expanduser().resolve()) for d in args.add_dir]
                                  if getattr(args, "add_dir", None) else None}.items() if v is not None}
@@ -624,6 +624,7 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--verify", "--check", dest="verify", metavar="CMD",
                    help="the check (either spelling) for every step that writes and names none of its own; it also "
                         "fills an input only a step's own check uses, when that input is not named")
+    p.add_argument("--verify-fast", metavar="CMD", help=ci.VERIFY_FAST_HELP + " (every step that writes)")
     p.add_argument("--allow", action="append", metavar="RULE", help="a permission rule every step's workers get")
     p.add_argument("--allow-approval", action="store_true", help="steps may reach cells that need approval (Fable)")
     p.add_argument("--add-dir", action="append", default=[], metavar="DIR",

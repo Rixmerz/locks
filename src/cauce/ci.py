@@ -10,17 +10,20 @@ verdict and never a blocker.
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
+import shlex
 import subprocess
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from cauce import repo
-from cauce.text import clip
+from cauce.text import clip, span
 
 #: How many scripts deep a command is followed.
 DEPTH = 4
@@ -593,3 +596,251 @@ def related(command: str, where: Path | None) -> tuple[str, str] | None:
                 if tool == runner:
                     return runner, line
     return None
+
+
+# --- the quick check -----------------------------------------------------------------------
+#
+# A check scoped to the diff, run between edits (the worker's brief) and before cauce's full
+# check on a claimed pass. It is never a verdict: the full check alone passes a task.
+
+#: `--verify-fast`, as `cauce run`, `queue add` and `workflow run` say it.
+VERIFY_FAST_HELP = ("a quick check scoped to the diff, run between edits and before the full --verify: "
+                    "{files} is the files changed since the task's base (space-separated, shell-quoted), "
+                    "{base} the base ref, e.g. 'npx eslint {files} && npx jest --findRelatedTests {files} "
+                    "--coverage=false'. Never a verdict: --verify alone passes a task. Without it cauce "
+                    "derives one from the repository when it can, safely (ESLint, Jest, Vitest, pytest, ruff)")
+#: Where the diff goes in a quick check, and the task's base commit. A `$` before the brace is
+#: the shell's own, never a placeholder.
+_QUICK_PLACEHOLDER = re.compile(r"(?<!\$)\{(files|base)\}")
+_LINTABLE = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
+_ESLINT_CONFIGS = (*(f"eslint.config.{ext}" for ext in ("js", "mjs", "cjs", "ts", "mts", "cts")),
+                   ".eslintrc", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.json", ".eslintrc.yaml", ".eslintrc.yml")
+#: Folders no test is looked for in.
+_NOT_SOURCE = frozenset({".git", ".venv", "venv", "node_modules", "__pycache__", ".tox", "site-packages",
+                         "build", "dist"})
+_TEST_FILE = re.compile(r"^(?:test_.+|.+_test)\.py$")
+_PYTHON_MANIFESTS = ("pyproject.toml", "setup.cfg", "tox.ini", "Pipfile")
+
+
+def quote_paths(paths: Sequence[str]) -> str:
+    """Paths as one shell word each, space-separated. A name that starts with `-` goes as
+    `./-name`: quoted alone, a tool would still read it as an option."""
+    return " ".join(shlex.quote(f"./{p}" if p.startswith("-") else p) for p in paths)
+
+
+def expand(template: str, files: Sequence[str], base: str) -> str:
+    """A quick check's template with `{files}` and `{base}` filled in, in one pass: a file
+    named `{base}` is a file name, never a second placeholder."""
+    values = {"files": quote_paths(files), "base": shlex.quote(base)}
+    return _QUICK_PLACEHOLDER.sub(lambda found: values[found.group(1)], template)
+
+
+@dataclass(frozen=True, slots=True)
+class Step:
+    """One command of a quick check, and which of the changed files it takes."""
+    tool: str
+    template: str
+    #: What the brief shows where `{files}` goes: the files this step takes, in words.
+    shows: str
+    takes: Callable[[Sequence[str]], list[str]]
+
+
+@dataclass(frozen=True, slots=True)
+class Quick:
+    """A quick check: `source` says what chose it (`--verify-fast`, or `derived: eslint + jest`)."""
+    source: str
+    steps: tuple[Step, ...]
+
+    def command(self, files: Sequence[str], base: str) -> str | None:
+        """The shell command that checks `files`, or None when there is nothing for it to
+        check: an empty diff, or no changed file any step takes."""
+        parts = [expand(step.template, taken, base) for step in self.steps if files and (taken := step.takes(files))]
+        return " && ".join(parts) if parts else None
+
+    def shown(self, base: str) -> str:
+        """The command as a worker's brief writes it, before any file is changed."""
+        return " && ".join(_QUICK_PLACEHOLDER.sub(lambda found, shows=step.shows: {"files": shows, "base": base}[
+            found.group(1)], step.template) for step in self.steps)
+
+
+def _every(files: Sequence[str]) -> list[str]:
+    return list(files)
+
+
+def _suffixed(suffixes: tuple[str, ...], files: Sequence[str]) -> list[str]:
+    return [f for f in files if f.endswith(suffixes)]
+
+
+def _dependencies(where: Path) -> set[str]:
+    manifest = _package(where)
+    return {name for key in ("dependencies", "devDependencies") if isinstance(manifest.get(key), dict)
+            for name in manifest[key]}
+
+
+def _installed(where: Path, tool: str) -> bool:
+    """Whether the project's dependencies hold `tool`: `npx` runs a tool that is not there by
+    downloading it, and a check never fetches what it runs."""
+    return any((place / "node_modules" / ".bin" / tool).exists() for place in _places(where))
+
+
+def _eslint(where: Path, deps: set[str]) -> Step | None:
+    if "eslint" not in deps or not _installed(where, "eslint"):
+        return None
+    configured = "eslintConfig" in _package(where) or any(
+        (place / name).is_file() for place in _places(where) for name in _ESLINT_CONFIGS)
+    return Step("eslint", "npx eslint {files}", "<the lintable files you changed>",
+                partial(_suffixed, _LINTABLE)) if configured else None
+
+
+def _js_tests(where: Path, deps: set[str]) -> Step | None:
+    """Vitest or Jest on the tests near the change, when the project has exactly one of them
+    installed, or two and its `test` script names one. Called directly, whatever the script
+    is (`ng test`): the script's own flags (coverage among them) are the full check's."""
+    found = [name for name in ("vitest", "jest") if name in deps and _installed(where, name)]
+    if len(found) == 2:
+        script = " ".join(runs("npm test", where))
+        found = [name for name in found if re.search(rf"\b{name}\b", script)]
+    if len(found) != 1:
+        return None
+    template = ("npx vitest related {files} --run --coverage.enabled=false" if found[0] == "vitest"
+                else "npx jest --findRelatedTests {files} --coverage=false")
+    return Step(found[0], template, "<the files you changed>", partial(_suffixed, _LINTABLE))
+
+
+def _manifest_text(where: Path) -> str:
+    """The Python project's own manifests, as text: what it says it uses."""
+    texts = []
+    for place in _places(where):
+        files = [place / name for name in _PYTHON_MANIFESTS] + sorted(place.glob("requirements*.txt"))
+        for path in files:
+            try:
+                texts.append(path.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue  # a manifest that is not there says nothing
+    return "\n".join(texts)
+
+
+def _is_test(path: str) -> bool:
+    return bool(_TEST_FILE.match(Path(path).name))
+
+
+def _module_names(path: str) -> set[str]:
+    """What an import may call a source file: its dotted path, and each shorter tail of it
+    (`src/app/util.py` is `src.app.util`, `app.util` and `util`)."""
+    parts = list(Path(path).with_suffix("").parts)
+    if parts and parts[-1] == "__init__":
+        parts.pop()
+    return {".".join(parts[i:]) for i in range(len(parts))}
+
+
+def _imported(path: Path, package: Sequence[str]) -> set[str]:
+    """Every module a Python file imports, with each prefix of it; relative imports resolve
+    against `package`, the folders the file sits in. Empty for a file that cannot be read."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, SyntaxError, ValueError):
+        return set()
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level - 1 > len(package):
+                continue  # climbs out of the project: no module of it
+            folders = package[:len(package) - node.level + 1] if node.level else ()
+            base = ".".join([*folders, *([node.module] if node.module else [])])
+            modules = [base, *(f"{base}.{alias.name}" if base else alias.name for alias in node.names)]
+        else:
+            continue
+        for module in modules:
+            pieces = module.split(".")
+            found.update(".".join(pieces[:i]) for i in range(1, len(pieces) + 1))
+    return found
+
+
+def _test_files(where: Path) -> list[str]:
+    found = []
+    for folder, dirs, names in os.walk(where):
+        dirs[:] = sorted(d for d in dirs if d not in _NOT_SOURCE and not d.startswith("."))
+        found += [(Path(folder) / n).relative_to(where).as_posix() for n in sorted(names) if _TEST_FILE.match(n)]
+    return found
+
+
+def _tests_near(where: Path, files: Sequence[str]) -> list[str]:
+    """The test files to run for a change in Python: the ones it changed, and the ones that
+    import a module it changed. A change nothing imports names no test (the full check runs
+    them all), and a changed `conftest.py` is not a module a test names."""
+    python = [f for f in files if f.endswith(".py")]
+    tests = [f for f in python if _is_test(f)]
+    modules = [f for f in python if not _is_test(f) and Path(f).name != "conftest.py"]
+    if modules:
+        names = {name for f in modules for name in _module_names(f)}
+        stems = {Path(f).parent.name if Path(f).name == "__init__.py" else Path(f).stem for f in modules}
+        for test in _test_files(where):
+            if test in tests:
+                continue
+            try:
+                text = (where / test).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue  # a test that cannot be read is not one to run
+            # An import of a module always writes the module's own name: a cheap read before the parse.
+            if any(stem in text for stem in stems) and names & _imported(where / test, Path(test).parts[:-1]):
+                tests.append(test)
+    return list(dict.fromkeys(tests))
+
+
+def _python_steps(where: Path) -> list[Step]:
+    text = _manifest_text(where)
+    steps = []
+    if any((place / name).is_file() for place in _places(where) for name in ("ruff.toml", ".ruff.toml")) \
+            or "[tool.ruff" in text:
+        steps.append(Step("ruff", "python -m ruff check {files}", "<the .py files you changed>",
+                          partial(_suffixed, (".py",))))
+    if any((place / "pytest.ini").is_file() for place in _places(where)) or "pytest" in text:
+        # A coverage threshold in pytest's own options would fail a run of a few tests: it is the full check's.
+        cov = " --no-cov" if "pytest-cov" in text or "pytest_cov" in text else ""
+        steps.append(Step("pytest", f"python -m pytest -x -q{cov} {{files}}", "<the test files of what you changed>",
+                          partial(_tests_near, where)))
+    return steps
+
+
+def derive(where: Path) -> Quick | None:
+    """The quick check the repository's own files support, or None: only a tool the project
+    declares, has installed (a JS one) and configures (ESLint) is used, and one the files leave
+    unclear (Jest and Vitest both, no script naming one) is left out. Never a guess."""
+    deps = _dependencies(where)
+    steps = [step for step in (_eslint(where, deps), _js_tests(where, deps), *_python_steps(where)) if step]
+    return Quick("derived: " + " + ".join(step.tool for step in steps), tuple(steps)) if steps else None
+
+
+def quick(where: Path, given: str | None) -> Quick | None:
+    """A run's quick check: the person's `--verify-fast`, taken as typed, else what `derive` finds."""
+    if given and given.strip():
+        return Quick("--verify-fast", (Step("verify-fast", given.strip(), "<the files you changed>", _every),))
+    return derive(where)
+
+
+#: What a quick check's outcome says, for `quick_said`.
+_QUICK_OUTCOMES = {
+    "passed": "passed",
+    "failed": "failed",
+    "skipped": "skipped",
+    "unclear": "could not tell",
+    "repeated": "failed again the same way",
+}
+
+
+def quick_said(card: Mapping[str, Any]) -> str:
+    """An ending's account of the quick check an attempt ran (`orchestrate`'s quick record): which
+    one, how it went and how long it took beside the full check, so the saving is read, not guessed."""
+    fast, full = card.get("fast_s"), card.get("full_s")
+    said = f"quick check ({card.get('source')}) {_QUICK_OUTCOMES.get(str(card.get('outcome')), card.get('outcome'))}"
+    if fast is not None:
+        said += f" in {span(float(fast))}"
+    if card.get("why"):
+        said += f" ({card['why']})"
+    if full is not None:
+        said += f"; the full check, run once, took {span(float(full))}"
+    elif card.get("outcome") == "failed":
+        said += "; the full check did not run"
+    return said

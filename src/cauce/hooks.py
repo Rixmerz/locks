@@ -44,11 +44,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, TextIO
 
-from cauce import after, config, orchestrator, project, repo, specs, stops
+from cauce import after, ci, config, orchestrator, project, repo, specs, stops
 from cauce import findings as findings_mod
 from cauce.notes import _SECRET
 from cauce.store import OPEN_FOR_A_RELAY, Store, home
-from cauce.text import clip, fold, words
+from cauce.text import clip, fold, span, words
 
 _NUDGES = frozenset({
     "sigue", "continua", "continue", "--continue", "go on", "keep going", "dale", "sigue porfa",
@@ -899,6 +899,9 @@ def verdict_summary(verdict: Mapping | None) -> str:
     check = verdict.get("check")
     said = [f"`{check['command']}` " + ("failing at base, unchanged" if check.get("state") else "passed")
             if isinstance(check, Mapping) else "no check ran"]
+    quick = verdict.get("quick")
+    if isinstance(quick, Mapping) and quick.get("fast_s") is not None and quick.get("full_s") is not None:
+        said.append(f"quick check {span(float(quick['fast_s']))} before the full {span(float(quick['full_s']))}")
     found = list(verdict.get("criteria") or ())
     if found:
         said.append(f"{sum(1 for c in found if c.get('met'))}/{len(found)} criteria met")
@@ -928,6 +931,8 @@ def verdict_lines(verdict: Mapping | None) -> list[str]:
                      + (f" {runs} times, every run, since this work fixes a flake" if runs > 1 else ""))
     else:
         lines.append("  check: none was given, so nothing ran it: say so to the person")
+    if isinstance(verdict.get("quick"), Mapping):
+        lines.append(f"  {ci.quick_said(verdict['quick'])}; only the full check decided the verdict")
     for c in verdict.get("criteria") or ():
         mark = "met" if c.get("met") else "NOT met"
         lines.append(f"  {c.get('id')} {mark}: {c.get('evidence') or 'no evidence given'}")

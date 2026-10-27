@@ -58,8 +58,8 @@ RUN_TIME: set[str] = set()
 def test_every_reason_a_lane_is_paused_with_is_one_its_task_releases(store):
     """Each `pause_lane` reason in the code starts with `task #N` followed by a space or a
     colon, and a release of N lifts both: a new format is checked here, not found in use."""
-    reasons = re.findall(r'pause_lane\([^,]+,\s*f"(task #\{[^}]+\}[^"]{0,2})', "".join(
-        p.read_text() for p in SRC.rglob("*.py")))
+    reasons = re.findall(r'(?:pause_lane|lanepause\.hold)\(.{0,80}?f"(task #\{[^}]+\}[^"]{0,2})', "".join(
+        p.read_text() for p in SRC.rglob("*.py")), re.DOTALL)
     assert len(reasons) >= 4
     for n, reason in enumerate(reasons, 1):
         written = re.sub(r"\{[^}]+\}", str(n), reason, count=1) + " the rest"

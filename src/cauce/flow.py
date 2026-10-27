@@ -43,7 +43,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
-from cauce import after, capacity, classify, config, dispatch, isolate, launch, stops, surfaces
+from cauce import after, capacity, classify, config, dispatch, isolate, lanepause, launch, stops, surfaces
 from cauce.matrix import READ_ONLY_KINDS, Cell
 from cauce.orchestrate import Options, Report, declares_read_only
 from cauce.store import Store, home
@@ -153,7 +153,7 @@ def sweep(store: Store, *, now: datetime | None = None, is_alive: Callable[[int 
                 if task["source"] == "delegation" else stops.Stop("died", gone))
         stops.record(store, task["id"], stop, pid=None, current_cell=None, result=task["source"] == "cauce")
         if task["dispatched"]:
-            store.pause_lane(task["repo"], f"task #{task['id']} stopped with no sign of life")
+            lanepause.hold(store, task, f"task #{task['id']} stopped with no sign of life")
         swept.append(task["id"])
     return swept
 
@@ -595,7 +595,7 @@ class _Process:
                 "died", f"its process exited with {self.proc.returncode} without saying how the task ended"
                 + (" (killed: the kernel does so when memory runs out)" if killed else ""),
                 extra={"starved": "memory"} if killed else {}), pid=None, current_cell=None)
-            self.store.pause_lane(task["repo"], f"task #{self.task_id}: its process exited unexpectedly")
+            lanepause.hold(self.store, task, f"task #{self.task_id}: its process exited unexpectedly")
             return "interrupted"
         return task["status"]
 
@@ -643,6 +643,7 @@ def work(
     pause: Callable[[], None] | None = None,
     machine: Callable[[], capacity.Machine] | None = None,
     backoff: Callable[[float], None] | None = None,
+    clock: Callable[[], datetime] | None = None,
     **run_kwargs,
 ) -> WorkReport:
     """Run queued work until nothing is runnable and nothing is out, or
@@ -656,6 +657,10 @@ def work(
     A full disk does not end it (`disk_full`): it waits (`DISK_WAITS_S`, by `backoff`)
     with its work out and its lock held, tries the pass again, and once the store takes
     writes the level halves for it (`capacity.disk_filled`); after `DISK_GIVE_UP_S` it stops.
+
+    A lane paused past `config.lane_unpause_minutes` opens at the next pass (`lanepause.thaw`,
+    on `clock()`), and a dispatcher that ran work there waits for it rather than leave the
+    queue idle: nobody has to be watching.
     """
     defaults = defaults or Options()
     parallel = config.enabled("parallel", os.environ) if parallel is None else parallel
@@ -672,6 +677,7 @@ def work(
                 return _Process(task, where, store, defaults)
     machine = machine or (lambda: capacity.machine(home()))
     backoff = backoff or time.sleep
+    clock = clock or (lambda: datetime.now(UTC))
     ceiling = config.max_parallel(os.environ)
     report, out, started, wanting, waits = WorkReport(), [], 0, False, False
     full_for: float | None = None  # seconds waited for space, while the disk is full
@@ -703,6 +709,7 @@ def work(
                 _settle(store)
             if stopped:
                 _recover(store)
+            lanepause.thaw(store, os.environ, now=clock())
             launched: list[tuple[dict, Path]] = []
             if started < max_tasks:
                 with capacity.held(home()):
@@ -739,7 +746,8 @@ def work(
             through()
             if launched:
                 continue  # look again at once: a finished run may have opened a lane
-            if not out and (not waits or started >= max_tasks):
+            if not out and (not waits or started >= max_tasks) and not (
+                    report.ran and started < max_tasks and lanepause.opening(store, repo)):
                 report.at_limit = started >= max_tasks and bool(
                     store.queued_in(repo) if repo is not None else any(lane["queued"] for lane in store.lanes()))
                 report.stopped_because = (

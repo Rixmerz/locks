@@ -885,7 +885,18 @@ def endings(store: Store, session_id: str, *, claim: str | None = None) -> tuple
             lines.append(f"  its lane is paused on it: {waiting} queued task(s) wait. Dismissing or resuming it "
                          "opens the lane; when the queued work does not depend on it, tell the person and "
                          f"run `cauce lanes --unpause {t.get('repo')}` to let them start now")
+        if (paused := _lane_pause(store, t.get("repo"))):
+            lines.append(f"  ⚠ {paused}")
     return "\n".join(lines), [t["id"] for t in ended]
+
+
+def _lane_pause(store: Store, repo_key: str | None) -> str:
+    """What a paused lane with queued work says of itself, for a stop notice; "" when it is open.
+    Imported here: the prompt hook imports this module and must stay light."""
+    from cauce import lanepause
+
+    pause = lanepause.of(store, repo_key)
+    return pause.line(datetime.now(UTC)) if pause else ""
 
 
 #: This many endings at once are told in short: each pass in one line.

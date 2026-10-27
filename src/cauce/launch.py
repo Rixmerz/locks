@@ -432,6 +432,9 @@ class WorkerResult:
     #: The launch broke (a timeout, no JSON, an errored session), not the work:
     #: the one failure a retry can help.
     transient: bool = False
+    #: The worker ran past its time with nothing changed: more time may be all it needs
+    #: (`dispatch.recover` resumes it once with more).
+    timed_out: bool = False
     #: What says the network dropped under it (`ENOTFOUND`, a connection error):
     #: the same cell again after a wait, its work kept, never a block at once.
     network: str = ""
@@ -602,7 +605,7 @@ def run(
                 "without a verdict", changed_paths=changed, duration_s=float(spec.timeout_s))
         return WorkerResult(
             False, Failure.ENVIRONMENT, f"the worker exceeded its {spec.timeout_s}s timeout",
-            duration_s=float(spec.timeout_s), transient=True,
+            duration_s=float(spec.timeout_s), transient=True, timed_out=True,
         )
     except FileNotFoundError as exc:
         raise LaunchError(f"{claude_bin!r} is not on PATH: a worker that cannot start is a "

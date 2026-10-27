@@ -16,12 +16,13 @@ the history the fix is for.
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime, timedelta
 
-from cauce import after
+from cauce import after, config, lanepause
 from cauce.matrix import turns_for
 from cauce.store import Store
 
@@ -145,6 +146,22 @@ def lanes_paused_on_ended(store: Store, **_) -> Iterable[Finding]:
                           f"the lane is paused on #{task['id']}, which is {task['status']}: "
                           f"{lane['queued']} queued task(s) wait on nothing",
                           f"cauce lanes --unpause {lane['repo']}", task["id"], lane["repo"])
+
+
+def lanes_paused_with_queued_work(store: Store, *, now: datetime, **_) -> Iterable[Finding]:
+    """A lane paused with queued work idle behind it for longer than the limit a pause may last
+    (`config.lane_unpause_minutes`): it either waits on a person who is not watching (a stop only
+    they clear), or should have opened by itself and did not, since no dispatcher or hook ran.
+    One paused on a task that left the board is `lane-paused-on-ended`'s."""
+    limit = timedelta(minutes=config.lane_unpause_minutes(os.environ))
+    for pause in lanepause.pauses(store):
+        task = store.get_task(pause.task_id) if pause.task_id else None
+        if (task and task["status"] in _ENDED) or pause.age(now) < limit:
+            continue
+        yield Finding("lane-paused-with-queued-work", BROKEN,
+                      f"{pause.queued} queued task(s) sit idle behind a lane paused for "
+                      f"{int(pause.age(now).total_seconds() // 60)} min: {pause.reason}; it {pause.opens(now)}",
+                      f"cauce lanes --unpause {pause.repo}", pause.task_id, pause.repo)
 
 
 def running_with_no_process(store: Store, *, now: datetime, alive: Callable[[int | None], bool],
@@ -625,8 +642,8 @@ def pickups_nobody_saw(store: Store, *, since: str | None, **_) -> Iterable[Find
 
 
 RULES: tuple[Callable[..., Iterable[Finding]], ...] = (
-    lanes_paused_on_ended, running_with_no_process, queued_with_no_dispatcher, held_behind_gone, wait_judged_on_gone,
-    resumes_that_never_ran,
+    lanes_paused_on_ended, lanes_paused_with_queued_work, running_with_no_process, queued_with_no_dispatcher,
+    held_behind_gone, wait_judged_on_gone, resumes_that_never_ran,
     parts_that_lost_their_mark, joins_short_of_their_parts, attempts_with_no_session, turns_under_the_kind,
     format_failures_that_climbed, fix_rounds_off_their_base, candidates_on_trial_at_once, revisions_judged_twice,
     trials_never_sampled, notes_proven_unbriefed, preexisting_that_was_not, problems_open_after_pass,

@@ -121,6 +121,24 @@ def task_diffs(task_id: int, live: bool) -> list[dict[str, Any]]:
              "newText": f["new"] or ""} for f in (found or {}).get("files", [])]
 
 
+def lane_notice(cwd: str) -> str:
+    """What a paused lane in the session's folder says of itself, loudly, for the editor: its
+    queued work is idle and nobody may be watching. "" when the lane is open or nothing can be
+    read; read only."""
+    from datetime import UTC, datetime
+    from pathlib import Path
+
+    from cauce import lanepause, repo
+    from cauce.store import Store
+
+    store = Store.open()
+    try:
+        pause = lanepause.of(store, repo.key(Path(cwd)))
+    finally:
+        store.close()
+    return f"⚠ {pause.line(datetime.now(UTC))}" if pause else ""
+
+
 class Agent:
     def __init__(self, out: TextIO, err: TextIO, popen: Callable[..., Any], killpg: Callable[[int, int], None],
                  grace: float, diffs: Callable[[int, bool], list[dict[str, Any]]] = task_diffs,
@@ -324,6 +342,11 @@ class Agent:
         if session.mcp_ignored:
             session.mcp_ignored = False
             text = MCP_NOTICE + ("\n\n" + text if text else "")
+        try:
+            if notice := lane_notice(session.cwd):
+                text += ("\n\n" if text else "") + notice
+        except Exception:  # a view: what cannot be read is left out, never the answer
+            traceback.print_exc(file=self._err)
         if text:
             self.update(session_id, {"sessionUpdate": "agent_message_chunk",
                                      "content": {"type": "text", "text": text}})

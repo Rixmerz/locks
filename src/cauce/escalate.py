@@ -117,6 +117,8 @@ class Attempt:
     evidence: str = ""
     #: The launch broke, not the work (see `WorkerResult.transient`).
     transient: bool = False
+    #: The worker ran past its time with nothing changed (see `WorkerResult.timed_out`).
+    timed_out: bool = False
     #: The problems it reported, as records: two cells that place the same ones agree.
     findings: tuple[dict[str, str], ...] = ()
     #: What says the network dropped under it (see `WorkerResult.network`).

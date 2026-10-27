@@ -1031,11 +1031,12 @@ def _area_brief(area: Mapping[str, Any], origin: str) -> str:
 def _take_back(store: Store, run: Mapping[str, Any], plan: Mapping[str, Any], why: str) -> None:
     """A plan's pass the engine cannot use, taken back: it stops as `parts`, a replan, and
     the run stops there, its lane paused as a step's stop pauses it; the session is told."""
-    from cauce import stops
+    from cauce import lanepause, stops
 
     stops.record(store, plan["id"], stops.Stop("parts", why))
     if plan.get("dispatched"):
-        store.pause_lane(run["repo"], f"task #{plan['id']} ended replan: {clip(why, 200, one_line=True)}")
+        lanepause.hold(store, {**plan, "repo": run["repo"]},
+                       f"task #{plan['id']} ended replan: {clip(why, 200, one_line=True)}")
 
 
 def _quoted(text: str) -> str:

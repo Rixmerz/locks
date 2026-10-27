@@ -72,8 +72,11 @@ export async function renderBoard(ctx) {
   const deciding = b.needs_you.filter(keep).filter((t) => t.waits_on === "orchestrator");
   const running = b.running.filter(keep);
   const answering = chosen ? b.answering.filter(keep).length : b.counts.answering;
+  // A lane paused with work waiting behind it, said above everything: nobody may be watching it.
+  const alerts = b.queued.filter((lane) => lane.pause).map((lane) => h("div", { class: "lane-alert", role: "alert" }, lane.pause.line));
   return h("div", {},
     h("div", { class: "toolbar" }, picker),
+    ...alerts,
     h("div", { class: "columns" },
       // Nothing waits on the person here: the orchestrating session decides, or asks them in its conversation.
       column("For the orchestrator", needs.length + deciding.length, [

@@ -255,7 +255,8 @@ def test_a_task_queued_by_hand_starts_the_dispatcher_too(git_repo, monkeypatch, 
 
 
 def test_a_task_process_that_dies_unannounced_is_interrupted(store: Store):
-    task = store.enqueue("x", repo="r", cwd="/x")
+    task = store.enqueue("rewrite src/app.py", repo="r", cwd="/x")
+    store.enqueue("then edit src/app.py", repo="r", cwd="/x")  # it depends on what the dead run left
     store.claim(task["id"])
     handle = object.__new__(flow._Process)
     handle.task_id, handle.store = task["id"], store

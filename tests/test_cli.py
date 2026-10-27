@@ -1190,9 +1190,10 @@ def test_resuming_the_task_a_lane_paused_on_opens_the_lane_and_a_pause_on_anothe
     _stub_run(monkeypatch)
     key = str(git_repo.resolve())
     store = Store.open()
-    died = store.create_task("create the routes", status="running", source="cauce", repo=key, cwd=str(git_repo),
-                             kind="implement", pid=_gone_pid(), dispatched=1)
+    died = store.create_task("create the routes in src/routes.py", status="running", source="cauce", repo=key,
+                             cwd=str(git_repo), kind="implement", pid=_gone_pid(), dispatched=1)
     other = store.create_task("other", status="failed", source="cauce", repo=key, cwd=str(git_repo), kind="implement")
+    store.enqueue("then extend src/routes.py", repo=key, cwd=str(git_repo))  # it depends on what the dead run left
     assert flow.sweep(store) == [died["id"]]
     assert store.lanes()[0]["paused"]
     store.close()

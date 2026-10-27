@@ -27,7 +27,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -232,6 +232,11 @@ def waiting(store: Store, task: Mapping) -> str | None:
         return held
     if task.get("status") == "queued" and (until := _limit_holds(store)):
         return f"waits for the account's usage limit to reset ({until})"
+    if task.get("status") == "queued":
+        from cauce import lanepause  # it reads this module
+
+        if (pause := lanepause.of(store, task.get("repo"))) is not None:
+            return pause.short(datetime.now(UTC))
     if task.get("status") != "queued" or task.get("parallel") != 0:
         return None
     ahead = [t["id"] for t in store.dispatched_running(task.get("repo"))]
@@ -386,10 +391,14 @@ def revive(store: Store, root: Path, env: Mapping[str, str], *,
     """Start a dispatcher for every lane with queued work that may run and none to run it
     (the `autowork` setting): one that died (a full disk, a killed process) leaves its
     queue still until somebody types `cauce work`. The hooks call it; never a GET. A lane
-    paused on a person, or whose work is all held behind other work, is left alone, and
-    each lane is tried at most every `REVIVE_EVERY_S`. The lanes it started a dispatcher for."""
+    paused past its limit is opened first (`lanepause.thaw`); one still paused (or waiting on
+    the person), or whose work is all held behind other work, is left alone, and each lane is
+    tried at most every `REVIVE_EVERY_S`. The lanes it started a dispatcher for."""
     if not config.enabled("autowork", env) or held(root, "*"):
         return []
+    from cauce import lanepause  # it reads this module
+
+    lanepause.thaw(store, env)  # a lane paused past its limit is open again, so it is revived below
     now = time.time() if now is None else now
     revived: list[str | None] = []
     for lane in store.lanes():
@@ -412,10 +421,11 @@ def revive(store: Store, root: Path, env: Mapping[str, str], *,
 #: the work it kept, before it is the orchestrator's to decide.
 AUTO_RESUMES = 1
 #: Stops the orchestrator would always continue the same way, so no session is woken for
-#: them: a worker that died, work that outgrew its turns (resumed with more), a network that
-#: stayed down through cauce's waits, a machine under load through its waits. Each is cauce's
-#: own account (`stops`), never a judgment about the work.
-MECHANICAL = ("died", "turns", "network", "load", "limit")
+#: them: a worker that died, work that outgrew its turns or ran out of time twice with nothing
+#: changed (resumed with more), a network that stayed down through cauce's waits, a machine
+#: under load through its waits. Each is cauce's own account (`stops`), never a judgment about
+#: the work.
+MECHANICAL = ("died", "turns", "timeout", "network", "load", "limit")
 #: Only deaths this recent are resumed on their own: an upgrade never wakes old ones.
 AUTO_RESUME_WITHIN_S = 6 * 3600
 #: A usage limit's resume waits this long past the reset its message named (a minute's word),
@@ -513,7 +523,8 @@ def recover(store: Store, root: Path, env: Mapping[str, str], *, popen: Callable
         try:
             (root / "work").mkdir(parents=True, exist_ok=True)
             with open(root / "work" / "auto-resume.log", "a") as out:
-                more = ["--max-turns", str(stops.RESUME_TURNS)] if stop.cause == "turns" else []
+                # More turns bring more time (`launch.timeout_for`): a worker that timed out gets it.
+                more = ["--max-turns", str(stops.RESUME_TURNS)] if stop.cause in ("turns", "timeout") else []
                 start([sys.executable, "-m", "cauce", "resume", str(task["id"]), "--unattended", *more],
                       cwd=str(task["cwd"]), env=child_env(env), stdin=subprocess.DEVNULL, stdout=out,
                       stderr=subprocess.STDOUT, start_new_session=True)

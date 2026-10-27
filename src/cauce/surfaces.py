@@ -98,6 +98,13 @@ def disjoint(a: Sequence[str], b: Sequence[str]) -> bool:
     return True
 
 
+def touch(a: Sequence[str], b: Sequence[str]) -> bool:
+    """Whether two sets of paths or surfaces, both naming something, may reach the same file.
+    Where `disjoint` says no when in doubt, this says no when nothing shows it: a side that
+    names nothing touches nothing."""
+    return bool(a) and bool(b) and not disjoint(a, b)
+
+
 def overlapping(groups: Mapping[str, Sequence[str]]) -> list[str]:
     """Each pair of surfaces of two groups (a plan's parts) that may touch the same file,
     as `api's src/** and web's src/web/**`; empty when every group is disjoint from the rest."""

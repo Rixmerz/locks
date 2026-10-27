@@ -7,11 +7,12 @@ import os
 import re
 from collections import Counter, defaultdict
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from cauce import capacity, config, dispatch, flow, habits, phase, progress, project, stops, usage
+from cauce import capacity, config, dispatch, flow, habits, lanepause, phase, progress, project, stops, usage
 from cauce.matrix import LADDERS
 from cauce.store import Store
 
@@ -151,8 +152,12 @@ def board(store: Store, repos: set[str] | None = None, session: str | None = Non
     for repo, lane in lanes.items():
         if lane["paused"] and repo not in queued and (repos is None or repo in repos):
             queued[repo] = {"repo": repo, "paused": True, "reason": lane["reason"], "tasks": []}
+    now = datetime.now(UTC)
     for lane in queued.values():
         lane["dispatching"] = dispatch.held(store.path.parent, lane["repo"] or "*")
+        # A pause that keeps queued work back is said loudly: since when, what opens it (`cauce.lanepause`).
+        stopped = lanepause.of(store, lane["repo"] or None)
+        lane["pause"] = stopped.data(now) if stopped else None
     # The workers this machine runs at once, every repository's together, and each lane's share.
     ceiling = config.max_parallel(os.environ)
     level = capacity.current(store.path.parent, ceiling=ceiling)

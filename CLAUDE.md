@@ -39,7 +39,7 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `docs/images/` | the README's screenshots of `cauce ui`, taken on demo data with generic project names |
 | `src/cauce/roles/`, `src/cauce/skills/` | the bundled team and the skills it carries; every vendored skill keeps its license, and `skills/README.md` credits it and lists what cauce changed |
 | `src/cauce/adapters/` | neighbours the core *adopts*: read their data, brief, route and assess with it. `livespec.py` is the first; `engram.py` reads the team's engram memory over its server and writes to it only opt-in |
-| `src/cauce/config.py` | cauce's settings (`livespec`, `parallel`, `autowork`, `names`, `notes`, `scribe`, `prune`, `plugins`, `verifier`, `race`, `route`, `primer`, `trunk`, `overlap`, `late_verifier`, `specs`, `tracer`, `habit_review`, `habit_auto`, `role_trials`, `engram`, `engram_write`, `delegate`, all on/off; `compact`, a word; `max_parallel`, `auto` or a number), copied from plugin options by SessionStart |
+| `src/cauce/config.py` | cauce's settings (`livespec`, `parallel`, `autowork`, `names`, `notes`, `scribe`, `prune`, `plugins`, `verifier`, `race`, `route`, `primer`, `trunk`, `overlap`, `late_verifier`, `specs`, `tracer`, `habit_review`, `habit_auto`, `role_trials`, `engram`, `engram_write`, `delegate`, all on/off; `compact`, a word; `max_parallel`, `auto` or a number; `lane_unpause_minutes`, a number), copied from plugin options by SessionStart |
 | `src/cauce/ci.py` | what a repository's own checks run, read from its files: the scripts a command names (package.json, deno.json), whether its tests drive a headless browser, and its CI's jobs (`.github/workflows/*.yml`, a line reader, no YAML dependency) with the services and env each sets, and the jobs a person quieted per repository |
 | `src/cauce/orchestrate.py` | the loop: plan, attempt, verify, move, remember |
 | `src/cauce/signature.py` | the tool-call signature and the append-only log the PostToolUse fast path writes; imports nothing heavy |
@@ -64,6 +64,7 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `src/cauce/grants.py` | what workers may do: the permission mode per model (auto; Haiku bypasses) and the rules a person keeps per repository with `cauce allow` |
 | `src/cauce/runtime.py` | the Node a project declares (`.nvmrc`, `.node-version`, `engines.node`), or its installed dependencies need when it declares none, found among nvm's and put first on a worker's PATH |
 | `src/cauce/allow.py` | a refused call → the `--allow` rules that let it through, one per program; suggestions only, nothing is granted |
+| `src/cauce/lanepause.py` | when a stopped task pauses its lane (only for queued work that depends on it through files), how long a pause may last (`thaw`, `config.lane_unpause_minutes`; never past a stop only the person clears), and the one line every view says of a pause; light, the dispatcher, hooks, UI, ACP and `doctor` read it |
 | `src/cauce/stops.py` | why a task stopped, who made the call, and the command that continues it; one account on its `finished` event; light, the hooks and the UI read it |
 | `src/cauce/orchestrator.py` | which session orchestrates a project (`.cauce/orchestrator.json`): claimed by sending work, handed on by a relay, a clear in its place or going quiet, with the work the old one sent; stdlib |
 | `src/cauce/project.py` | a project's `.cauce/` folder: enrollment (only enrolled projects show in the UI) and `sessions.json`, the session names; stdlib, no git call |
@@ -730,6 +731,16 @@ yields the default kind, not a guess.
   that differs from `haiku_name` is theirs, and nothing in cauce overwrites it.
 - The UI shows one project at a time and takes no task: work is asked for in
   a session. Claude Code's own task files are read, never written.
+- A lane never waits for a person who is not watching (`cauce.lanepause`). A stopped task pauses its lane
+  only when queued work depends on it through files (`overlapping`: it names or declares one the stopped task
+  changed, declared or named; work queued `--after` it is held by that hold, never by the lane), so one
+  blocked task leaves the rest of the queue running. A pause that stays opens by itself after
+  `lane_unpause_minutes` (`thaw`: the dispatcher's pass, which waits for it when it ran work there, and the
+  hooks' revive), unless the stop's cause is one only the person clears (`stops.PERSON_ONLY`); in every case
+  `Pause.line` is said by the stop notice, `cauce tasks`/`lanes`/`work`, each queued row (`dispatch.waiting`),
+  the board's banner, the end of an ACP prompt, and `cauce doctor` (`lane-paused-with-queued-work`). A worker
+  that timed out with nothing changed stops as `timeout` and is resumed once on its own with more turns, so
+  more time (`dispatch.MECHANICAL`).
 - A lane pauses only on a task the dispatcher started, and never on one a
   person cancelled or on an investigator's; it opens again by itself when that task leaves the board
   (dismissed, superseded, or resumed to a pass), and the queue starts again. A resume that reopens it, or `cauce lanes

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 from cauce import (
@@ -24,6 +25,7 @@ from cauce import (
     flow,
     habits,
     hooks,
+    lanepause,
     orchestrate,
     orchestrator,
     progress,
@@ -952,8 +954,12 @@ def cmd_tasks(args: argparse.Namespace) -> int:
         # None here, but work elsewhere: say how much and where to see it.
         elsewhere = [] if tasks or here is None else store.list_tasks(
             status=args.status or None, limit=10_000, source=sources)
+        # A paused lane with queued work is said first, whatever else is listed: nobody may be watching it.
+        paused = [p.line(datetime.now(UTC)) for p in lanepause.pauses(store) if here is None or p.repo == here]
     finally:
         store.close()
+    for line in paused:
+        print(f"⚠ {line}")
     project = None
     for t in tasks:
         cell = t["final_cell"] or t["start_cell"] or ""
@@ -1372,6 +1378,15 @@ def cmd_config(args: argparse.Namespace) -> int:
             print("a ceiling only: the level under it already adapts to the API, memory, disk and load "
                   "(`cauce lanes` says where it is and why); `auto` puts no ceiling over it")
         return 0
+    if args.key == "lane_unpause_minutes":
+        minutes = config.minutes_word(args.value)
+        if minutes is None:
+            print("expected a whole number of minutes from 1: how long a paused lane waits before it opens by itself",
+                  file=sys.stderr)
+            return 1
+        config.save({args.key: minutes})
+        print(f"{args.key} = {minutes}")
+        return 0
     if args.key in config.CHOICES:
         picked = config.word(args.key, args.value)
         if picked is None:
@@ -1591,6 +1606,8 @@ def cmd_lanes(args: argparse.Namespace) -> int:
         for key in [*rows, *(k for k in shared if k not in rows)]:
             lane = rows.get(key) or {"queued": 0, "paused": 0}
             state = f"paused: {lane['reason']}" if lane["paused"] else "open"
+            if pause := lanepause.read(store, lane, os.environ):
+                state += f" · {pause.queued} queued not starting, it {pause.opens(datetime.now(UTC))}"
             share = f" · {shared[key].text()}" if key in shared else ""
             print(f"{key or '-'}  {lane['queued']} queued  {state}{share}")
         return 0
@@ -1630,6 +1647,14 @@ def cmd_work(args: argparse.Namespace) -> int:
             report.stopped_because += ("; a fresh dispatcher takes what was queued as this one left" if unseen
                                        and not report.at_limit else "; a fresh dispatcher takes the rest")
     print(report.text())
+    store = Store.open()
+    try:
+        # The dispatcher leaves a paused lane's queue idle: say so, never quietly.
+        for pause in lanepause.pauses(store):
+            if key is None or pause.repo == key:
+                print(f"⚠ {pause.line(datetime.now(UTC))}")
+    finally:
+        store.close()
     return 0 if all(r.status == "done" for r in report.ran) else 1
 
 

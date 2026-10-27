@@ -46,6 +46,7 @@ from cauce import (
     grants,
     habits,
     isolate,
+    lanepause,
     launch,
     models,
     notes,
@@ -1571,7 +1572,8 @@ def run(
                             **({"refused_but_written": list(result.overcome)} if result.overcome else {}))
             attempt = Attempt(cell, turns, result.passed, result.failure, result.summary, result.denied,
                               allow=result.allow, changed=result.changed_paths, evidence=result.evidence[-1500:],
-                              transient=result.transient, findings=result.findings, network=result.network,
+                              transient=result.transient, timed_out=result.timed_out, findings=result.findings,
+                              network=result.network,
                               load=result.load, shape=result.shape, limited=result.limited,
                               retry_after_s=result.retry_after_s,
                               blockers=open_blockers, stands=bool(stands) and result.failure in REPLAN)
@@ -1723,7 +1725,10 @@ def run(
         # An investigator's stop is no broken state of the project: the person's queue goes on.
         reading_for_init = '"investigation"' in (store.get_task(task["id"]).get("options") or "")
         if status != "done" and store.get_task(task["id"])["dispatched"] and not by_a_person and not reading_for_init:
-            store.pause_lane(key, f"task #{task['id']} ended {status}: {clip(report.summary, 200, one_line=True)}")
+            # Only queued work that depends on what it left waits; the rest of the queue goes on.
+            lanepause.hold(store, {**task, "repo": key},
+                           f"task #{task['id']} ended {status}: {clip(report.summary, 200, one_line=True)}",
+                           [*report.changed, *changed])
         if workspace is None:
             report.changed = sorted(changed)
         if status == "done":
@@ -2219,6 +2224,8 @@ def _cause(decision: Decision, attempt: Attempt) -> str:
             return "permission"
         if attempt.limited == "usage" and attempt.failure is Failure.ENVIRONMENT:
             return "limit"
+        if attempt.timed_out:
+            return "timeout"
         return "network" if attempt.network else "load" if attempt.load else "environment"
     if decision.move is Move.NEEDS_APPROVAL:
         return "approval"

@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **A stopped task no longer pauses its whole lane.** One blocked task (an environment that
+  failed twice, a worker past its 1800 s) left thirteen unrelated queued tasks idle for hours, and
+  nothing said so. Now the lane pauses only when queued work depends on the stopped task through
+  files: it names or declares one the stopped task changed, declared or named. Work queued
+  `--after` it waits by its own hold, as before; everything else goes on.
+- **A lane that is paused anyway opens by itself** after `lane_unpause_minutes` (default 15,
+  `cauce config lane_unpause_minutes N`, `CAUCE_LANE_UNPAUSE_MINUTES`), unless the stop needs
+  something only the person grants (a permission rule, an approval, a folder that is gone). The
+  dispatcher that ran the work waits for it instead of leaving the queue idle; the hooks open it
+  at a turn's end; a `lane_unpaused` event says so on the task it waited on.
+- **A worker that ran past its time with nothing changed is resumed once on its own, with more
+  time.** Its block is now the `timeout` cause (it was `environment`): `cauce resume --unattended
+  --max-turns 120` runs it again, and 120 turns bring two hours (`launch.timeout_for`). A second
+  timeout is the orchestrator's. An environment wall the worker named is still a person's.
+
+### Added
+
+- **A paused lane with queued work is said loudly, everywhere:** the stop notice a session
+  hears (`⚠ lane … is PAUSED for N min with M queued task(s) not starting …`), `cauce tasks`
+  (first lines), `cauce lanes` and `cauce work`, each queued task's row, a banner on the board,
+  the end of every ACP prompt in the editor, and `cauce doctor` (`lane-paused-with-queued-work`,
+  for a lane paused longer than the limit with work idle behind it).
+
 ## [0.55.0] - 2026-10-27
 
 ### Added

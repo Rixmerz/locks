@@ -865,10 +865,16 @@ class Store:
             (repo, f"task #{task_id} %")).fetchone()
         return int(row["queued"]) if row else 0
 
+    def lane(self, repo: str | None) -> dict | None:
+        """One lane's record (paused or not, and when it last changed); None when it has none."""
+        row = self._conn.execute(
+            "SELECT repo, paused, reason, updated_at AS paused_at FROM lanes WHERE repo = ?", (repo or "",)).fetchone()
+        return dict(row) if row else None
+
     def lanes(self) -> list[dict]:
         """Every repository with queued work or a lane record, and its state."""
         rows = self._conn.execute(
-            "SELECT r.repo, COALESCE(l.paused, 0) AS paused, l.reason, "
+            "SELECT r.repo, COALESCE(l.paused, 0) AS paused, l.reason, l.updated_at AS paused_at, "
             "(SELECT count(*) FROM tasks q WHERE q.repo IS r.repo AND q.status = 'queued') AS queued "
             "FROM (SELECT DISTINCT repo FROM tasks WHERE status = 'queued' UNION SELECT repo FROM lanes) r "
             "LEFT JOIN lanes l ON l.repo = r.repo ORDER BY r.repo"

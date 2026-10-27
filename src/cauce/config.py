@@ -107,6 +107,9 @@ DEFAULTS: dict[str, Any] = {
     # ceiling over the level the dispatcher adapts to the API and the machine; a number
     # is the person's ceiling, and the level still adapts under it.
     "max_parallel": "auto",
+    # A lane paused on a stopped task opens by itself after this many minutes, unless the stop
+    # needs something only the person grants (`cauce.lanepause`): nobody is told to watch it.
+    "lane_unpause_minutes": 15,
 }
 
 #: Settings that take one of a few words rather than on or off.
@@ -179,13 +182,27 @@ def max_parallel(env: Mapping[str, str]) -> int | None:
     return None if picked == "auto" else int(picked)
 
 
+def minutes_word(raw: Any) -> int | None:
+    """`raw` as `lane_unpause_minutes` takes it: a whole number of minutes from 1; None otherwise."""
+    value = str(raw).strip() if isinstance(raw, str | int) and not isinstance(raw, bool) else ""
+    return int(value) if value.isdigit() and int(value) >= 1 else None
+
+
+def lane_unpause_minutes(env: Mapping[str, str]) -> int:
+    """How long a paused lane waits before it opens by itself: the `CAUCE_LANE_UNPAUSE_MINUTES`
+    variable, else the file, else the default; a value it does not take reads as unset."""
+    return (minutes_word(env.get("CAUCE_LANE_UNPAUSE_MINUTES")) or minutes_word(load(env).get("lane_unpause_minutes"))
+            or DEFAULTS["lane_unpause_minutes"])
+
+
 def sync_plugin_options(env: Mapping[str, str]) -> None:
     """Copy `CLAUDE_PLUGIN_OPTION_<KEY>` values into the file, for the commands
     that never see them."""
     updates: dict[str, Any] = {}
     for key in DEFAULTS:
         raw = env.get(f"CLAUDE_PLUGIN_OPTION_{key.upper()}")
-        value = ceiling_word(raw) if key == "max_parallel" else word(key, raw) if key in CHOICES else _bool(raw)
+        value = (ceiling_word(raw) if key == "max_parallel" else minutes_word(raw) if key == "lane_unpause_minutes"
+                 else word(key, raw) if key in CHOICES else _bool(raw))
         if value is not None:
             updates[key] = value
     if updates and any(load(env).get(k) != v for k, v in updates.items()):

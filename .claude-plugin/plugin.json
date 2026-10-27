@@ -182,6 +182,12 @@
       "title": "Workers at once",
       "description": "The most workers this machine runs at once, every repository's together. auto: no ceiling; cauce starts at what the machine can hold (its CPUs, free memory and free disk), adds one when work waits and the last tasks ended with no limit, and halves on a rate limit, an overloaded API, a worker the machine starved, or low memory or disk. A number: your ceiling, and the level still adapts under it. Each repository with work is reserved its share, and lends what it does not use. Cost never moves it.",
       "default": "auto"
+    },
+    "lane_unpause_minutes": {
+      "type": "number",
+      "title": "Minutes before a paused lane opens by itself",
+      "description": "A repository's queue pauses only behind a stopped task that queued work depends on (it names files that task changed). A lane paused anyway opens by itself after this many minutes, unless the stop needs something only you grant (a permission rule, an approval, a folder that is gone): then it stays paused and every view says so. A whole number of minutes.",
+      "default": 15
     }
   },
   "types": "./types/index.d.ts"

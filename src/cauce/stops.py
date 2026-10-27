@@ -43,6 +43,8 @@ WHO = {
 CAUSES = {
     "permission": ("blocked", "settings"),
     "environment": ("blocked", "environment"),
+    # The worker ran past its time twice with nothing changed: cauce resumes it once, with more time.
+    "timeout": ("blocked", "environment"),
     "network": ("blocked", "network"),
     # The check's tests kept timing out on a loaded machine, through cauce's waits.
     "load": ("blocked", "environment"),
@@ -240,6 +242,8 @@ def what_to_do(stop: Stop) -> str:
         "permission": "allow what was refused for this run, or add --keep to keep it for every task here, "
                       "then resume",
         "environment": "fix what failed to run, then resume",
+        "timeout": "the worker ran past its time twice and changed nothing; cauce resumes it once on its own with "
+                   "more time (`--max-turns`): if that runs out too, split the task or resume it with more turns",
         "network": "the network dropped and stayed down through cauce's waits; its work is kept: resume it once "
                    "the network is back",
         "limit": "the account's usage limit stopped it; its work is kept: cauce resumes it once the limit "

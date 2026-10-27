@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from cauce import dispatch, flow, workflows
 from cauce.escalate import Failure
 from cauce.launch import WorkerResult
@@ -21,15 +23,25 @@ def _runner(results):
     return runner
 
 
-def test_a_lane_runs_in_order_and_pauses_on_the_first_failure(git_repo, store: Store):
+class _Waited(Exception):
+    """The dispatcher reached its wait for a paused lane to open: what a test came to see."""
+
+
+def _wait_for_the_lane() -> None:
+    raise _Waited
+
+
+def test_a_lane_runs_in_order_and_pauses_on_a_failure_the_next_task_depends_on(git_repo, store: Store):
     key = str(git_repo.resolve())
-    for text in ("first", "second", "third"):
+    for text in ("first", "edit src/shared.py", "then edit src/shared.py too"):
         store.enqueue(text, repo=key, cwd=str(git_repo))
-    report = flow.work(store, runner=_runner([ok(), bad(Failure.SPEC_BUG, "cannot be done")]))
-    assert [r.status for r in report.ran] == ["done", "replan"]
-    assert "paused" in report.stopped_because or "nothing runnable" in report.stopped_because
+    # The lane opens by itself later (`lanepause.thaw`): the dispatcher that ran the work waits for that.
+    with pytest.raises(_Waited):
+        flow.work(store, runner=_runner([ok(), bad(Failure.SPEC_BUG, "cannot be done")]), pause=_wait_for_the_lane)
     lane = store.lanes()[0]
-    assert lane["paused"] and "replan" in lane["reason"] and lane["queued"] == 1
+    assert lane["paused"]
+    assert "replan" in lane["reason"]
+    assert lane["queued"] == 1
     first = store.list_tasks(status=["done"])[0]
     assert first["title"] == "first" and first["source"] == "cauce" and first["dispatched"] == 1
     assert next(m["role"] for m in store.messages(first["id"])) == "user"  # the queued text kept its id
@@ -434,7 +446,8 @@ def test_queued_options_reach_the_run():
 
 
 def test_the_sweep_marks_dead_runs_and_abandoned_prompts(store: Store):
-    dead = store.create_task("dead", status="running", source="cauce", pid=999999, repo="r", dispatched=1)
+    dead = store.create_task("fix src/dead.py", status="running", source="cauce", pid=999999, repo="r", dispatched=1)
+    store.enqueue("then edit src/dead.py", repo="r", cwd="/x")  # it depends on what the dead run left
     live = store.create_task("live", status="running", source="cauce", pid=1, repo="r")
     prompt = store.create_task("old prompt", status="running", source="hook", session_id="s")
     child = store.create_task("child", status="running", source="delegation", session_id="s")

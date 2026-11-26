@@ -54,3 +54,12 @@ def test_unknown_kind_falls_back_and_read_only_kinds_are_known():
 def test_estimate():
     assert estimate_usd(Cell("sonnet", "low"), 1_000_000, 100_000) == pytest.approx(3.0)
     assert set(MODELS) == {"haiku", "sonnet", "opus", "fable"}
+
+
+def test_docs_starts_on_sonnet_and_keeps_haiku_as_probation():
+    from locks import matrix
+
+    assert matrix.ladder_for("docs")[0].label == "sonnet/medium"
+    assert matrix.PROBATION["docs"].label == "haiku/medium"
+    assert matrix.reach("docs")[0].label == "haiku/medium"
+    assert matrix.reach("docs")[1].label == "sonnet/medium"

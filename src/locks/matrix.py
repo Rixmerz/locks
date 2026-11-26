@@ -124,7 +124,7 @@ LADDERS: dict[str, tuple[Cell, ...]] = {
     "chat": ladder("sonnet/low", "sonnet/medium"),
     "classify": ladder("haiku/low", "haiku/medium", "sonnet/low"),
     "explore": ladder("haiku/medium", "haiku/high", "sonnet/medium"),
-    "docs": ladder("haiku/medium", "haiku/high", "sonnet/medium"),
+    "docs": ladder("sonnet/medium", "sonnet/high", "opus/high"),
     "test": ladder("sonnet/medium", "sonnet/high", "opus/high"),
     "refactor": ladder("sonnet/medium", "sonnet/high", "opus/high"),
     "implement": ladder("sonnet/medium", "sonnet/high", "sonnet/xhigh", "opus/high"),
@@ -196,6 +196,10 @@ PROBATION: dict[str, Cell] = {"implement": Cell("haiku", "high"),
                                # haiku/medium was as right as haiku/high on both, and two to one and a
                                # half times as fast (`kinds.py`, 0.64): still slower than the first rung.
                                "refactor": Cell("haiku", "medium"), "test": Cell("haiku", "medium"),
+                               # docs started on haiku/medium and passed 43% of 21 first tries at $0.525 a
+                               # point, against implement's 72% at $0.225 (`locks cells --all`, 1.1.0):
+                               # it starts on sonnet and earns haiku back through the trial.
+                               "docs": Cell("haiku", "medium"),
                                # sonnet/medium with the diagnosis fixed the planted unclear bug 3 of 3 in
                                # 20 s and $0.05 a run, where sonnet/high took 34 s and $0.09
                                # (`bench/speed/methods.py`, 0.115.0): tried on trial, never assumed.

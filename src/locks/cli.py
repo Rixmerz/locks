@@ -90,6 +90,17 @@ def _kind(value: str) -> str:
                                      "(or leave --kind out and locks classifies the task)")
 
 
+def _positive(value: str) -> int:
+    """An argparse type: a whole number of one or more."""
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a number of one or more")
+    return number
+
+
 #: A run's exit: 0 passed, 1 stopped short of it, 2 a usage error, 3 refused because only a
 #: person can clear what stopped it, 4 the work is done and kept but one point needs a decision.
 EXIT_DECISION = 4
@@ -2503,9 +2514,46 @@ def cmd_recall(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_notes_distill(args: argparse.Namespace) -> int:
+    """The notes that recur across projects as a few general lessons, in a file for review; reads the
+    store, writes that one file, publishes nothing (`docs/notes-distill.md`)."""
+    from datetime import date
+
+    from locks import distill
+
+    store = Store.open()
+    try:
+        report = distill.run(store, min_projects=args.min_projects, max_lessons=args.max, deny=args.deny,
+                             dry_run=args.dry_run)
+    finally:
+        store.close()
+    print(f"{report.notes} note(s) read, {report.qualifying} group(s) recur in {args.min_projects}+ project(s) "
+          f"or are tooling constraints, {report.groups} group(s) in all")
+    if args.dry_run:
+        print(f"dry run: up to {min(report.qualifying, args.max)} lesson(s) would be asked of the model; "
+              "nothing was asked and nothing written")
+        return 0
+    print(distill.counts_line(report) + (f"; {report.beyond_cap} group(s) left past --max" if report.beyond_cap
+                                         else "") + f"; model cost ${report.usd:.4f}")
+    if not report.lessons:
+        print("no lesson to write")
+        return 0
+    today = date.today()
+    try:
+        path = distill.write(Path(args.out) if args.out else distill.default_path(today),
+                             distill.render(report, today))
+    except (ValueError, OSError) as exc:
+        print(f"locks: {exc}", file=sys.stderr)
+        return 2
+    print(f"lessons: {path}")
+    return 0
+
+
 def cmd_notes(args: argparse.Namespace) -> int:
     from locks import notes
 
+    if args.notes_command == "distill":
+        return cmd_notes_distill(args)
     key, where = _project(args)
     store = Store.open()
     try:
@@ -3633,6 +3681,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("to", type=int)
     p = nsub.add_parser("topics", help="the topics, how many notes each, and topics Haiku proposed")
     p.add_argument("--json", action="store_true")
+    p = nsub.add_parser("distill", help="the notes that recur across your projects as a few general lessons, in a "
+                                        "file for you to review (publishes nothing, changes no role)")
+    p.add_argument("--min-projects", type=_positive, default=2, metavar="N",
+                   help="a lesson needs its idea in this many projects (default 2)")
+    p.add_argument("--max", type=_positive, default=40, metavar="N", help="at most this many lessons (default 40)")
+    p.add_argument("--deny", action="append", default=[], metavar="WORD",
+                   help="a word no lesson may hold, or it is dropped (repeatable)")
+    p.add_argument("--out", metavar="PATH", help="default: <locks home>/distill/lessons-<date>.md")
+    p.add_argument("--dry-run", action="store_true", help="count the groups; ask no model, write nothing")
     p = nsub.add_parser("topic", help="add a topic to this project: locks notes topic add api \"<what it holds>\"")
     p.add_argument("action", choices=["add"])
     p.add_argument("name")

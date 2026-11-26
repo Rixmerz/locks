@@ -31,8 +31,10 @@ BELOW = 0.5
 #: above is the shape's start: the backtest.
 RESCUE_SAMPLES = 2
 RESCUED = 0.5
-#: Tasks of a kind read back for a shape, newest first.
+#: Tasks of a kind read back for a shape, newest first, and how many of every repository's when this
+#: repository's own record is too short to tell (`start`).
 HISTORY = 60
+POOLED_HISTORY = 400
 
 KEY = "predicted"
 
@@ -54,10 +56,10 @@ def of_planned(data: Mapping[str, Any]) -> dict[str, Any] | None:
     return shape(str(kind), points, str(risk.get("tier") or "medium"), areas)
 
 
-def history(store: Store, repo: str, kind: str, *, limit: int = HISTORY) -> list[dict[str, Any]]:
+def history(store: Store, repo: str | None, kind: str, *, limit: int = HISTORY) -> list[dict[str, Any]]:
     """Each recent task of a kind here, with its shape, the cell it started at, whether its first try
     passed, and the cell and outcome of the attempt after it when it climbed (the rescue, if any).
-    A task with no attempt, a pinned start or no shape is left out."""
+    A task with no attempt, a pinned start or no shape is left out. No repository reads every one's."""
     out: list[dict[str, Any]] = []
     for task in store.list_tasks(repo=repo, status=["done", "failed", "blocked", "dismissed", "superseded"],
                                  limit=limit, source=("locks", "queue")):
@@ -72,8 +74,9 @@ def history(store: Store, repo: str, kind: str, *, limit: int = HISTORY) -> list
             continue
         first = attempts[0]
         after = attempts[1] if len(attempts) > 1 else None
-        out.append({"task": task["id"], "shape": found, "start": first["cell"], "passed_first": bool(first["passed"]),
-                    "next": after["cell"] if after else None, "passed_next": bool(after["passed"]) if after else None,
+        out.append({"task": task["id"], "repo": task["repo"], "shape": found, "start": first["cell"],
+                    "passed_first": bool(first["passed"]), "next": after["cell"] if after else None,
+                    "passed_next": bool(after["passed"]) if after else None,
                     "predicted": bool(planned["data"].get(KEY))})
     return out
 
@@ -88,29 +91,51 @@ def record(rows: Sequence[Mapping[str, Any]], found: Mapping[str, Any], start: s
             "climbs": len(rescued), "rescued": sum(bool(r["passed_next"]) for r in rescued)}
 
 
+def _raise(seen: Mapping[str, Any]) -> bool | None:
+    """What a record says: True to raise, False to stay, None when it is too short to tell (fewer than
+    `SAMPLES` first tries, or failures with fewer than `RESCUE_SAMPLES` climbs to learn from)."""
+    if seen["tries"] < SAMPLES:
+        return None
+    if seen["passed"] / seen["tries"] >= BELOW:
+        return False
+    if seen["climbs"] < RESCUE_SAMPLES:
+        return None
+    return seen["rescued"] / seen["climbs"] >= RESCUED
+
+
 def start(store: Store, repo: str | None, kind: str, found: Mapping[str, Any], cell: Cell,
           ladder: Sequence[Cell]) -> tuple[Cell, dict[str, Any]] | None:
     """The rung above `cell` and the evidence, when tasks of this shape failed their first tries at
     `cell` here and the rung above rescued them; None otherwise, or for a reading kind, no repository,
-    or a start at the ladder's top."""
+    or a start at the ladder's top. Where this repository's record is too short to tell, the same
+    shape's record pooled over every repository stands in, by the same thresholds (`pooled` and the
+    repositories it came from are in the evidence): its own wins as soon as it can tell. Only a raise."""
     if repo is None or kind in READ_ONLY_KINDS or cell not in ladder:
         return None
     at = ladder.index(cell)
     if at + 1 >= len(ladder) or ladder[at + 1].needs_approval:
         return None
     above = ladder[at + 1]
-    seen = record(history(store, repo, kind), found, cell.label, above.label)
-    if seen["tries"] < SAMPLES or seen["passed"] / seen["tries"] >= BELOW:
+    rows, pooled = history(store, repo, kind), False
+    seen = record(rows, found, cell.label, above.label)
+    if _raise(seen) is None:
+        rows, pooled = history(store, None, kind, limit=POOLED_HISTORY), True
+        seen = record(rows, found, cell.label, above.label)
+    if not _raise(seen):
         return None
-    if seen["climbs"] < RESCUE_SAMPLES or seen["rescued"] / seen["climbs"] < RESCUED:
-        return None
-    return above, {"shape": dict(found), "from": cell.label, "to": above.label, **seen}
+    evidence = {"shape": dict(found), "from": cell.label, "to": above.label, **seen, "pooled": pooled}
+    if pooled:
+        evidence["repos"] = len({r["repo"] for r in rows if r["shape"] == found and r["start"] == cell.label
+                                 and not r["predicted"]})
+    return above, evidence
 
 
 def line(evidence: Mapping[str, Any]) -> str:
     """Why the start was raised, in the plan's words."""
     s = evidence["shape"]
-    return (f"one rung up, predicted from this repository's record: {s['kind']} tasks of {s['points']} points, "
+    where = (f"the record of {evidence['repos']} repositories (this repository's own is too short)"
+             if evidence.get("pooled") else "this repository's record")
+    return (f"one rung up, predicted from {where}: {s['kind']} tasks of {s['points']} points, "
             f"{s['tier']} risk, {s['areas']} area(s) passed their first try {evidence['passed']} of "
             f"{evidence['tries']} time(s) at {evidence['from']}, and the climb to {evidence['to']} rescued "
             f"{evidence['rescued']} of {evidence['climbs']} of them")

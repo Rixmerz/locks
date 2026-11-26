@@ -13,7 +13,11 @@ dispatcher, never from a GET) and applies two rules, and nothing else:
 - the start cell is the cheapest cell of the kind's ladder whose first tries pass
   at least `PASS_FIRST` of the time, over at least `MIN_SAMPLES` of them; it moves
   one rung per calibration, down as far as the ladder's first rung and never below
-  it, and never onto a cell that needs an approval;
+  it, and never onto a cell that needs an approval; where this repository's own first tries do
+  not decide (a cell with fewer than `MIN_SAMPLES` of them), the same kind and band pooled over
+  every repository stand in for that cell by the same thresholds, and may only raise the start
+  (`_pooled_move`; the change's evidence says `pooled` with the counts, and the repository's own
+  record wins as soon as it has the samples);
 - the start turns are the 75th percentile of the turns the band's passing tasks
   needed, capped at `escalate.MAX_TURNS_CEILING`, one `TURNS_STEP` per calibration,
   never under the kind's own turns (a cap is room; a lower one saves nothing).
@@ -289,13 +293,15 @@ def _qualified(rungs: Sequence[Cell], cells: Mapping[str, Sequence[int]]) -> lis
 
 def start_cell(ladder: Sequence[Cell], current: Cell | None, measured: Mapping[str, Sequence[int]],
                home: Cell | None = None,
-               read: Mapping[str, Sequence[int]] | None = None) -> tuple[Cell | None, dict[str, Any]]:
+               read: Mapping[str, Sequence[int]] | None = None, *,
+               raise_only: bool = False) -> tuple[Cell | None, dict[str, Any]]:
     """Where the start cell moves (None: it stays), and the evidence. `current` None is
     locks' own rules, which start at `home`, the kind's ladder's first rung (the first of
     `ladder` when none is given: a reach that holds a probation cell starts above it). A move
     to a cheaper rung is made on `read` when given: the first tries the independent check read
     (`rates(read=True)`), since a pass its sampling let through unchecked is the very thing a
-    cheaper start would make more of."""
+    cheaper start would make more of. With `raise_only` (a record that is not this repository's
+    own) a move to a cheaper rung is never made."""
     rungs = [c for c in ladder if not c.needs_approval]
     cells = {c.label: list(measured[c.label]) for c in rungs if c.label in measured}
     evidence: dict[str, Any] = {"cells": cells, "rates": {k: round(p / n, 3) for k, (p, n) in cells.items() if n},
@@ -305,6 +311,9 @@ def start_cell(ladder: Sequence[Cell], current: Cell | None, measured: Mapping[s
         return None, evidence
     target, at = qualified[0], _position(rungs, current if current is not None else home)
     evidence["target"] = rungs[target].label
+    if target < at and raise_only:
+        evidence["held"] = "a record pooled from other repositories only raises a start"
+        return None, evidence
     if target < at and read is not None:
         seen = {c.label: list(read[c.label]) for c in rungs if c.label in read}
         evidence["read"] = seen
@@ -362,6 +371,33 @@ def _record(store: Store, **change: Any) -> dict[str, Any]:
     return {**change, "id": store.add_calibration(**change)}
 
 
+def _pool_reverted(store: Store, repo: str, kind: str, band: int) -> bool:
+    """Whether the band's last start-cell change was the revert of one made on pooled evidence: the
+    same pool would raise it again at the next calibration."""
+    mine = [c for c in store.calibrations(repo=repo)
+            if (c["kind"], c["band"], c["field"]) == (kind, band, "start_cell")]
+    if not mine or not mine[-1]["reverts"]:
+        return False
+    made = next((c for c in mine if c["id"] == mine[-1]["reverts"]), None)
+    return bool(made and json.loads(made.get("evidence") or "{}").get("pooled"))
+
+
+def _pooled_move(store: Store, repo: str, kind: str, band: int, current: Cell | None, own: Mapping[str, Sequence[int]],
+                 everyone: Sequence[Ended]) -> tuple[Cell | None, dict[str, Any]]:
+    """The start cell's move on the same kind and band pooled over every repository: each cell this
+    repository has fewer than `MIN_SAMPLES` first tries of is read from the pool, the same thresholds
+    apply, and a cell with enough of its own stays its own. Only a raise: a cheaper start still needs
+    first tries read in this repository. The band at any size pools the kind's tasks of every size."""
+    pool = [t for t in everyone if t.kind == kind and t.band and band in (t.band, ANY_SIZE)][-WINDOW:]
+    theirs = rates(pool)
+    merged = {**own, **{label: row for label, row in theirs.items() if own.get(label, [0, 0])[1] < MIN_SAMPLES}}
+    if _pool_reverted(store, repo, kind, band):
+        return None, {"cells": merged, "held": "the last pooled change was reverted here"}
+    moved, evidence = start_cell(rungs_of(kind), current, merged, ladder_for(kind)[0], raise_only=True)
+    return moved, {**evidence, "pooled": True, "own": dict(own), "pool": theirs, "repos": len({t.repo for t in pool}),
+                   "pool_tasks": len(pool)}
+
+
 def calibrate(store: Store, repo: str, *, now: datetime | None = None) -> list[dict[str, Any]]:
     """Measure every band of the repository's standards over its window, and move each by the
     rules: the start cell first, else the start turns; a band whose last change waits for its
@@ -382,6 +418,7 @@ def calibrate(store: Store, repo: str, *, now: datetime | None = None) -> list[d
     # ladder is another field, and the start cell at any size moves by its own rules.
     waiting = {(c["kind"], c["band"]) for c in _open(store, repo) if c["field"] != SKIP}
     changes = []
+    everyone: list[Ended] | None = None
     for (kind, band), tasks in sorted(bands.items()):
         window = tasks[-WINDOW:]
         cells = rates(window)
@@ -389,12 +426,22 @@ def calibrate(store: Store, repo: str, *, now: datetime | None = None) -> list[d
         store.set_standard(repo, kind, band, measured={**metrics(window), "cells": cells})
         if (kind, band) in waiting:
             continue
-        moved, evidence = start_cell(rungs_of(kind), _cell(row.get("start_cell")), cells, ladder_for(kind)[0],
+        current = _cell(row.get("start_cell"))
+        moved, evidence = start_cell(rungs_of(kind), current, cells, ladder_for(kind)[0],
                                      read=rates(window, read=True))
+        evidence["pooled"] = False
+        if moved is None:
+            # This repository's own record does not decide: the same kind and band pooled over every
+            # repository may raise the start, by the same thresholds (never lower it).
+            if everyone is None:
+                everyone = ended(store)
+            moved, evidence = _pooled_move(store, repo, kind, band, current, cells, everyone)
         if moved is not None:
             target = evidence["target"]
             rule = (f"the cheapest rung of the {kind} ladder whose first tries passed at least {PASS_FIRST:.0%} of "
                     f"{MIN_SAMPLES} or more is {target}" + ("" if moved.label == target else "; one rung toward it")
+                    + (f" in every repository's record ({evidence['repos']} repositories; the first tries here are "
+                       "too few to tell)" if evidence["pooled"] else "")
                     + (" (its probation cell, below the ladder)" if PROBATION.get(kind) == moved else ""))
             changes.append(_record(store, at=at, repo=repo, kind=kind, band=band, field="start_cell",
                                    old_value=row.get("start_cell"), new_value=moved.label, rule=rule,
@@ -784,7 +831,8 @@ def because(change: Mapping[str, Any]) -> str:
     if change["field"] == "start_cell":
         cells = [f"{p} of {n} " + ("passed first at " if i == 0 else "at ") + label
                  for i, (label, (p, n)) in enumerate((evidence.get("cells") or {}).items())]
-        return " and ".join(cells) or change["rule"]
+        pooled = f" (pooled over {evidence['repos']} repositories)" if evidence.get("pooled") else ""
+        return (" and ".join(cells) + pooled) if cells else change["rule"]
     return (f"the passing tasks needed {evidence.get('p75')} turns at the 75th percentile "
             f"({evidence.get('samples')} of them)")
 

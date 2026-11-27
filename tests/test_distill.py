@@ -139,6 +139,61 @@ def test_a_checkout_directory_is_denied_too(store: Store, tmp_path: Path):
     assert distill.run(store, ask=_model("Refresh the lockfile before a build.")).dropped == 0
 
 
+@pytest.mark.parametrize("project, leak", [
+    ("/Users/jdoe/code/acme-payments", "Refresh the Acme lockfile before a build."),
+    ("/Users/jdoe/code/acme-payments", "Refresh the payments lockfile before a build."),
+    ("/Users/jdoe/code/acme-payments", "Refresh the acme payments lockfile before a build."),
+    ("/Users/jdoe/code/acme-payments", "Refresh the acme_payments lockfile before a build."),
+    ("/Users/jdoe/code/acme-payments", "Refresh the AcmePayments lockfile before a build."),
+    ("zeta-ledger", "Refresh the zeta ledger lockfile before a build."),
+    ("zeta-ledger", "Refresh the zeta lockfile before a build."),
+    ("zeta-ledger", "Refresh the zeta-ledger lockfile before a build."),
+    ("OrbitCore", "Refresh the Orbit lockfile before a build."),
+])
+def test_the_parts_of_a_compound_project_name_are_denied(store: Store, project: str, leak: str):
+    _recurring(store)
+    _note(store, project, "A note of another project")
+    report = distill.run(store, ask=_model(leak))
+    assert report.lessons == []
+    assert report.dropped == 1
+    assert len(distill.run(store, ask=_model("Refresh the lockfile before a build.")).lessons) == 1
+
+
+@pytest.mark.parametrize("leak", [
+    "SSH into prod-db-01 and refresh the lockfile before a build.",
+    "Run the build on buildbox:8080 and refresh the lockfile.",
+    "Refresh the lockfile in src/led/handlers before a build.",
+    "Refresh the lockfile in src/handlers before a build.",
+    "Refresh the lockfile, see pay-123, before a build.",
+])
+def test_a_host_without_a_dot_a_port_a_directory_or_a_lowercase_ticket_is_dropped(store: Store, leak: str):
+    _recurring(store)
+    report = distill.run(store, ask=_model(leak))
+    assert report.lessons == []
+    assert report.dropped == 1
+
+
+@pytest.mark.parametrize("fine", [
+    "Read and write files as utf-8 and compare sha-256 digests before a build.",
+    "Use and/or in a build condition and refresh the lockfile.",
+])
+def test_what_is_general_in_those_shapes_is_kept(store: Store, fine: str):
+    _recurring(store)
+    assert len(distill.run(store, ask=_model(fine)).lessons) == 1
+
+
+def test_a_host_or_path_a_note_writes_is_denied_by_name(store: Store):
+    _note(store, SHOP, "Run the suite on buildbox before a push; the build there reads the stale lockfile first")
+    _note(store, BLOG, "Run the suite on buildbox:8080 before a push; the build there reads the stale lockfile first")
+    deny = distill.denylist(store, texts=["see buildbox:8080 and srv/led/x", "Run the suite on buildbox:8080"])
+    assert deny.hit("Run the suite on buildbox before a push.")
+    assert deny.hit("Keep srv/led/x clean.")
+    assert not distill.denylist(store).hit("Run the suite on a machine before a push.")
+    report = distill.run(store, ask=_model("Run the suite on buildbox before a push and refresh the lockfile."))
+    assert report.lessons == []
+    assert report.dropped == 1
+
+
 def test_a_secret_in_a_lesson_is_masked_before_it_is_kept(store: Store):
     _recurring(store)
     report = distill.run(store, ask=_model("Never set password=changeme-changeme in a build; refresh the lockfile."))

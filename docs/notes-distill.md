@@ -22,8 +22,11 @@ locks notes distill [--min-projects N] [--max N] [--deny WORD]... [--out PATH] [
    masked first; an empty answer or a failed call is no lesson, never the note's own text.
 3. **Checks, after the model and without it.** Each lesson is masked with `masking.SECRET_STRICT`, then
    dropped, never rewritten, if it still holds: a project or repository name or path the store knows
-   (note projects, and the repositories and directories tasks ran in, each segment too), a host name, an
-   IP address, an email, a URL, a path, a ticket id, or a word given with `--deny` (repeatable). A
+   (note projects, and the repositories and directories tasks ran in, each segment and each word of a
+   compound name too: `acme-payments` denies `acme`, `payments`, `acme payments` and `AcmePayments`), a
+   host name (with or without a dot, `host:port`), an IP address, an email, a URL, a path, a ticket id in
+   either case (`PAY-123`, `pay-123`), what the notes themselves write as a host, path or ticket (harvested
+   from the candidate notes' text), or a word given with `--deny` (repeatable). A
    lesson over about 400 characters or three sentences is dropped too, and so is one that repeats a
    lesson already kept. Every drop is counted and said, never printed.
 4. **Writes.** `<locks home>/distill/lessons-<date>.md` (or `--out`), mode 0600: per lesson its text,

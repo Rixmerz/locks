@@ -53,6 +53,10 @@ _CLIENT = re.compile(r"\b(clients?|clientes?|customers?|business|negocio)\b")
 
 _TLDS = ("com|net|org|io|dev|cl|co|app|ai|edu|gov|internal|local|corp|lan|cloud|info|biz|xyz|us|uk|es|mx|"
          "ar|br|pe")
+#: A relative path with one slash is a path only under a folder a repository names this way (`and/or` is not).
+_DIRS = "src|lib|app|apps|packages|pkg|cmd|internal|services|tests?|docs|scripts|config|bin|build|dist"
+_COMMON_HYPHENATED = ("utf|sha|iso|rfc|tls|ssl|aes|md|ipv|http|python|py|node|es|win|cp|latin|ascii|utc|gmt|rsa|"
+                      "crc|blake|base|top|step|phase|level|tier|part|day|week|release|version")
 #: What a lesson must not hold whoever the model was told to leave it out for. Hosts, addresses,
 #: addresses of mail, URLs and paths are read in any case; a ticket id by its capitals.
 _LEAKS = re.compile(
@@ -63,9 +67,15 @@ _LEAKS = re.compile(
     r"|(?:^|[\s`'\"(=])(?:~|\.{1,2})?/[\w.@-]+(?:/[\w.@-]+)*"
     r"|\b[a-z]:\\[\w\\.-]+"
     r"|\b[\w.-]+(?:/[\w.-]+)+\.\w{1,5}\b"
+    r"|\b[\w.@-]+(?:/[\w.@-]+){2,}"
+    rf"|\b(?:{_DIRS})/[\w.@-]+"
+    r"|\b[a-z][\w.-]*:\d{2,5}\b"
     r"|(?<!\w)#\d{2,}\b",
     re.IGNORECASE)
-_TICKET = re.compile(r"\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b")
+#: A ticket id (`PAY-123`, `pay-123`) and a host with no dot (`prod-db-01`) share a shape: words joined by
+#: hyphens, ending in a number. What is general in that shape (`utf-8`, `sha-256`) is let through.
+_TICKET = re.compile(
+    rf"\b(?!(?:{_COMMON_HYPHENATED})-)[a-z][a-z0-9]+(?:-[a-z0-9]+)*-\d{{1,6}}\b", re.IGNORECASE)
 #: A capitalised word in the middle of a sentence is a name, not a technique.
 _NAME = re.compile(r"(?<=[a-z,;:]\s)[A-Z][a-z]{2,}")
 _SENTENCE_END = re.compile(r"[.!?](?=\s|$)")
@@ -73,7 +83,10 @@ _SENTENCE_END = re.compile(r"[.!?](?=\s|$)")
 _GENERIC = frozenset({
     "users", "user", "home", "var", "tmp", "src", "lib", "usr", "opt", "github", "gitlab", "bitbucket", "com",
     "org", "git", "work", "worktrees", "projects", "repos", "code", "dev", "app", "apps", "api", "web", "core",
-    "main", "private", "mnt", "data", "share", "local", "www", "http", "https"})
+    "main", "private", "mnt", "data", "share", "local", "www", "http", "https", "tools", "tool", "libs", "service",
+    "services", "server", "backend", "frontend", "site", "docs", "test", "tests", "build", "scripts", "platform",
+    "common", "shared", "utils", "util", "mobile", "internal", "public", "project", "repo", "new", "old"})
+_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 LESSON_PROMPT = (
     "You turn project notes into one short, general development lesson. You are given several notes from "
@@ -145,20 +158,37 @@ class Denylist:
                     or (self.pattern is not None and self.pattern.search(fold(text))))
 
 
-def _segments(place: str) -> Iterable[str]:
+def _names(place: str) -> Iterable[str]:
+    """What a project key or a path names: the whole, each segment, each word of a segment (`acme-payments`,
+    `AcmePayments`: `acme`, `payments`) and the segment run together."""
     yield place
-    for part in re.split(r"[\\/]+", place):
-        if len(part) >= 3 and fold(part) not in _GENERIC:
-            yield part
+    for seg in re.split(r"[\\/]+", place):
+        parts = [fold(p) for p in re.split(r"[^A-Za-z0-9]+", _CAMEL.sub(" ", seg)) if p]
+        for name in (fold(seg), "".join(parts), *parts):
+            if len(name) >= 3 and name not in _GENERIC:
+                yield name
 
 
-def denylist(store: Store, deny: Iterable[str] = ()) -> Denylist:
-    """The project keys of the notes, the repositories and directories tasks ran in, each of their
-    segments, and `deny`. A word matches whole; a key or a path matches as written."""
+def harvest(texts: Iterable[str]) -> set[str]:
+    """Hosts, addresses, paths, URLs and ticket ids the notes themselves write, and the host of a `host:port`:
+    the shapes in `_LEAKS` catch most of them in a lesson, this catches the same thing written plainly."""
+    found: set[str] = set()
+    for text in texts:
+        for m in (*_LEAKS.finditer(text), *_TICKET.finditer(text)):
+            token = fold(m.group()).strip(" \t`'\"(=,;:)")
+            found.add(token)
+            if re.fullmatch(r"[a-z][\w.-]*:\d{2,5}", token):
+                found.add(token.split(":")[0])
+    return {t for t in found if len(t) >= 3}
+
+
+def denylist(store: Store, deny: Iterable[str] = (), texts: Iterable[str] = ()) -> Denylist:
+    """The project keys of the notes, the repositories and directories tasks ran in, their names (`_names`),
+    what `texts` write plainly (`harvest`) and `deny`. A word matches whole; a key or a path as written."""
     places = {*store.note_projects(), *(str(p.get(k)) for p in store.projects() for k in ("repo", "cwd")
                                         if p.get(k))}
-    tokens = {fold(t).strip("/\\ ") for place in places for t in _segments(place)}
-    tokens |= {fold(w).strip() for w in deny}
+    tokens = {fold(t).strip("/\\ ") for place in places for t in _names(place)}
+    tokens |= {fold(w).strip() for w in deny} | harvest(texts)
     tokens = {t for t in tokens if t}
     if not tokens:
         return Denylist(None)
@@ -253,10 +283,11 @@ def _group(rows: Sequence[Mapping[str, Any]]) -> Group:
                  texts=tuple(r["text"] for r in sample), constraint=any(_tooling(r) for r in rows))
 
 
-def groups(store: Store, *, min_projects: int = MIN_PROJECTS) -> tuple[list[Group], int, int]:
+def groups(store: Store, *, min_projects: int = MIN_PROJECTS,
+           rows: Sequence[dict] | None = None) -> tuple[list[Group], int, int]:
     """(the groups worth a lesson, ranked: most projects, then most notes; every group; the notes
     read). Facts and constraints are grouped apart, as `notes.same_as` keeps them."""
-    rows = _candidates(store)
+    rows = _candidates(store) if rows is None else rows
     every: list[Group] = []
     for kind in (None, notes.CONSTRAINT):
         part = [r for r in rows if r.get("kind") == kind]
@@ -313,11 +344,13 @@ def _keep(group: Group, text: str, deny: Denylist, report: Report) -> Lesson | N
 def run(store: Store, *, min_projects: int = MIN_PROJECTS, max_lessons: int = MAX_LESSONS,
         deny: Iterable[str] = (), dry_run: bool = False, ask: notes.Ask | None = None) -> Report:
     """Distil the store's notes. A dry run counts the groups and calls no model."""
-    worth, every, read = groups(store, min_projects=min_projects)
+    rows = _candidates(store)
+    worth, every, read = groups(store, min_projects=min_projects, rows=rows)
     report = Report(notes=read, candidates=sum(len(g.ids) for g in worth), groups=every, qualifying=len(worth))
     if dry_run:
         return report
-    guard, model = denylist(store, deny), notes._ask(ask)
+    guard = denylist(store, deny, (f"{r['title']} {r['text']}" for r in rows))
+    model = notes._ask(ask)
     for i, group in enumerate(worth):
         if len(report.lessons) >= max_lessons:
             report.beyond_cap = len(worth) - i

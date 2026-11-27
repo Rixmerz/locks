@@ -36,7 +36,8 @@ def test_a_shape_that_failed_its_first_tries_here_starts_where_its_climbs_were_r
     # Four first tries, one passed: under `BELOW`; three climbed to sonnet/high and passed: rescued.
     planned_task(store, ("sonnet/medium", True))
     got = predict.start(store, "r", "implement", SHAPE, start, ladder)
-    assert got is not None and got[0] == Cell("sonnet", "high")
+    assert got is not None
+    assert got[0] == Cell("sonnet", "high")
     assert got[1] == {"shape": SHAPE, "from": "sonnet/medium", "to": "sonnet/high", "tries": 4, "passed": 1,
                       "climbs": 3, "rescued": 3, "pooled": False}
     assert predict.line(got[1]) == ("one rung up, predicted from this repository's record: implement tasks of 3 "
@@ -113,7 +114,8 @@ def test_a_repository_with_too_little_history_starts_where_every_repository_s_re
     field_case(store)
     planned_task(store, ("sonnet/medium", False), ("sonnet/high", True), repo="new", points=13)  # one try of its own
     got = predict.start(store, "new", "implement", shape, start, ladder)
-    assert got is not None and got[0] == Cell("sonnet", "high")
+    assert got is not None
+    assert got[0] == Cell("sonnet", "high")
     assert got[1] == {"shape": shape, "from": "sonnet/medium", "to": "sonnet/high", "tries": 7, "passed": 0,
                       "climbs": 7, "rescued": 7, "pooled": True, "repos": 4}
     assert predict.line(got[1]).startswith("one rung up, predicted from the record of 4 repositories")
@@ -140,7 +142,9 @@ def test_a_repository_whose_own_record_decides_is_not_moved_by_the_pool(store: S
     for _ in range(predict.SAMPLES):
         planned_task(store, ("sonnet/medium", False), ("sonnet/high", True), repo="own", points=13)
     got = predict.start(store, "own", "implement", shape, start, ladder)
-    assert got is not None and got[1]["pooled"] is False and "repos" not in got[1]
+    assert got is not None
+    assert got[1]["pooled"] is False
+    assert "repos" not in got[1]
 
 
 def test_the_pool_has_the_same_thresholds_and_never_lowers_a_start(store: Store):

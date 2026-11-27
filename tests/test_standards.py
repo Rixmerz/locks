@@ -624,16 +624,21 @@ def test_a_repository_with_little_history_starts_where_every_repository_proved_i
     [change] = start_changes(standards.calibrate(store, "new", now=NOW))
     assert (change["band"], change["old_value"], change["new_value"]) == (13, None, "sonnet/high")
     ev = change["evidence"]
-    assert ev["pooled"] is True and ev["repos"] == 3 and ev["pool_tasks"] == 8
+    assert ev["pooled"] is True
+    assert ev["repos"] == 3
+    assert ev["pool_tasks"] == 8
     assert ev["own"] == {"sonnet/medium": [0, 2], "sonnet/high": [2, 2]}
-    assert ev["pool"] == {"sonnet/medium": [0, 8], "sonnet/high": [8, 8]} and ev["cells"] == ev["pool"]
-    assert ev["target"] == "sonnet/high" and ev["threshold"] == standards.PASS_FIRST
+    assert ev["pool"] == {"sonnet/medium": [0, 8], "sonnet/high": [8, 8]}
+    assert ev["cells"] == ev["pool"]
+    assert ev["target"] == "sonnet/high"
+    assert ev["threshold"] == standards.PASS_FIRST
     assert "in every repository's record (3 repositories" in change["rule"]
     assert standards.because(change) == ("0 of 8 passed first at sonnet/medium and 8 of 8 at sonnet/high "
                                          "(pooled over 3 repositories)")
     assert store.standard("new", "implement", 13)["start_cell"] == "sonnet/high"
     used = standards.for_plan(store, "new", "implement", 13, pinned=False, explicit_turns=False)
-    assert used.cell == Cell("sonnet", "high") and any("pooled over 3 repositories" in r for r in used.reasons)
+    assert used.cell == Cell("sonnet", "high")
+    assert any("pooled over 3 repositories" in r for r in used.reasons)
     # The repository on its own, without the others, would have stayed where it was.
     assert not start_changes(standards.calibrate(store, "alone", now=NOW))
 
@@ -641,8 +646,10 @@ def test_a_repository_with_little_history_starts_where_every_repository_proved_i
 def test_a_repository_s_own_changes_say_they_are_not_pooled(store):
     many(store, 6, ("sonnet/medium", False, "code_bug", "next_model"), ("opus/high", True), points=3)
     [change] = start_changes(standards.calibrate(store, "r", now=NOW))
-    assert change["evidence"]["pooled"] is False and "repos" not in change["evidence"]
-    assert "every repository" not in change["rule"] and "pooled" not in standards.because(change)
+    assert change["evidence"]["pooled"] is False
+    assert "repos" not in change["evidence"]
+    assert "every repository" not in change["rule"]
+    assert "pooled" not in standards.because(change)
 
 
 def test_a_repository_whose_own_record_decides_is_not_moved_by_the_pool(store):
@@ -657,7 +664,8 @@ def test_a_repository_whose_own_record_decides_is_not_moved_by_the_pool(store):
     many(store, standards.MIN_SAMPLES, ("sonnet/medium", False, "code_bug", "next_model"), ("sonnet/high", True),
          repo="own", points=13)
     [change] = start_changes(standards.calibrate(store, "own", now=NOW))
-    assert change["evidence"]["pooled"] is False and change["new_value"] == "sonnet/high"
+    assert change["evidence"]["pooled"] is False
+    assert change["new_value"] == "sonnet/high"
 
 
 def test_the_pool_reads_the_same_thresholds_and_the_same_band(store):
@@ -681,7 +689,8 @@ def test_pooled_evidence_never_makes_a_start_cheaper(store):
     # The same pool, read for a move down, says why it holds.
     pool = {"sonnet/medium": [8, 8]}
     moved, evidence = standards.start_cell(IMPLEMENT, cell("sonnet/high"), pool, raise_only=True)
-    assert moved is None and "only raises" in evidence["held"]
+    assert moved is None
+    assert "only raises" in evidence["held"]
     assert standards.start_cell(IMPLEMENT, cell("sonnet/high"), pool)[0] == cell("sonnet/medium")
 
 

@@ -26,6 +26,10 @@ from typing import Any
 from urllib.parse import urlparse
 
 FILE_TOOLS = frozenset({"Read", "Write", "Edit", "MultiEdit", "NotebookEdit"})
+#: Tools whose rule takes a pattern: the tool's bare name allows all of it (every command, every file,
+#: every host), so it is never a suggestion. A tool with no pattern of its own (`Glob`, an MCP tool) is
+#: named by its name alone.
+PATTERNED = frozenset({"Bash", "WebFetch", *FILE_TOOLS})
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "\n"})
 _HARMLESS = frozenset({"cd", "echo", "true", "false", "exit", "set", ":", "printf"})
 #: Programs whose next word is what a rule should name: `npm run build`, not `npm`.
@@ -36,18 +40,20 @@ _RULE = re.compile(r"^(?P<tool>[A-Za-z_][\w-]*)\((?P<target>.*)\)$", re.DOTALL)
 
 
 def rules(tool_name: str, tool_input: dict[str, Any] | None) -> list[str]:
-    """The rules for one refused call, as its tool and input arrived."""
+    """The rules for one refused call, as its tool and input arrived. A call no rule can name (a
+    shell line of built-ins only, a file tool with no path) gives none: never the bare tool, which
+    allows every call of it."""
     given = tool_input if isinstance(tool_input, dict) else {}
     if tool_name == "Bash" and given.get("command"):
-        return [f"Bash({prefix}:*)" for prefix in commands(str(given["command"]))] or ["Bash"]
+        return [f"Bash({prefix}:*)" for prefix in commands(str(given["command"]))]
     if tool_name in FILE_TOOLS and (given.get("file_path") or given.get("notebook_path")):
         path = str(given.get("file_path") or given.get("notebook_path"))
         return [f"{tool_name}(/{path})" if path.startswith("/") and not path.startswith("//") else
                 f"{tool_name}({path})"]
     if tool_name == "WebFetch" and given.get("url"):
         host = urlparse(str(given["url"])).hostname
-        return [f"WebFetch(domain:{host})"] if host else ["WebFetch"]
-    return [tool_name]
+        return [f"WebFetch(domain:{host})"] if host else []
+    return [] if tool_name in PATTERNED else [tool_name]
 
 
 def from_refusals(refused: Iterable[str]) -> tuple[str, ...]:
@@ -58,7 +64,8 @@ def from_refusals(refused: Iterable[str]) -> tuple[str, ...]:
     for text in refused:
         found = _RULE.match(text.strip())
         if found is None:
-            out.append(text.strip())
+            if text.strip() not in PATTERNED:  # a bare `Bash` recorded once: it allows every command
+                out.append(text.strip())
             continue
         tool, target = found["tool"], found["target"]
         if tool == "Bash" and target.endswith("..."):

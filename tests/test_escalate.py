@@ -184,6 +184,14 @@ def test_the_stop_after_turns_ran_out_says_how_many_the_last_attempt_had():
     assert d.move is Move.REPLAN and turns_said(160) in d.reason
 
 
+def test_a_refusal_no_rule_can_name_says_so_in_words_and_never_suggests_a_bare_tool():
+    refused = Attempt(Cell("sonnet", "medium"), 30, False, Failure.PERMISSION, "", ("Bash(cd app && echo hi)",))
+    d = decide(IMPLEMENT, [refused])
+    assert d.move is Move.BLOCKED and "Bash(cd app && echo hi)" in d.reason
+    assert "--allow 'Bash'" not in d.reason and "--allow ''" not in d.reason
+    assert "no specific rule can be suggested" in d.reason and "--allow 'Bash(<program>:*)'" in d.reason
+
+
 def test_a_refusal_names_the_rules_that_let_it_through():
     refused = Attempt(Cell("sonnet", "medium"), 30, False, Failure.PERMISSION, "",
                       ("Bash(tg -n x src; npx tsc --noEmit)",), allow=("Bash(tg:*)", "Bash(npx tsc:*)"))

@@ -29,14 +29,14 @@ def test_a_shell_line_becomes_one_prefix_per_command_it_chains(command, prefixes
 def test_every_tool_gets_a_rule_a_person_can_pass():
     assert allow.rules("Bash", {"command": "npm run build && npx eslint src"}) == [
         "Bash(npm run build:*)", "Bash(npx eslint:*)"]
-    assert allow.rules("Bash", {"command": "cd src"}) == ["Bash"]
+    assert allow.rules("Bash", {"command": "cd src"}) == []  # a bare `Bash` would allow every command
     # an absolute path takes two slashes; one would be read from the settings file
     assert allow.rules("Write", {"file_path": "/tmp/report.md"}) == ["Write(//tmp/report.md)"]
     assert allow.rules("Read", {"file_path": "//tmp/x"}) == ["Read(//tmp/x)"]
     assert allow.rules("Edit", {"file_path": "src/app.ts"}) == ["Edit(src/app.ts)"]
     assert allow.rules("NotebookEdit", {"notebook_path": "/n.ipynb"}) == ["NotebookEdit(//n.ipynb)"]
     assert allow.rules("WebFetch", {"url": "https://docs.example.org/a"}) == ["WebFetch(domain:docs.example.org)"]
-    assert allow.rules("WebFetch", {"url": "not a url"}) == ["WebFetch"]
+    assert allow.rules("WebFetch", {"url": "not a url"}) == []
     assert allow.rules("Glob", None) == ["Glob"]
 
 
@@ -59,3 +59,19 @@ def test_a_refusal_cut_short_keeps_every_whole_program_it_names():
     assert allow.from_refusals(refused) == (
         "Bash(~/bin/search:*)", "Bash(sed:*)", "Bash(git status:*)", "Bash(git log:*)", "Bash(grep:*)",
         "Bash(source ~/.nvm/nvm.sh:*)", "Bash(nvm:*)")
+
+
+def test_no_suggestion_is_a_bare_tool_name_that_allows_everything_the_tool_does():
+    """`cd app && echo hi` chains no program a rule can name: the suggestion used to be a bare `Bash`,
+    which allows every command, printed as `--allow 'Bash'`."""
+    for command in ("cd app && echo hi", "echo hi; true", "$(which node) app.js", ""):
+        assert allow.rules("Bash", {"command": command}) == [], command
+    assert allow.rules("Bash", None) == [] and allow.rules("Bash", {}) == []
+    for tool in ("Read", "Write", "Edit", "MultiEdit", "NotebookEdit"):
+        assert allow.rules(tool, {}) == [], tool  # no path: a rule of the tool alone allows every file
+    # read back from what an older task recorded
+    assert allow.from_refusals(["Bash(cd app && echo hi)", "Bash", "Read", "Write()", "Bash(npm run build)"]) == (
+        "Bash(npm run build:*)",)
+    # a tool with no pattern of its own keeps the only rule that names it
+    assert allow.rules("mcp__browser__navigate", {"url": "x"}) == ["mcp__browser__navigate"]
+    assert allow.from_refusals(["Glob", "mcp__browser"]) == ("Glob", "mcp__browser")

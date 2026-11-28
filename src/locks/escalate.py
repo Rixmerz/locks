@@ -460,7 +460,9 @@ def _decide(
         more = len(last.denied) - 3
         refused = (", ".join(last.denied[:3]) + (f" and {more} more" if more > 0 else "")) or "a tool call"
         grant = " ".join(f"--allow '{rule}'" for rule in last.allow)
-        how = f"allow it ({grant})" if grant else "allow it (`--allow`)"
+        how = (f"allow it ({grant})" if grant else
+               "no specific rule can be suggested for it (what it ran names no program a rule could allow): allow "
+               "the program it needed with `--allow 'Bash(<program>:*)'`")
         return Decision(Move.BLOCKED, reason=f"the worker was refused {refused}; {how}, then resume",
                         because=(seen, f"refused: {', '.join(last.denied) or 'a tool call'}",
                                  "a refusal is a setting: a retry, or a stronger model, gets the same refusal",

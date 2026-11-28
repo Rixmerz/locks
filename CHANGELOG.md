@@ -8,6 +8,7 @@
 
 - A resume after a `turns` stop starts with at least the turns of the attempt that ran out (`stops.resume_turns`, never above `escalate.MAX_TURNS_CEILING`), whether the suggested line, a person's `locks resume N` or the automatic resume: it was a fixed 120, less room than an attempt raised to 160 or 200 had. A stop whose attempt already ran at the ceiling no longer offers more turns: it offers `locks split N` and says why.
 - Running out of turns is counted on the cell that ran out (`escalate.turns_streak`: the trailing out-of-turns attempts on the last attempt's cell, tries that waited aside), not over the whole run: a run that raised the turns at `sonnet/medium`, climbed on a bug and ran out once at `sonnet/high` was sent to be split "past the raised ceiling" at 160 of 200 turns; it now gets that cell's raise.
+- The one retry of a launch that broke no longer counts the tries that waited: two network drops and then one transient launch failure were "the environment failed twice" and blocked; they are one failure, and get their one retry.
 
 ## [1.0.1] - 2026-11-26
 

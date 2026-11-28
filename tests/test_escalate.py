@@ -497,3 +497,14 @@ def test_turn_exhaustion_is_counted_on_the_cell_that_ran_out_not_over_the_whole_
         Cell("sonnet", "high"), 200, False, Failure.TURNS_EXHAUSTED, "")]
     assert decide(IMPLEMENT, between).move is Move.REPLAN
 
+
+
+def test_environment_retries_leave_out_the_tries_that_waited():
+    """Two drops, then one launch that broke: the launch broke once, which is the one retry."""
+    attempts = [dropped("sonnet/medium", changed=()), dropped("sonnet/medium", changed=()), broke("sonnet/medium")]
+    d = decide(IMPLEMENT, attempts)
+    assert d.move is Move.RETRY and d.cell == Cell("sonnet", "medium") and d.wait_s == 0
+    # a load timeout is a try that said nothing either; the launch that broke twice still blocks
+    loaded = [timed_out("sonnet/medium"), broke("sonnet/medium")]
+    assert decide(IMPLEMENT, loaded).move is Move.RETRY
+    assert decide(IMPLEMENT, [*attempts, broke("sonnet/medium")]).move is Move.BLOCKED

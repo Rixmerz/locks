@@ -530,7 +530,9 @@ def _decide(
                                  "its work stays on its branch; the resume after the reset goes on from it"))
 
     if failure is Failure.ENVIRONMENT:
-        retries = sum(1 for a in attempts if a.failure is Failure.ENVIRONMENT)
+        # A try the network dropped under or the load timed out is no launch that broke: it was
+        # waited for in its own streak and is not one of the retries.
+        retries = sum(1 for a in attempts if a.failure is Failure.ENVIRONMENT and not waited(a))
         if last.changed:
             # The work ran: it changed files before the environment stopped it.
             # A retry is for work that never ran; the same cell in the same

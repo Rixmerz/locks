@@ -10,6 +10,7 @@
 - Running out of turns is counted on the cell that ran out (`escalate.turns_streak`: the trailing out-of-turns attempts on the last attempt's cell, tries that waited aside), not over the whole run: a run that raised the turns at `sonnet/medium`, climbed on a bug and ran out once at `sonnet/high` was sent to be split "past the raised ceiling" at 160 of 200 turns; it now gets that cell's raise.
 - The one retry of a launch that broke no longer counts the tries that waited: two network drops and then one transient launch failure were "the environment failed twice" and blocked; they are one failure, and get their one retry.
 - A rate limit or an overload that is not the account's own usage limit (`Attempt.limited` `rate_limit` / `overloaded`) is waited for and tried again on the same cell, after the retry-after the API named (else `escalate.API_WAITS`, 30/90/270 s; a wait over `API_WAIT_MAX` is not slept through), counts toward no attempt ceiling nor `cli.UNATTENDED_ATTEMPTS` (`stops.lost_tries`), and when it persists stops naming the limit, its work kept; it used to retry at once and then block as "the environment failed twice". The new stop cause `api_limit` is blocked by the environment and a mechanical stop, resumed once on its own.
+- `predict.history` reads a task's first try with the standards' own definition (`standards.samples`): a first attempt that ended only on the environment or a refusal says nothing of the work, so it no longer counts as a failed first try of the shape and no longer pushes a start one rung up.
 
 ## [1.0.1] - 2026-11-26
 

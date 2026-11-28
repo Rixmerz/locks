@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from locks import standards
 from locks.matrix import READ_ONLY_KINDS, Cell
 from locks.store import Store
 
@@ -57,7 +58,8 @@ def of_planned(data: Mapping[str, Any]) -> dict[str, Any] | None:
 def history(store: Store, repo: str, kind: str, *, limit: int = HISTORY) -> list[dict[str, Any]]:
     """Each recent task of a kind here, with its shape, the cell it started at, whether its first try
     passed, and the cell and outcome of the attempt after it when it climbed (the rescue, if any).
-    A task with no attempt, a pinned start or no shape is left out."""
+    A first try is the standards' (`standards.samples`): one that ended only on the environment or a
+    refusal says nothing of the work. A task with no such try, a pinned start or no shape is left out."""
     out: list[dict[str, Any]] = []
     for task in store.list_tasks(repo=repo, status=["done", "failed", "blocked", "dismissed", "superseded"],
                                  limit=limit, source=("locks", "queue")):
@@ -70,9 +72,12 @@ def history(store: Store, repo: str, kind: str, *, limit: int = HISTORY) -> list
         found = of_planned(planned["data"])
         if found is None:
             continue
-        first = attempts[0]
+        tried = standards.samples(attempts)[:1]
+        if not tried:
+            continue
+        start_cell, passed_first = tried[0]
         after = attempts[1] if len(attempts) > 1 else None
-        out.append({"task": task["id"], "shape": found, "start": first["cell"], "passed_first": bool(first["passed"]),
+        out.append({"task": task["id"], "shape": found, "start": start_cell, "passed_first": passed_first,
                     "next": after["cell"] if after else None, "passed_next": bool(after["passed"]) if after else None,
                     "predicted": bool(planned["data"].get(KEY))})
     return out

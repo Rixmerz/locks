@@ -13,13 +13,14 @@ SHAPE = {"kind": "implement", "points": 3, "tier": "medium", "areas": "one"}
 
 def planned_task(store: Store, *tries, repo="r", points=3, tier="medium", areas=0, predicted=None, pinned=False):
     """A finished task of a shape: its planned event and each try as (cell, passed)."""
-    task = store.create_task("t", status="done" if any(p for _, p in tries) else "failed", source="locks",
+    task = store.create_task("t", status="done" if any(t[1] for t in tries) else "failed", source="locks",
                              repo=repo, kind="implement", points=points, pinned=int(pinned))
     risk = {"tier": tier, "reasons": [f"about {chr(97 + n)}: word" for n in range(areas)]}
     store.add_event(task["id"], "planned", kind="implement", points=points, risk=risk, start=tries[0][0],
                     **({predict.KEY: predicted} if predicted else {}))
-    for cell, passed in tries:
-        store.add_attempt(task["id"], cell=cell, max_turns=30, passed=int(passed))
+    for cell, passed, *failure in tries:
+        store.add_attempt(task["id"], cell=cell, max_turns=30, passed=int(passed),
+                          **({"failure": failure[0]} if failure else {}))
     return task["id"]
 
 
@@ -47,6 +48,26 @@ def test_a_shape_that_failed_its_first_tries_here_starts_where_its_climbs_were_r
     assert predict.start(store, "r", "explore", SHAPE, start, ladder) is None
     assert predict.start(store, None, "implement", SHAPE, start, ladder) is None
     assert predict.start(store, "r", "implement", SHAPE, ladder[-1], ladder) is None
+
+
+def test_a_first_try_that_ended_on_the_environment_or_a_refusal_teaches_the_shape_nothing(store: Store):
+    """The same definition of a first try as the standards' (`standards.samples`): a try that ended only
+    on the environment or a refusal says nothing of the work, so it is no failed first try of its shape."""
+    ladder, start = LADDERS["implement"], Cell("sonnet", "medium")
+    for failure in ("environment", "permission") * predict.SAMPLES:
+        planned_task(store, ("sonnet/medium", False, failure), ("sonnet/high", True))
+    assert predict.history(store, "r", "implement") == []
+    assert predict.start(store, "r", "implement", SHAPE, start, ladder) is None
+    # the same tries that failed on the work are failed first tries, and the climb rescued them
+    for _ in range(predict.SAMPLES):
+        planned_task(store, ("sonnet/medium", False, "code_bug"), ("sonnet/high", True))
+    got = predict.start(store, "r", "implement", SHAPE, start, ladder)
+    assert got is not None and got[1]["tries"] == predict.SAMPLES and got[1]["passed"] == 0
+    # a launch that broke and went again on the cell is that cell's first try, whatever it said after
+    again = planned_task(store, ("sonnet/medium", False, "environment"), ("sonnet/medium", True))
+    store.set_move(again, 1, "retry", "the work never ran; same cell")
+    row = next(r for r in predict.history(store, "r", "implement") if r["task"] == again)
+    assert row["start"] == "sonnet/medium" and row["passed_first"] is True
 
 
 def test_a_rung_that_did_not_rescue_the_shape_s_failures_predicts_nothing(store: Store):

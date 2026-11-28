@@ -837,11 +837,12 @@ def parse(
         # the prompt away). Nothing about the work or the cell: no reshape in that session, which never
         # got the task, no climb, no retry into the same hook.
         return WorkerResult(False, Failure.ENVIRONMENT, never_reached, raw=text, **common)
+    subtype = str(envelope.get("subtype") or "")
+    if "max_turns" in subtype:
+        # The subtype decides, whatever `is_error` says: a session that ran out of turns is out of room.
+        return WorkerResult(False, Failure.TURNS_EXHAUSTED,
+                            f"used all {spec.max_turns} turns without a verdict", raw=text, **common)
     if envelope.get("is_error") and not _answered_anyway(envelope, text):
-        subtype = str(envelope.get("subtype") or "")
-        if "max_turns" in subtype:
-            return WorkerResult(False, Failure.TURNS_EXHAUSTED,
-                                f"used all {spec.max_turns} turns without a verdict", raw=text, **common)
         # An API error (a usage limit, an overload) arrives as `is_error` with
         # subtype "success": the reason is in the result text, never the subtype.
         why = text.strip()[:200] if subtype in ("", "success") and text.strip() else subtype or "no reason given"

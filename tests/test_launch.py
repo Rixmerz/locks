@@ -742,3 +742,9 @@ def test_the_unmet_criteria_ids_round_trip_through_the_summary_format():
     assert launch.unmet_ids(both) == ("S18", "S22")
     assert launch.unmet_ids("2 tests fail") == () and launch.unmet_ids("") == ()
     assert launch.unmet_ids("claimed a pass, but says is not met: x") == ()
+
+
+def test_error_max_turns_is_out_of_turns_whatever_is_error_says(tmp_path):
+    for flag in (False, True):
+        out = parse(proc(envelope("", subtype="error_max_turns", is_error=flag)), spec(tmp_path))
+        assert out.failure is Failure.TURNS_EXHAUSTED and not out.transient and out.shape == "", flag

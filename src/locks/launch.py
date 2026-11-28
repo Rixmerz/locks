@@ -336,11 +336,23 @@ blocks is dropped.
 """.strip()
 
 
+#: What a continued session is told of the contract: it holds the whole text already, from its first turn.
+CONTRACT_REMINDER = (f"Answer as before: end your reply with exactly one `{RESULT_FENCE}` block, under the same "
+                     "contract and rules you were given.")
+
+
 def instructions(spec: LaunchSpec) -> str:
     """The result contract a worker is given, with the judging note for a step that judges,
-    what a plan a workflow fans out over must add, and where a reading worker's answer goes."""
-    return RESULT_INSTRUCTIONS + ("\n\n" + JUDGING_INSTRUCTIONS if spec.judging else "") + (
+    what a plan a workflow fans out over must add, and where a reading worker's answer goes. A session
+    continued (`--resume`, forked or not) holds the contract from its first turn (a fork of a trunk's
+    or a resident's does too: every worker's first message ends in the same text), so it gets a reminder
+    of it; the notes that vary by step stay whole, since a fork may come from a step that lacked them. A
+    copy of the orchestrating session placed for a fork (`session_copy`) never had any, and gets the text."""
+    extras = ("\n\n" + JUDGING_INSTRUCTIONS if spec.judging else "") + (
         "\n\n" + PARTS_INSTRUCTIONS if spec.parts else "") + ("\n\n" + REPORT_INSTRUCTIONS if spec.report else "")
+    if spec.resume_session and not spec.session_copy:
+        return CONTRACT_REMINDER + extras
+    return RESULT_INSTRUCTIONS + extras
 
 
 #: What a session given more turns is told: its brief, its context and its prompt

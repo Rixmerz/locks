@@ -879,3 +879,22 @@ def test_a_cli_without_a_harmless_flag_runs_without_it_and_without_resume_starts
     seen.clear()
     out = launch.run(spec(tmp_path, resume_session="s-1", fork_session=True, persist_session=True), runner=runner)
     assert "--resume" not in seen[0] and "--fork-session" in out.fresh and "s-1" in out.fresh
+
+
+def test_a_continuation_carries_a_reminder_of_the_contract_not_the_text(tmp_path):
+    fresh = launch.instructions(spec(tmp_path))
+    assert fresh.startswith(launch.RESULT_INSTRUCTIONS)
+    for fork in (False, True):
+        short = launch.instructions(spec(tmp_path, resume_session="s-1", fork_session=fork, judging=True, report=True))
+        assert short.startswith(launch.CONTRACT_REMINDER) and "locks-result" in short
+        assert launch.RESULT_INSTRUCTIONS not in short and len(short) < 1000
+        # What varies by step stays whole: a fork may come from a step that lacked it.
+        assert launch.JUDGING_INSTRUCTIONS in short and launch.REPORT_INSTRUCTIONS in short
+    assert launch.instructions(spec(tmp_path, resume_session="s-1")) == launch.CONTRACT_REMINDER
+    # A copy of the orchestrating session placed for a fork never held the contract: it gets the text.
+    copied = launch.instructions(spec(tmp_path, resume_session="s-1", fork_session=True, session_copy="/x/s.jsonl"))
+    assert copied == fresh
+    sent = []
+    launch.run(spec(tmp_path, resume_session="s-1", persist_session=True, resume_prompt=launch.CONTINUE_PROMPT),
+               runner=lambda argv, **kw: sent.append(kw["input"]) or subprocess.CompletedProcess(argv, 0, "{}", ""))
+    assert len(sent[0]) < 400 and "verdict" not in sent[0]

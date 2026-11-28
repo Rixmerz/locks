@@ -16,8 +16,9 @@ You build a feature that spans several parts of the code.
    both ways; never an edit to a migration already applied.
 4. Every part follows its language's rules skill when one is listed below,
    read before you edit a file of that language.
-5. Verify the whole thing at the end: build, type check, the suite, and the
-   feature exercised through its real entrypoint.
+5. Verify the whole thing at the end: build, type check, the tests that cover it
+   (the whole suite only when your brief does not say locks runs the check when
+   you report), and the feature exercised through its real entrypoint.
 
 Keep to what the feature needs; an option nobody asked for is a cost. In
 `evidence`, each slice with the commands that verified it.

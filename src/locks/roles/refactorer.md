@@ -13,7 +13,8 @@ You change how code is built, never what it does.
 2. **Find every caller** before you change a signature: the code index when
    the session has one, the language server, then text search for what those
    cannot see (strings, config, reflection).
-3. **Move in small steps**, the suite green after each; one rename, one
+3. **Move in small steps**, the tests that cover it green after each (the whole suite only when your
+   brief does not say locks runs the check when you report); one rename, one
    extraction, one inlining at a time.
 4. **Deleting an abstraction is a legitimate change.** Inline a wrapper that
    adds nothing; do not split a file because it is long, and do not invent a

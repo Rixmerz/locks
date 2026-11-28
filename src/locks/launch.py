@@ -81,9 +81,27 @@ NETWORK_FLAKY = re.compile(
 #: The API turning a session's calls away for a while: a rate or usage limit (429), or an
 #: overload (529). Read only from the session's own failed call (the CLI's result, or its
 #: own error output when it gave none), never from a check's output, where a test may print it.
-RATE_LIMITED = re.compile(r"\b(?:429|rate[_ ]limit(?:ed|_error)?|too many requests|usage limit reached)\b",
-                          re.IGNORECASE)
-OVERLOADED = re.compile(r"\b(?:529|overloaded(?:_error)?)\b", re.IGNORECASE)
+#: A bare number is no status: `429` counts where an HTTP status goes ("API Error: 429", "status 429",
+#: "429 Too Many Requests"), never in "output contains 429 lines".
+def _status(code: int, words: str) -> re.Pattern[str]:
+    """`words`, or the HTTP status `code` where a status goes (never a bare number in a sentence)."""
+    status = (rf"(?:http|status|error|code)\W{{0,4}}(?:code\W{{0,3}})?{code}\b|"
+              rf"\b{code}\W{{1,3}}(?:too many|rate|overloaded|\{{)")
+    return re.compile(f"{status}|{words}", re.IGNORECASE)
+
+
+RATE_LIMITED = _status(429, r"\b(?:rate[_ ]limit(?:ed|_error)?|too many requests|usage limit reached)\b")
+OVERLOADED = _status(529, r"\b(?:overloaded(?:_error)?)\b")
+#: What no retry, effort or model fixes: the account has no credit or hit its spend limit, its key or login is
+#: refused, or the model is not one it can use. Read only from the session's own failed call. Such an
+#: attempt is no launch that broke (`WorkerResult.transient` false): the CLI's own words reach the person.
+ACCOUNT_ERROR = re.compile(
+    r"credit balance is too low|insufficient (?:credit|funds|quota)|(?:monthly |spend(?:ing)? )limit|"
+    r"billing (?:error|issue|problem|details)|invalid (?:x-)?api[- _]?key|authentication_error|"
+    r"invalid authentication credentials|(?:oauth )?token (?:has )?expired|please run /login|not logged in|"
+    r"permission_error|may not exist or you may not have access|(?:issue|problem) with the selected model|"
+    r"model\b[^\n]{0,60}\b(?:not available|not supported|is not accessible|not found)|not_found_error",
+    re.IGNORECASE)
 _RETRY_AFTER = re.compile(r"retry[-_ ]after\W{0,3}(\d{1,6})", re.IGNORECASE)
 _RESETS_AT = re.compile(r"usage limit reached\|(\d{10})", re.IGNORECASE)
 #: The account's own limit (a session's, the week's, a model's), as the CLI says it: no retry
@@ -232,8 +250,8 @@ When you are done, end your reply with exactly one fenced block:
   when you needed nothing.
 - `notes_used`: always present: the numbers of the notes from this project's memory
   in your brief (`#12`) that you relied on; `[]` when none helped or none were given.
-- `constraints`: only when a check failed on this task (its output is above)
-  and showed a rule the work must meet that nothing in the repository says (a
+- `constraints`: only when a check failed on this task and you saw its output,
+  and it showed a rule the work must meet that nothing in the repository says (a
   policy, a limit, a case CI enforces): the rule in one line, and the check line
   that showed it. The next work here is told to meet it. `[]` otherwise.
 - `criteria`: when the task lists criteria `S1..Sn`, one entry for each, met or
@@ -318,11 +336,31 @@ blocks is dropped.
 """.strip()
 
 
+#: What a continued session is told of the contract: it holds the whole text already, from its first turn.
+CONTRACT_REMINDER = (f"Answer as before: end your reply with exactly one `{RESULT_FENCE}` block, under the same "
+                     "contract and rules you were given.")
+
+
+def resume_text(spec: LaunchSpec) -> str:
+    """What a continued session is told first: its prompt and the note of what failed. The prompt for more
+    effort says what failed it is below only when something is."""
+    prompt = DEEPER_BARE_PROMPT if spec.resume_prompt == DEEPER_PROMPT and not spec.resume_note.strip() \
+        else spec.resume_prompt
+    return "\n\n".join(p for p in (prompt, spec.resume_note) if p)
+
+
 def instructions(spec: LaunchSpec) -> str:
     """The result contract a worker is given, with the judging note for a step that judges,
-    what a plan a workflow fans out over must add, and where a reading worker's answer goes."""
-    return RESULT_INSTRUCTIONS + ("\n\n" + JUDGING_INSTRUCTIONS if spec.judging else "") + (
+    what a plan a workflow fans out over must add, and where a reading worker's answer goes. A session
+    continued (`--resume`, forked or not) holds the contract from its first turn (a fork of a trunk's
+    or a resident's does too: every worker's first message ends in the same text), so it gets a reminder
+    of it; the notes that vary by step stay whole, since a fork may come from a step that lacked them. A
+    copy of the orchestrating session placed for a fork (`session_copy`) never had any, and gets the text."""
+    extras = ("\n\n" + JUDGING_INSTRUCTIONS if spec.judging else "") + (
         "\n\n" + PARTS_INSTRUCTIONS if spec.parts else "") + ("\n\n" + REPORT_INSTRUCTIONS if spec.report else "")
+    if spec.resume_session and not spec.session_copy:
+        return CONTRACT_REMINDER + extras
+    return RESULT_INSTRUCTIONS + extras
 
 
 #: What a session given more turns is told: its brief, its context and its prompt
@@ -341,6 +379,11 @@ DEEPER_PROMPT = ("Your last answer to this task did not pass; what failed it is 
                  "directory and the task is the one you were given. You now think at a higher effort: look deeper "
                  "than before, find why it failed and what else the same cause breaks, fix it, and check it "
                  "before you answer.")
+#: `DEEPER_PROMPT` when nothing failed it (no check output, no blockers) is told: there is nothing below it.
+DEEPER_BARE_PROMPT = ("Your last answer to this task did not pass. Your work so far is in this directory and the "
+                      "task is the one you were given. You now think at a higher effort: look deeper than before, "
+                      "find what is wrong and what else the same cause breaks, fix it, and check it before you "
+                      "answer.")
 #: What a session whose answer could not be read is told: its work stands, only the form
 #: of its answer failed, and what failed it is said below.
 RESHAPE_PROMPT = ("Your last answer to this task could not be read; why is below. Your work so far is in this "
@@ -588,8 +631,53 @@ def plugins_off(claude_bin: str, env: Mapping[str, str], *,
     return off if off and "--settings" in (help_text or _cli_help)(claude_bin) else []
 
 
+@functools.lru_cache(maxsize=8)
+def _cli_version(claude_bin: str) -> str:
+    try:
+        said = subprocess.run([claude_bin, "--version"], capture_output=True, text=True, timeout=20,
+                              stdin=subprocess.DEVNULL, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return said.strip().splitlines()[0] if said.strip() else ""
+
+
+#: The flags locks passes that an older CLI may lack, as the option's own line in `--help` lists them
+#: (the prose that mentions a flag is no listing). A flag the CLI hides from its help (`--max-turns`) is
+#: not probed: only these, and only when the help reads as a full one (`_full_help`).
+PROBED_FLAGS: tuple[str, ...] = ("--effort", "--tools", "--append-system-prompt-file", "--no-session-persistence",
+                                 "--fork-session", "--resume")
+
+
+def _lists(help_text: str, flag: str) -> bool:
+    if flag == "--append-system-prompt-file":  # help writes it `--append-system-prompt[-file]`
+        return bool(re.search(r"--append-system-prompt(?:-file|\[-file\])", help_text))
+    return bool(re.search(rf"^\s*(?:-\w, )?{re.escape(flag)}\b", help_text, re.MULTILINE))
+
+
+def missing_flags(claude_bin: str, *, help_text: Callable[[str], str] | None = None) -> tuple[str, ...]:
+    """The probed flags the installed CLI does not list. None when its `--help` cannot be read as a full
+    one (it did not run, or lists no `--model`): what cannot be told is passed as before, never a stop."""
+    said = (help_text or _cli_help)(claude_bin)
+    if not _lists(said, "--model"):
+        return ()
+    return tuple(flag for flag in PROBED_FLAGS if not _lists(said, flag))
+
+
+def _flag_trouble(spec: LaunchSpec, missing: Sequence[str], claude_bin: str) -> str:
+    """Why an attempt cannot run on this CLI: a flag it needs to set the model's effort or the worker's
+    tools is not there, and running without it would run another attempt than the one asked for."""
+    needs = {"--effort": (bool(spec.cell.effort), f"set the effort ({spec.cell.effort})"),
+             "--tools": (spec.tools is not None, "restrict the worker's tools")}
+    for flag, (used, why) in needs.items():
+        if flag in missing and used:
+            version = _cli_version(claude_bin) or "an unknown version"
+            return (f"the installed CLI ({claude_bin} {version}) does not list `{flag}`, which this attempt needs to "
+                    f"{why}; update the CLI, then resume")
+    return ""
+
+
 def build_argv(spec: LaunchSpec, *, claude_bin: str = "claude", mcp_config_path: Path | None = None,
-               prompt_path: Path | None = None, lean: Sequence[str] = ()) -> list[str]:
+               prompt_path: Path | None = None, lean: Sequence[str] = (), without: Sequence[str] = ()) -> list[str]:
     argv = [
         claude_bin, "-p",
         "--model", spec.model_id or spec.cell.model,
@@ -622,7 +710,7 @@ def build_argv(spec: LaunchSpec, *, claude_bin: str = "claude", mcp_config_path:
         argv += ["--append-system-prompt", spec.append_system_prompt]
     if spec.resume_session:
         argv += ["--resume", spec.resume_session, *(["--fork-session"] if spec.fork_session else [])]
-    if not spec.persist_session:
+    if not spec.persist_session and "--no-session-persistence" not in without:
         argv.append("--no-session-persistence")
     return argv
 
@@ -670,6 +758,15 @@ def run(
     """Run one attempt. Raises only when the CLI itself cannot start."""
     if runner is None:
         runner = Stoppable()  # its own process group: a timeout stops the servers the CLI started too
+    lacking = missing_flags(claude_bin)
+    if trouble := _flag_trouble(spec, lacking, claude_bin):
+        return WorkerResult(False, Failure.ENVIRONMENT, trouble)
+    if spec.resume_session and ("--resume" in lacking or (spec.fork_session and "--fork-session" in lacking)):
+        flag = "--resume" if "--resume" in lacking else "--fork-session"
+        fresh = run(dataclasses.replace(spec, resume_session="", fork_session=False), runner=runner,
+                    claude_bin=claude_bin)
+        return dataclasses.replace(fresh, fresh=f"the installed CLI does not list `{flag}`, so session "
+                                                f"{spec.resume_session} cannot be continued")
     mcp_path = None
     if spec.mcp_servers:
         # Outside the repository: a config file the worker could commit is a
@@ -679,7 +776,7 @@ def run(
             json.dump({"mcpServers": dict(spec.mcp_servers)}, fh)
         mcp_path = Path(name)
     prompt_path = None
-    if len(spec.append_system_prompt) > INLINE_PROMPT_CHARS:
+    if len(spec.append_system_prompt) > INLINE_PROMPT_CHARS and "--append-system-prompt-file" not in lacking:
         fd, name = tempfile.mkstemp(prefix="locks-role-", suffix=".md")
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(spec.append_system_prompt)
@@ -687,7 +784,7 @@ def run(
     if spec.setting_sources and not setting_sources_flag(claude_bin, os.environ):
         spec = dataclasses.replace(spec, setting_sources=None)  # an older CLI has no such flag
     argv = build_argv(spec, claude_bin=claude_bin, mcp_config_path=mcp_path, prompt_path=prompt_path,
-                      lean=lean_flags(claude_bin, os.environ))
+                      lean=lean_flags(claude_bin, os.environ), without=lacking)
     if off := plugins_off(claude_bin, os.environ):
         argv[1:1] = ["--settings", json.dumps({"enabledPlugins": {p: False for p in off}})]
     placed = None
@@ -696,12 +793,13 @@ def run(
 
         placed = host_fork.place(spec.session_copy, spec.resume_session, spec.launch_dir, os.environ)
     before = tracked_state(spec.target_dir)
+    began_at = time.time()
     started = time.monotonic()
     began = datetime.now(UTC).isoformat(timespec="seconds")
     try:
         proc = runner(
             argv,
-            input=(("\n\n".join(p for p in (spec.resume_prompt, spec.resume_note) if p) if spec.resume_session
+            input=((resume_text(spec) if spec.resume_session
                     else spec.prompt) + "\n\n" + instructions(spec)),
             cwd=str(spec.launch_dir),
             capture_output=True,
@@ -710,18 +808,24 @@ def run(
             env=legacy.mirror({**worker_env(), **spec.env}),
             check=False,
         )
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         changed = changed_paths(before, tracked_state(spec.target_dir), spec.target_dir)
+        # The session the killed worker was in, so the attempt that follows continues it instead of
+        # starting a worker that reads everything again; when none can be read, the reason says so.
+        kept = _timed_out_session(spec, exc, began_at) if spec.persist_session else ""
+        lost = "" if kept or not spec.persist_session else (
+            "; its session could not be read, so what follows starts a fresh worker")
         if changed:
             # The work ran out of time, not the environment: it changed files, so
             # it goes on with more turns (and the time they bring), from what it did.
             return WorkerResult(
                 False, Failure.TURNS_EXHAUSTED,
                 f"the worker ran past its {spec.timeout_s}s time after changing {len(changed)} file(s), "
-                "without a verdict", changed_paths=changed, duration_s=float(spec.timeout_s))
+                f"without a verdict{lost}", changed_paths=changed, duration_s=float(spec.timeout_s),
+                session_id=kept)
         return WorkerResult(
-            False, Failure.ENVIRONMENT, f"the worker exceeded its {spec.timeout_s}s timeout",
-            duration_s=float(spec.timeout_s), transient=True,
+            False, Failure.ENVIRONMENT, f"the worker exceeded its {spec.timeout_s}s timeout{lost}",
+            duration_s=float(spec.timeout_s), transient=True, session_id=kept,
         )
     except FileNotFoundError as exc:
         raise LaunchError(f"{claude_bin!r} is not on PATH: a worker that cannot start is a "
@@ -750,6 +854,31 @@ def run(
     result = own_cost(result, spec)
     _keep_worker_transcript(result)
     return counted_turns(result, began)
+
+
+def _timed_out_session(spec: LaunchSpec, exc: subprocess.TimeoutExpired, began_at: float,
+                       env: Mapping[str, str] | None = None) -> str:
+    """The session a worker killed at its timeout was in, or "": the id in an envelope it wrote before
+    the kill (`exc.stdout`), the one it resumed (not a fork), else the one transcript its working
+    directory gained since the attempt began, never a guess among several."""
+    out = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+    host = {os.environ.get(name) for name in HOST_SESSION_VARS}
+    found = _json(out)
+    if found and isinstance(found.get("session_id"), str) and found["session_id"] and found["session_id"] not in host:
+        return found["session_id"]
+    if spec.resume_session and not spec.fork_session:
+        return spec.resume_session
+    env = os.environ if env is None else env
+    root = Path(env["CLAUDE_CONFIG_DIR"]) if env.get("CLAUDE_CONFIG_DIR") else Path(
+        env.get("HOME") or Path.home()).expanduser() / ".claude"
+    folders = {re.sub(r"[^A-Za-z0-9]", "-", str(p)) for p in (spec.launch_dir, Path(spec.launch_dir).resolve())}
+    try:
+        fresh = {p.stem for folder in folders for p in root.glob(f"projects/{folder}/*.jsonl")
+                 if p.stat().st_mtime >= began_at - 1 and p.stem != spec.resume_session}
+    except OSError:
+        return ""
+    fresh -= host
+    return fresh.pop() if len(fresh) == 1 else ""
 
 
 def own_cost(result: WorkerResult, spec: LaunchSpec) -> WorkerResult:
@@ -824,10 +953,15 @@ def parse(
         detail = (proc.stderr or "").strip()[:300]
         killed = proc.returncode in KILLED
         limited, wait = api_limit(proc.stderr or "")
+        head = (proc.stdout or "").strip()
+        account = not limited and bool(ACCOUNT_ERROR.search(proc.stderr or ""))
         return WorkerResult(False, Failure.ENVIRONMENT,
                             f"the CLI produced no JSON (exit {proc.returncode}"
-                            + (", killed: the kernel does so when memory runs out" if killed else "") + f"): {detail}",
-                            transient=True, network=network_trouble(proc.stderr or "", proc.stdout or "", flaky=True),
+                            + (", killed: the kernel does so when memory runs out" if killed else "") + f"): {detail}"
+                            + (f" [stdout began: {clip(head, 200, one_line=True)}]" if head else ""),
+                            transient=not account,
+                            network="" if account else network_trouble(
+                                proc.stderr or "", proc.stdout or "", flaky=True),
                             limited=limited, retry_after_s=wait,
                             starved="memory" if killed else "disk" if NO_SPACE.search(proc.stderr or "") else "",
                             **common)
@@ -837,17 +971,21 @@ def parse(
         # the prompt away). Nothing about the work or the cell: no reshape in that session, which never
         # got the task, no climb, no retry into the same hook.
         return WorkerResult(False, Failure.ENVIRONMENT, never_reached, raw=text, **common)
+    subtype = str(envelope.get("subtype") or "")
+    if "max_turns" in subtype:
+        # The subtype decides, whatever `is_error` says: a session that ran out of turns is out of room.
+        return WorkerResult(False, Failure.TURNS_EXHAUSTED,
+                            f"used all {spec.max_turns} turns without a verdict", raw=text, **common)
     if envelope.get("is_error") and not _answered_anyway(envelope, text):
-        subtype = str(envelope.get("subtype") or "")
-        if "max_turns" in subtype:
-            return WorkerResult(False, Failure.TURNS_EXHAUSTED,
-                                f"used all {spec.max_turns} turns without a verdict", raw=text, **common)
         # An API error (a usage limit, an overload) arrives as `is_error` with
         # subtype "success": the reason is in the result text, never the subtype.
         why = text.strip()[:200] if subtype in ("", "success") and text.strip() else subtype or "no reason given"
         limited, wait = api_limit(text)
-        return WorkerResult(False, Failure.ENVIRONMENT, f"the session errored: {why}", raw=text, transient=True,
-                            network=network_trouble(text, flaky=True), limited=limited, retry_after_s=wait,
+        account = not limited and bool(ACCOUNT_ERROR.search(text))
+        return WorkerResult(False, Failure.ENVIRONMENT, f"the session errored: {why}", raw=text,
+                            transient=not account,
+                            network="" if account else network_trouble(text, flaky=True),
+                            limited=limited, retry_after_s=wait,
                             starved="disk" if NO_SPACE.search(text) else "", **common)
     block = result_block(text)
     if block is None and (earlier := answered_before_notices(common["session_id"])):
@@ -1449,11 +1587,36 @@ def _failure(raw: Any, verdict: str) -> Failure:
     return named or Failure.CODE_BUG
 
 
+#: What marks a JSON object found among other lines as the CLI's envelope, not some line's own JSON.
+_ENVELOPE_KEYS = frozenset({"result", "subtype", "is_error", "session_id", "num_turns"})
+
+
+def _is_envelope(value: Any) -> bool:
+    return isinstance(value, dict) and (value.get("type") == "result" or bool(_ENVELOPE_KEYS & value.keys()))
+
+
 def _json(stdout: str | None) -> dict[str, Any] | None:
+    """The CLI's result envelope in its stdout: the whole of it when it is one JSON object; else the
+    last `type: result` element of a JSON array of stream events; else the last envelope an object
+    that starts a line holds, past a notice before it or an update line after it. None when there is none."""
+    text = stdout or ""
     try:
-        value = json.loads(stdout or "")
+        value = json.loads(text)
     except ValueError:
-        return None
+        value = None
+        found = None
+        for line in re.finditer(r"^[ \t]*[{\[]", text, re.MULTILINE):
+            try:
+                one, _ = _DECODER.raw_decode(text, line.end() - 1)
+            except ValueError:
+                continue
+            if isinstance(one, list):
+                one = next((x for x in reversed(one) if isinstance(x, dict) and x.get("type") == "result"), None)
+            if _is_envelope(one):
+                found = one
+        return found
+    if isinstance(value, list):
+        return next((x for x in reversed(value) if isinstance(x, dict) and x.get("type") == "result"), None)
     return value if isinstance(value, dict) else None
 
 

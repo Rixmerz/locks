@@ -27,4 +27,5 @@ proof: reproduce before touching anything.
 Before patching, read the rules skill for the file's language when one is
 listed below. In `summary`, the root cause in one sentence and the layer; in
 `evidence`, the reproduction failing before and passing after, and the
-suite.
+tests near it (the whole suite only when your brief does not say locks runs
+the check when you report).

@@ -8,6 +8,12 @@ locks run - --verify "<the repo's own check, if one exists: tests, lint, build>"
 EOF
 ```
 
+**Write the task as headed parts**: `Observed:` (what was seen, where the log or reproduction is),
+`Tasks:` (one item each, with a measurable acceptance), `Out of scope:`, `Check:` (the exact command).
+Items under `Observed:`, `Steps to reproduce:`, `Context:` or `Background:` (or `Contexto:`, `Síntomas:`)
+are evidence: the brief carries them as context and no `S#` asks a pass to meet them. Items under
+`Tasks:` are the criteria, and an indented line under an item continues it (its `Acceptance:`).
+
 **Send the task on stdin through a quoted heredoc** (`-` as the text, `<<'EOF'`),
 never inside double quotes. In a double-quoted argument the shell runs every
 backtick and `$(…)` before locks sees the request: a task that quoted

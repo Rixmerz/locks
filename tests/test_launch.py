@@ -592,7 +592,8 @@ def test_run_passes_setting_sources_only_to_a_cli_whose_help_lists_it(tmp_path, 
         seen.append(argv)
         return subprocess.CompletedProcess(argv, 0, "{}", "")
 
-    for said, expected in (("--setting-sources <s>", True), ("--model", False)):
+    every = "\n".join(f"  {flag}" for flag in ("--model", *launch.PROBED_FLAGS)) + "\n"
+    for said, expected in ((every + "  --setting-sources <s>", True), (every, False)):
         seen.clear()
         monkeypatch.setattr(launch, "_cli_help", lambda b, said=said: said)
         launch.run(spec(tmp_path, setting_sources=("user",)), runner=runner)
@@ -742,3 +743,172 @@ def test_the_unmet_criteria_ids_round_trip_through_the_summary_format():
     assert launch.unmet_ids(both) == ("S18", "S22")
     assert launch.unmet_ids("2 tests fail") == () and launch.unmet_ids("") == ()
     assert launch.unmet_ids("claimed a pass, but says is not met: x") == ()
+
+
+def test_error_max_turns_is_out_of_turns_whatever_is_error_says(tmp_path):
+    for flag in (False, True):
+        out = parse(proc(envelope("", subtype="error_max_turns", is_error=flag)), spec(tmp_path))
+        assert out.failure is Failure.TURNS_EXHAUSTED and not out.transient and out.shape == "", flag
+
+
+def test_the_envelope_is_recovered_from_stdout_with_other_lines_or_an_array(tmp_path):
+    good = block(verdict="pass", summary="ok", evidence="1 passed")
+    one = envelope(good, session_id="s-1")
+    for out in ("update available: 2.0\n" + one + "\n", one + "\nA new version is out.\n",
+                "warning: {not json\n" + one):
+        got = parse(proc(out), spec(tmp_path))
+        assert got.passed and got.session_id == "s-1" and got.cost_usd == 0.12, out
+    events = json.dumps([{"type": "system", "subtype": "init"}, json.loads(envelope(good, type="result",
+                                                                                       session_id="s-2"))])
+    got = parse(proc(events), spec(tmp_path))
+    assert got.passed and got.session_id == "s-2"
+
+
+def test_stdout_with_no_envelope_stays_a_failure_and_shows_its_head(tmp_path):
+    got = parse(proc("Update available: run `claude update`\n" + "x" * 900, 1, "boom"), spec(tmp_path))
+    assert got.failure is Failure.ENVIRONMENT and got.transient and "no JSON" in got.summary
+    assert "boom" in got.summary and "Update available" in got.summary and len(got.summary) < 700
+    assert parse(proc(json.dumps([{"type": "system"}])), spec(tmp_path)).failure is Failure.ENVIRONMENT
+
+
+def test_a_timed_out_attempt_keeps_the_session_it_can_read(git_repo, tmp_path, monkeypatch):
+    import re
+
+    config = tmp_path / "cfg"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    folder = config / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(git_repo))
+    folder.mkdir(parents=True)
+
+    def killed(argv, **kwargs):
+        (git_repo / "app.py").write_text("changed\n")
+        raise subprocess.TimeoutExpired(argv, 1, output=envelope("", session_id="from-stdout").encode())
+
+    s = spec(git_repo, timeout_s=1, persist_session=True)
+    assert launch.run(s, runner=killed).session_id == "from-stdout"
+
+    def left_a_transcript(argv, **kwargs):
+        (folder / "abc-123.jsonl").write_text("{}\n")
+        raise subprocess.TimeoutExpired(argv, 1)
+
+    out = launch.run(s, runner=left_a_transcript)
+    assert out.session_id == "abc-123" and out.failure is Failure.ENVIRONMENT and out.transient
+
+    def two(argv, **kwargs):
+        (folder / "d-1.jsonl").write_text("{}\n")
+        (folder / "d-2.jsonl").write_text("{}\n")
+        raise subprocess.TimeoutExpired(argv, 1)
+
+    for stale in folder.glob("*.jsonl"):
+        stale.unlink()
+    out = launch.run(s, runner=two)
+    assert out.session_id == "" and "session could not be read" in out.summary
+    resumed = spec(git_repo, timeout_s=1, persist_session=True, resume_session="r-1")
+    assert launch.run(resumed, runner=two).session_id == "r-1"
+    assert launch.run(spec(git_repo, timeout_s=1), runner=two).session_id == ""
+
+
+@pytest.mark.parametrize("words", [
+    "Credit balance is too low", "You have reached your monthly spend limit", "Invalid API key · Please run /login",
+    "There's an issue with the selected model (claude-x). It may not exist or you may not have access to it."])
+def test_account_billing_auth_and_model_errors_are_no_launch_that_broke(tmp_path, words):
+    out = parse(proc(envelope(words, is_error=True, subtype="success")), spec(tmp_path))
+    assert out.failure is Failure.ENVIRONMENT and not out.transient and not out.limited and not out.network
+    assert words in out.summary
+    quiet = parse(proc("", 1, words), spec(tmp_path))
+    assert not quiet.transient and words in quiet.summary
+    other = parse(proc(envelope("API Error: 500 internal", is_error=True, subtype="success")), spec(tmp_path))
+    assert other.transient
+
+
+def test_a_bare_429_is_no_rate_limit_but_a_status_is(tmp_path):
+    assert launch.api_limit("the output contains 429 lines and 529 words") == ("", None)
+    assert launch.api_limit("API Error: 429 {}")[0] == "rate_limit"
+    assert launch.api_limit("HTTP 429 Too Many Requests")[0] == "rate_limit"
+    assert launch.api_limit("status: 529")[0] == "overloaded"
+
+
+HELP = "\n".join(f"  {flag} <x>" for flag in ("--model", *launch.PROBED_FLAGS)) + (
+    "\n  --append-system-prompt <prompt>  Add text. Also --append-system-prompt[-file]\n")
+
+
+def without(*flags: str) -> str:
+    return "\n".join(line for line in HELP.splitlines()
+                     if not any(line.strip().startswith(f"{flag} ") for flag in flags)) + "\n"
+
+
+def test_every_flag_locks_passes_is_probed_and_what_cannot_be_told_is_passed(monkeypatch):
+    assert launch.missing_flags("claude", help_text=lambda b: HELP) == ()
+    assert launch.missing_flags("claude", help_text=lambda b: without("--effort", "--fork-session")) == (
+        "--effort", "--fork-session")
+    # Prose that mentions a flag is no listing, and a help that is not a full one tells nothing.
+    prose = without("--tools") + "  --bare   Skips tools unless --tools names them\n"
+    assert launch.missing_flags("claude", help_text=lambda b: prose) == ("--tools",)
+    assert launch.missing_flags("claude", help_text=lambda b: "") == ()
+    assert launch.missing_flags("claude", help_text=lambda b: "  --disable-slash-commands\n") == ()
+
+
+def test_a_cli_without_effort_or_tools_fails_the_attempt_naming_the_flag_and_version(tmp_path, monkeypatch):
+    monkeypatch.setattr(launch, "_cli_help", lambda b: without("--effort"))
+    monkeypatch.setattr(launch, "_cli_version", lambda b: "1.0.3 (Claude Code)")
+    ran = []
+
+    def runner(argv, **kw):
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "{}", "")
+
+    out = launch.run(spec(tmp_path), runner=runner)
+    assert not ran and out.failure is Failure.ENVIRONMENT and not out.transient
+    assert "`--effort`" in out.summary and "1.0.3" in out.summary and "no JSON" not in out.summary
+    monkeypatch.setattr(launch, "_cli_help", lambda b: without("--tools"))
+    assert "`--tools`" in launch.run(spec(tmp_path, tools=("Read",)), runner=runner).summary
+    assert launch.run(spec(tmp_path), runner=runner).failure is Failure.INCONCLUSIVE and ran  # tools not asked
+
+
+def test_a_cli_without_a_harmless_flag_runs_without_it_and_without_resume_starts_fresh(tmp_path, monkeypatch):
+    older = without("--no-session-persistence", "--append-system-prompt-file", "--fork-session")
+    monkeypatch.setattr(launch, "_cli_help", lambda b: older.replace(" Also --append-system-prompt[-file]", ""))
+    seen = []
+
+    def runner(argv, **kw):
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "{}", "")
+
+    launch.run(spec(tmp_path, append_system_prompt="x" * (launch.INLINE_PROMPT_CHARS + 5)), runner=runner)
+    assert "--no-session-persistence" not in seen[0] and "--append-system-prompt-file" not in seen[0]
+    assert "--append-system-prompt" in seen[0]
+    seen.clear()
+    out = launch.run(spec(tmp_path, resume_session="s-1", fork_session=True, persist_session=True), runner=runner)
+    assert "--resume" not in seen[0] and "--fork-session" in out.fresh and "s-1" in out.fresh
+
+
+def test_a_continuation_carries_a_reminder_of_the_contract_not_the_text(tmp_path):
+    fresh = launch.instructions(spec(tmp_path))
+    assert fresh.startswith(launch.RESULT_INSTRUCTIONS)
+    for fork in (False, True):
+        short = launch.instructions(spec(tmp_path, resume_session="s-1", fork_session=fork, judging=True, report=True))
+        assert short.startswith(launch.CONTRACT_REMINDER) and "locks-result" in short
+        assert launch.RESULT_INSTRUCTIONS not in short and len(short) < 1000
+        # What varies by step stays whole: a fork may come from a step that lacked it.
+        assert launch.JUDGING_INSTRUCTIONS in short and launch.REPORT_INSTRUCTIONS in short
+    assert launch.instructions(spec(tmp_path, resume_session="s-1")) == launch.CONTRACT_REMINDER
+    # A copy of the orchestrating session placed for a fork never held the contract: it gets the text.
+    copied = launch.instructions(spec(tmp_path, resume_session="s-1", fork_session=True, session_copy="/x/s.jsonl"))
+    assert copied == fresh
+    sent = []
+    launch.run(spec(tmp_path, resume_session="s-1", persist_session=True, resume_prompt=launch.CONTINUE_PROMPT),
+               runner=lambda argv, **kw: sent.append(kw["input"]) or subprocess.CompletedProcess(argv, 0, "{}", ""))
+    assert len(sent[0]) < 400 and "verdict" not in sent[0]
+
+
+def test_no_prompt_points_at_output_that_is_not_there(tmp_path):
+    def told(**kw):
+        sent = []
+        launch.run(spec(tmp_path, resume_session="s-1", persist_session=True, **kw),
+                   runner=lambda argv, **k: sent.append(k["input"]) or subprocess.CompletedProcess(argv, 0, "{}", ""))
+        return sent[0]
+
+    assert "is below" not in told(resume_prompt=launch.DEEPER_PROMPT)
+    assert "higher effort" in told(resume_prompt=launch.DEEPER_PROMPT)
+    with_output = told(resume_prompt=launch.DEEPER_PROMPT, resume_note="FAILED tests/x.py::t")
+    assert "is below" in with_output and "FAILED tests/x.py::t" in with_output
+    assert "(its output is above)" not in launch.RESULT_INSTRUCTIONS

@@ -48,8 +48,8 @@ callers, tests, fixtures, config, exports. That is scope; extra features are not
   produces browser defaults, and unstyled is not lazy — it is unfinished. Where
   a design brief or an existing design system says what this should look like,
   executing it is requested work: cut decoration the brief does not call for,
-  never the brief itself. Where no brief exists, say so and ask for one rather
-  than shipping the default look — unless the request is for a prototype (a
+  never the brief itself. Where no brief exists, state it in the summary and stop
+  (nobody is there to answer a question) rather than shipping the default look — unless the request is for a prototype (a
   mockup, a wireframe, "just make it work"). A prototype is functional work:
   every state, semantic markup, a few neutral styles that keep it readable,
   each marked `ponytail: prototype styles` so the real design replaces them

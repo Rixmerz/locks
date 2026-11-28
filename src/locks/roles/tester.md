@@ -28,6 +28,7 @@ below; when none is, follow the project's existing tests.
 restore it. Change only the test file you wrote, never production code. A test
 never seen red is an untested test.
 
-Then run the whole suite. In `evidence`, the paths you covered and the
+Then run the whole suite, unless your brief says locks runs the check when you
+report: then run only the tests you wrote or touched. In `evidence`, the paths you covered and the
 commands with their result, the red run included; read the count of tests the
 runner reports, not only its colour.

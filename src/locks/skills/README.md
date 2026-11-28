@@ -31,6 +31,9 @@ license; where locks changed the text, the change is listed.
   - `ponytail`: the visual-design exception gained its prototype case — a
     request for a prototype is functional work, with neutral styles marked
     `ponytail: prototype styles` instead of a stop for a missing brief.
+  - `ponytail`: where no design brief exists, the worker states that in its
+    summary and stops, instead of asking for one: a worker runs once and nobody
+    can answer.
   - `ponytail`, compared with DietrichGebert/ponytail v5 (`skills/ponytail/SKILL.md`
     at commit `09c434a`, v5.3.2 and after): it gained the ideas v5 adds that fit
     in a short text — lazy about the solution, never the change; scope listed

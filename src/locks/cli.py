@@ -524,10 +524,12 @@ def cmd_resume(args: argparse.Namespace) -> int:
         inherited = options.allow_approval
         options.allow_approval = args.allow_approval or (inherited and not args.unattended)
         options.isolate = options.isolate and not args.no_isolate
-        if args.max_turns or outgrew:
-            # A task that outgrew its turns is not wrong: it goes on with more.
-            options.max_turns = args.max_turns or stops.RESUME_TURNS
         attempts = store.attempts(args.id)
+        if args.max_turns or outgrew:
+            # A task that outgrew its turns is not wrong: it goes on with more, never fewer than
+            # the attempt that ran out had.
+            options.max_turns = args.max_turns or stops.resume_turns(
+                int(attempts[-1]["max_turns"] or 0) if attempts else None)
         moved = store.last_event(args.id, "moved")
         waiting = moved["data"].get("next_cell") if moved and task["status"] == "needs_approval" else None
         if waiting and not options.allow_approval:

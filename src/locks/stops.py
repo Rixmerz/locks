@@ -15,12 +15,14 @@ Light on purpose: the UI, the hooks and the CLI read it.
 """
 from __future__ import annotations
 
+import re
 import shlex
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from locks import after, allow
+from locks.escalate import MAX_TURNS_CEILING
 
 #: Who made the call, as the board says it. `you` is the only one a person did
 #: by hand; `settings` are theirs too, set before the run. `budget` is no cause a
@@ -107,8 +109,10 @@ PERSON_ONLY = ("permission", "approval", "missing_dir", "question")
 #: (`orchestrate.Options.max_attempts`, kept equal by a test). `cli` refuses it.
 UNATTENDED_ATTEMPTS = 2 * 6
 
-#: The turns a task that outgrew its turns is resumed with.
+#: The least turns a task that outgrew its turns is resumed with. A resume never gets fewer than the
+#: attempt that ran out had (`resume_turns`): that attempt may have been raised past this.
 RESUME_TURNS = 120
+_TURNS_SAID = re.compile(r"\((\d+) of \d+ turns\)")  # what `escalate.turns_said` writes
 
 #: How a person's cancel arrived, as the account says it.
 CANCEL_VIA = {
@@ -189,6 +193,35 @@ def read(data: dict[str, Any] | None) -> Stop | None:
                 extra={k: v for k, v in data.items() if k not in known})
 
 
+def resume_turns(ran: int | None) -> int:
+    """The turns a resume of a task that outgrew its turns starts with: the attempt that ran out
+    had `ran`, so never fewer (a resume at 120 after an attempt at 160 is less room, not more), never
+    above the ceiling, and `RESUME_TURNS` when nothing says."""
+    return max(RESUME_TURNS, min(int(ran or 0), MAX_TURNS_CEILING))
+
+
+def ran_turns(stop: Stop) -> int | None:
+    """The turns of the attempt a `turns` stop is after, from what the stop kept (`max_turns`) or
+    says in its reason (`escalate.turns_said`); None for a stop that kept neither."""
+    kept = stop.extra.get("max_turns")
+    if isinstance(kept, int) and kept > 0:
+        return kept
+    found = _TURNS_SAID.search(stop.reason)
+    return int(found.group(1)) if found else None
+
+
+def last_turns(store: Any, task_id: int, stop: Stop) -> int | None:
+    """The turns the task's last attempt had, else what its stop says: where a resume starts."""
+    rows = store.attempts(task_id)
+    return int(rows[-1]["max_turns"] or 0) or ran_turns(stop) if rows else ran_turns(stop)
+
+
+def at_ceiling(stop: Stop) -> bool:
+    """Whether the attempt a `turns` stop is after already had the most turns a worker gets: more
+    turns is no room it has not had."""
+    return stop.cause == "turns" and (ran_turns(stop) or 0) >= MAX_TURNS_CEILING
+
+
 def next_step(task_id: int, stop: Stop, *, resumable: bool = True) -> str | None:
     """The command that continues the task, or None when none would: a task the
     worker found wrong is rewritten, and one that never ran cannot resume. A
@@ -207,8 +240,10 @@ def next_step(task_id: int, stop: Stop, *, resumable: bool = True) -> str | None
             and stop.extra.get("had_cause") not in ("turns", "split")):
         return None
     base = f"locks resume {task_id}"
+    if at_ceiling(stop):
+        return f"locks split {task_id}"  # a resume at the ceiling is the room it already had
     if stop.cause == "turns":
-        return f"{base} --max-turns {RESUME_TURNS}"
+        return f"{base} --max-turns {resume_turns(ran_turns(stop))}"
     if stop.cause == "split":
         return f"locks split {task_id}"
     rules = stop.allow or allow.from_refusals(stop.denied)
@@ -251,6 +286,10 @@ def what_to_do(stop: Stop) -> str:
         return "nothing: the orchestrating session took it off the board; resume it if you want it after all"
     if stop.cause == "superseded" and stop.extra.get("retry"):
         return f"nothing: its step was queued again as #{stop.extra.get('by_task')}, which is the one that goes on"
+    if at_ceiling(stop):
+        return (f"the work outgrew {MAX_TURNS_CEILING} turns, the most a worker gets, so more turns would not help: "
+                "split what is left into smaller tasks (`locks split`); a resume goes on from its kept work with "
+                "the same room")
     return {
         "permission": "allow what was refused for this run, or add --keep to keep it for every task here, "
                       "then resume",
@@ -502,6 +541,8 @@ def view(store: Any, task: dict[str, Any]) -> dict[str, Any] | None:
     stop = of(store, task)
     if stop is None:
         return None
+    if stop.cause == "turns" and (ran := last_turns(store, task["id"], stop)):
+        stop = replace(stop, extra={**stop.extra, "max_turns": ran})  # the attempt's own turns, not a guess
     # A queued task cancelled before it started runs from the base when resumed (`cli.cmd_resume`).
     resumable = bool(task.get("cwd")) and (task.get("source") == "locks" or (
         task.get("source") == "queue" and stop.status == "cancelled"))

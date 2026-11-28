@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from locks import orchestrate, stops
-from locks.escalate import Failure
+from locks.escalate import MAX_TURNS_CEILING, Failure
 from locks.launch import WorkerResult
 from locks.orchestrate import Options, run
 from locks.store import Store
@@ -501,3 +501,35 @@ def test_dismissing_a_plain_task_still_abandons_its_task_waiters(store):
     assert stop is not None
     assert stop.extra["took_along"] == [waiter["id"]]
     assert stops.of(store, store.get_task(waiter["id"])).cause == "after"
+
+
+def _turns_stop(store: Store, ran: int, *, reason: str = "outgrew") -> dict:
+    """A task whose last attempt ran out of `ran` turns, stopped as `turns`."""
+    task = store.create_task("reduce it", status="replan", source="locks", repo="r", cwd="/x")
+    store.add_attempt(task["id"], cell="sonnet/medium", max_turns=ran // 2, passed=0, failure="turns_exhausted")
+    store.add_attempt(task["id"], cell="sonnet/high", max_turns=ran, passed=0, failure="turns_exhausted")
+    store.add_event(task["id"], "finished", status="replan", stop=stops.Stop("turns", reason).data())
+    return store.get_task(task["id"])
+
+
+def test_a_resume_after_turns_run_out_gets_at_least_the_turns_of_the_attempt_that_ran_out(store):
+    assert stops.resume_turns(None) == stops.RESUME_TURNS and stops.resume_turns(80) == stops.RESUME_TURNS
+    assert stops.resume_turns(160) == 160 and stops.resume_turns(900) == MAX_TURNS_CEILING
+    task = _turns_stop(store, 160)
+    assert stops.view(store, task)["next"] == f"locks resume {task['id']} --max-turns 160"
+    # a stop that carries its turns (the reason a report prints right after the run) says the same
+    said = stops.Stop("turns", "the task does not fit even the raised turn ceiling (160 of 200 turns); split it")
+    assert stops.next_step(7, said) == "locks resume 7 --max-turns 160"
+    # one that kept no turns still gets the floor it always had
+    assert stops.next_step(7, stops.Stop("turns", "outgrew")) == f"locks resume 7 --max-turns {stops.RESUME_TURNS}"
+
+
+def test_a_turns_stop_at_the_ceiling_does_not_offer_more_turns_as_if_they_helped(store):
+    task = _turns_stop(store, MAX_TURNS_CEILING)
+    shown = stops.view(store, task)
+    assert shown["next"] == f"locks split {task['id']}"
+    assert "--max-turns" not in shown["next"]
+    assert str(MAX_TURNS_CEILING) in shown["todo"] and "more turns" in shown["todo"] and "split" in shown["todo"]
+    capped = stops.Stop("turns", f"the task does not fit even the raised turn ceiling ({MAX_TURNS_CEILING} of "
+                                 f"{MAX_TURNS_CEILING} turns); split it")
+    assert stops.next_step(7, capped) == "locks split 7"

@@ -568,6 +568,15 @@ def test_resume_continues_a_stopped_task_with_what_it_was_refused_granted(capsys
     assert cli.main(["resume", str(big["id"])]) == 0
     assert calls[-1][2].max_turns == 120
     assert cli.main(["resume", str(big["id"]), "--max-turns", "200"]) == 0 and calls[-1][2].max_turns == 200
+    # a task whose last attempt ran out of more than that resumes with what that attempt had
+    store = Store.open()
+    ran = store.create_task("reduce more", status="replan", source="locks", repo="r", cwd=str(git_repo),
+                            kind="refactor")
+    store.add_attempt(ran["id"], cell="sonnet/high", max_turns=160, passed=0, failure="turns_exhausted")
+    stops.record(store, ran["id"], stops.Stop("turns", "outgrew"))
+    store.close()
+    assert cli.main(["resume", str(ran["id"])]) == 0 and calls[-1][2].max_turns == 160
+    assert cli.main(["resume", str(ran["id"]), "--max-turns", "90"]) == 0 and calls[-1][2].max_turns == 90
     assert cli.main(["resume", str(wrong["id"])]) == 1
     assert "rewrite it as a new task" in capsys.readouterr().err
     for refused in (hook["id"], done["id"], 999):

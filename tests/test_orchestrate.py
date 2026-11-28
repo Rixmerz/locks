@@ -1076,7 +1076,7 @@ def test_work_that_outgrew_its_turns_is_kept_for_the_resume(git_repo, store):
     assert report.status == "replan" and report.stop.cause == "turns"
     assert report.branch == f"locks/task-{report.task_id}"
     assert "half.py" in git(git_repo, "show", "--name-only", report.branch)
-    assert f"locks resume {report.task_id} --max-turns 120" in report.text()
+    assert f"locks resume {report.task_id} --max-turns 160" in report.text()
 
 
 def test_a_worker_gets_its_mode_the_repository_s_rules_and_the_tools_it_was_handed(git_repo, store, tmp_path):

@@ -591,7 +591,10 @@ def _start_resume(task: Mapping[str, Any], stop: Any, root: Path, env: Mapping[s
     one of the tries, and the next one waits out `RESUME_STARTING_S`."""
     from locks import stops
 
-    more = ["--max-turns", str(stops.RESUME_TURNS)] if stop.cause == "turns" else []
+    # Never fewer turns than the attempt that ran out had: the same room again is no more.
+    more = (["--max-turns", str(stops.resume_turns(stops.last_turns(store, int(task["id"]), stop)
+                                                   if store is not None else stops.ran_turns(stop)))]
+            if stop.cause == "turns" else [])
     try:
         (root / "work").mkdir(parents=True, exist_ok=True)
         # The task's own log, where the dispatcher's runs write too: a death reads its crash from where

@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A resume after a `turns` stop starts with at least the turns of the attempt that ran out (`stops.resume_turns`, never above `escalate.MAX_TURNS_CEILING`), whether the suggested line, a person's `locks resume N` or the automatic resume: it was a fixed 120, less room than an attempt raised to 160 or 200 had. A stop whose attempt already ran at the ceiling no longer offers more turns: it offers `locks split N` and says why.
+
 ## [1.0.1] - 2026-11-26
 
 Fixes from a day of running locks on a real delivery: work held behind a dismissed run, MCP servers named by a bare command, effort spent climbing on a decision, the context window after a compaction, and a suite that failed on macOS.

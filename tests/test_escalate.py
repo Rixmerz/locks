@@ -175,6 +175,15 @@ def test_a_raised_attempt_that_still_moved_the_work_is_raised_again_up_to_the_ca
     assert decide(IMPLEMENT, [ran_out(30, ("a.ts",)), ran_out(60)]).move is Move.REPLAN
 
 
+def test_the_stop_after_turns_ran_out_says_how_many_the_last_attempt_had():
+    from locks.escalate import MAX_TURNS_CEILING, turns_said
+
+    assert turns_said(160) == f"(160 of {MAX_TURNS_CEILING} turns)"
+    d = decide(IMPLEMENT, [fail("sonnet/medium", Failure.TURNS_EXHAUSTED, turns=160),
+                           fail("sonnet/medium", Failure.TURNS_EXHAUSTED, turns=160)])
+    assert d.move is Move.REPLAN and turns_said(160) in d.reason
+
+
 def test_a_refusal_names_the_rules_that_let_it_through():
     refused = Attempt(Cell("sonnet", "medium"), 30, False, Failure.PERMISSION, "",
                       ("Bash(tg -n x src; npx tsc --noEmit)",), allow=("Bash(tg:*)", "Bash(npx tsc:*)"))

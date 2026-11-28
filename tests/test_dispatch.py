@@ -530,6 +530,19 @@ def test_mechanical_stops_are_resumed_without_waking_the_session(store: Store, t
     assert store.events_of(made["load"], "auto_resumed")[0]["data"]["cause"] == "load"
 
 
+def test_an_automatic_resume_after_turns_run_out_starts_with_the_turns_that_ran_out(store, tmp_path, monkeypatch):
+    from locks import stops
+
+    monkeypatch.setenv("LOCKS_AUTOWORK", "on")
+    started: list[list[str]] = []
+    for ran in (160, 200):
+        task = store.create_task(f"ran {ran}", status="replan", source="locks", cwd=str(tmp_path), session_id="s")
+        store.add_attempt(task["id"], cell="sonnet/high", max_turns=ran, passed=0, failure="turns_exhausted")
+        stops.record(store, task["id"], stops.Stop("turns", "outgrew"))
+        dispatch.recover(store, tmp_path, os.environ, popen=lambda argv, **kw: started.append(argv))
+        assert started[-1][-2:] == ["--max-turns", str(ran)], (ran, started[-1])
+
+
 def test_the_endings_command_resumes_a_mechanical_stop_before_it_could_wake(store: Store, tmp_path, monkeypatch,
                                                                           capsys):
     from locks import stops

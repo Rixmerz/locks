@@ -96,6 +96,14 @@ NETWORK_WAITS = (30, 90, 270)
 #: dispatcher's level halves on it (`locks.capacity`), and the same cell goes again.
 LOAD_WAITS = (60, 180)
 MAX_TURNS_CEILING = 200
+
+
+def turns_said(turns: int) -> str:
+    """How a stop's reason says the turns of the attempt that ran out, for the resume it offers
+    (`stops.ran_turns` reads it back): a report's stop carries its words, not the attempt."""
+    return f"({turns} of {MAX_TURNS_CEILING} turns)"
+
+
 #: Times one cell is asked again for an answer only its form failed, before it climbs.
 RESHAPES = 1
 
@@ -558,7 +566,8 @@ def _decide(
             why = f"{last.max_turns} turns is the cap"
         else:
             why = "the turns were raised and the raised attempt changed nothing"
-        return Decision(Move.REPLAN, reason="the task does not fit even the raised turn ceiling; split it",
+        return Decision(Move.REPLAN, reason=f"the task does not fit even the raised turn ceiling "
+                                            f"{turns_said(last.max_turns)}; split it",
                         because=(seen, f"{why}: the task is bigger than one worker, so it is split, not climbed"))
 
     if failure is Failure.INCONCLUSIVE and last.shape and reshape_streak(attempts) <= RESHAPES:

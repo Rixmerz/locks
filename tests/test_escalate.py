@@ -508,3 +508,47 @@ def test_environment_retries_leave_out_the_tries_that_waited():
     loaded = [timed_out("sonnet/medium"), broke("sonnet/medium")]
     assert decide(IMPLEMENT, loaded).move is Move.RETRY
     assert decide(IMPLEMENT, [*attempts, broke("sonnet/medium")]).move is Move.BLOCKED
+
+
+def throttled(cell: str, limit: str = "rate_limit", after: float | None = None,
+              changed: tuple[str, ...] = ()) -> Attempt:
+    """The API turned the session away without it being the account's own limit (a 429, a 529)."""
+    return Attempt(Cell.parse(cell), 30, False, Failure.ENVIRONMENT, f"the session errored: API Error: {limit}",
+                   changed=changed, transient=True, limited=limit, retry_after_s=after)
+
+
+def test_a_rate_limit_or_an_overload_is_waited_for_on_the_same_cell_never_retried_at_once():
+    from locks.escalate import API_WAITS, waited
+
+    assert waited(throttled("sonnet/medium")) and waited(throttled("sonnet/medium", "overloaded"))
+    # the account's own limit is no wait: it stops the task at once, as before
+    usage = Attempt(Cell("sonnet", "medium"), 30, False, Failure.ENVIRONMENT, "usage", transient=True,
+                    limited="usage", retry_after_s=3600)
+    assert not waited(usage) and decide(IMPLEMENT, [usage]).move is Move.BLOCKED
+    # what the API said to wait is waited, else a short series like the network's
+    d = decide(IMPLEMENT, [throttled("sonnet/medium", after=45)])
+    assert d.move is Move.RETRY and d.cell == Cell("sonnet", "medium") and d.wait_s == 45
+    assert "rate limit" in d.reason and not d.reshape
+    waits = []
+    attempts = [fail("sonnet/medium", Failure.CODE_BUG), throttled("sonnet/high", "overloaded")]
+    for _ in API_WAITS:
+        d = decide(IMPLEMENT, attempts)
+        assert d.move is Move.RETRY and d.cell == Cell("sonnet", "high") and "overloaded" in d.reason
+        waits.append(d.wait_s)
+        attempts.append(throttled("sonnet/high", "overloaded"))
+    assert waits == list(API_WAITS)
+
+
+def test_a_limit_that_persists_stops_with_a_reason_that_names_the_limit_not_the_environment():
+    from locks.escalate import API_WAITS
+
+    attempts = [throttled("sonnet/medium", changed=("a.py",)) for _ in range(len(API_WAITS) + 1)]
+    d = decide(IMPLEMENT, attempts)
+    assert d.move is Move.BLOCKED and d.wait_s == 0
+    assert "rate limit" in d.reason and "environment" not in d.reason and "work is kept" in d.reason
+    # an API that asks for a wait no run sleeps through is not waited for
+    long = decide(IMPLEMENT, [throttled("sonnet/medium", after=3 * 3600)])
+    assert long.move is Move.BLOCKED and "rate limit" in long.reason
+    # a launch that broke after the waits is still its one retry, and they leave no trace in it
+    assert decide(IMPLEMENT, [throttled("sonnet/medium"), throttled("sonnet/medium"), broke("sonnet/medium")]
+                  ).move is Move.RETRY

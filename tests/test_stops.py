@@ -533,3 +533,40 @@ def test_a_turns_stop_at_the_ceiling_does_not_offer_more_turns_as_if_they_helped
     capped = stops.Stop("turns", f"the task does not fit even the raised turn ceiling ({MAX_TURNS_CEILING} of "
                                  f"{MAX_TURNS_CEILING} turns); split it")
     assert stops.next_step(7, capped) == "locks split 7"
+
+
+def _throttled(summary="the session errored: API Error: 429 rate limit", after=None):
+    return WorkerResult(False, Failure.ENVIRONMENT, summary, transient=True, limited="rate_limit",
+                        retry_after_s=after, cost_usd=0.1)
+
+
+@pytest.mark.usefixtures("no_verifier")
+def test_a_rate_limit_waits_counts_toward_no_ceiling_and_a_persisting_one_is_named(git_repo, store, monkeypatch):
+    from locks.escalate import API_WAITS
+
+    slept: list[float] = []
+    monkeypatch.setattr(orchestrate, "_sleep", slept.append)
+    tries = len(API_WAITS) + 1
+    script = Script(*[_throttled() for _ in range(tries)], write="app.py")
+    # More tries than the ceiling allows attempts: a try the API turned away is no attempt at the work.
+    report = run("fix the cart total", git_repo, store, Options(max_attempts=2), registry={}, launcher=script,
+                 classifier=kind("implement"))
+    assert len(script.specs) == tries and report.status == "blocked" and report.branch
+    assert sum(slept) == sum(API_WAITS)
+    assert "rate limit" in report.stop.reason and "environment failed" not in report.stop.reason
+    assert stops.lost_tries(store, report.task_id) == tries
+    # one that clears goes on from the work it kept, after the wait the API named
+    slept.clear()
+    ok_after = Script(_throttled(after=7), WorkerResult(True, None, "done", cost_usd=0.1), write="app.py")
+    again = run("fix the cart total again", git_repo, store, registry={}, launcher=ok_after,
+                classifier=kind("implement"))
+    assert again.status == "done" and sum(slept) == 7 and len(ok_after.specs) == 2
+
+
+def test_the_api_limit_cause_is_blocked_by_the_environment_and_resumed_on_its_own():
+    from locks import dispatch
+
+    stop = stops.Stop("api_limit", "the API's rate limit stayed through 4 tries")
+    assert stop.status == "blocked" and stop.who == "environment"
+    assert "resume it" in stops.what_to_do(stop) and stops.next_step(3, stop) == "locks resume 3"
+    assert "api_limit" in dispatch.MECHANICAL

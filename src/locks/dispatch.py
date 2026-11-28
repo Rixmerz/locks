@@ -465,9 +465,10 @@ def revive(store: Store, root: Path, env: Mapping[str, str], *,
 AUTO_RESUMES = 1
 #: Stops the orchestrator would always continue the same way, so no session is woken for
 #: them: a worker that died, work that outgrew its turns (resumed with more), a network that
-#: stayed down through locks' waits, a machine under load through its waits. Each is locks'
+#: stayed down through locks' waits, a machine under load through its waits, an API that kept
+#: turning sessions away (a rate limit, an overload) through them. Each is locks'
 #: own account (`stops`), never a judgment about the work.
-MECHANICAL = ("died", "turns", "network", "load", "limit")
+MECHANICAL = ("died", "turns", "network", "load", "limit", "api_limit")
 #: Only deaths this recent are resumed on their own: an upgrade never wakes old ones.
 AUTO_RESUME_WITHIN_S = 6 * 3600
 #: A death nobody could have seen (no worker started anywhere since: a machine or container that

@@ -95,6 +95,14 @@ NETWORK_WAITS = (30, 90, 270)
 #: Tries after a check's tests timed out on a loaded machine, and the wait before each: the
 #: dispatcher's level halves on it (`locks.capacity`), and the same cell goes again.
 LOAD_WAITS = (60, 180)
+#: What `Attempt.limited` holds when the API turned a session away without it being the account's own
+#: limit (`launch.api_limit`), with how each is worded in a stop.
+API_LIMITS = {"rate_limit": "rate limit", "overloaded": "overloaded"}
+#: Tries after such a turn-away, and the wait before each when the API named none (it names one in
+#: `Attempt.retry_after_s`, which is then the wait): the same cell goes again from the work it kept.
+API_WAITS = (30, 90, 270)
+#: A wait the API asked for that is longer than this is not slept through: the task stops, its work kept.
+API_WAIT_MAX = 900
 MAX_TURNS_CEILING = 200
 
 
@@ -228,10 +236,27 @@ def turns_streak(attempts: Sequence[Attempt]) -> int:
     return n
 
 
+def throttled(a: Attempt) -> bool:
+    """The API turned the attempt's session away (a rate limit, an overload), and nothing else:
+    not the account's own limit, which no wait passes."""
+    return a.failure is Failure.ENVIRONMENT and a.limited in API_LIMITS
+
+
+def limit_streak(attempts: Sequence[Attempt]) -> int:
+    """How many attempts in a row, the last ones, the API turned away."""
+    n = 0
+    for a in reversed(attempts):
+        if a.passed or not throttled(a):
+            break
+        n += 1
+    return n
+
+
 def waited(a: Attempt) -> bool:
-    """A try that said nothing about the work: the network dropped, or the machine's load
-    timed its tests out. It counts toward no attempt ceiling and no repeated answer."""
-    return bool(a.network or a.load)
+    """A try that said nothing about the work: the network dropped, the machine's load timed its
+    tests out, or the API turned its session away (a rate limit, an overload). It counts toward no
+    attempt ceiling and no repeated answer."""
+    return bool(a.network or a.load) or throttled(a)
 
 
 def repeated_answer(attempts: Sequence[Attempt]) -> bool:
@@ -519,6 +544,31 @@ def _decide(
                                              f"{streak} tries; its work is kept: resume it when the machine is quieter",
                         because=(seen, f"they timed out {streak} times in a row, waited for each time",
                                  "the work stays on its branch"))
+
+    if throttled(last):
+        # The API said no for a while (a 429, a 529): no fault of the work or the cell, and it
+        # clears on its own. The same cell, after the wait the API named (else a short series),
+        # goes on from what the worktree holds; only a limit that persists stops it, named as such.
+        limit, hit = API_LIMITS[last.limited], limit_streak(attempts)
+        kept = (f"it changed {len(last.changed)} file(s) first: they stay in the worktree and the next try goes "
+                "on from them" if last.changed else "nothing was changed: the next try starts it again")
+        named = last.retry_after_s is not None
+        wait = max(1, round(last.retry_after_s)) if named else API_WAITS[min(hit, len(API_WAITS)) - 1]
+        if hit <= len(API_WAITS) and wait <= API_WAIT_MAX:
+            return Decision(Move.RETRY, last.cell, last.max_turns,
+                            f"the API turned the session away ({limit}); the same cell again in {wait}s",
+                            because=(seen, f"the API said no for a while ({limit}): it comes back"
+                                           + (f" in {wait}s, as it said" if named else "")
+                                           + ", and no stronger cell is let in sooner", kept,
+                                     f"try {hit} of {len(API_WAITS)} after a {limit}, in {wait}s"),
+                            wait_s=wait)
+        why = (f"asks for a wait of {wait}s, longer than the {API_WAIT_MAX}s a run sleeps through"
+               if wait > API_WAIT_MAX else f"stayed through {hit} tries")
+        return Decision(Move.BLOCKED, reason=f"the API's {limit} {why}; its work is kept: resume it once the {limit} "
+                                             "has eased",
+                        because=(seen, f"the API turned its sessions away ({limit}) {hit} time(s) in a row, waited "
+                                       "for each time" if hit > 1 else f"the API turned its session away ({limit})",
+                                 kept))
 
     if failure is Failure.ENVIRONMENT and last.limited == "usage":
         # The account's own limit: every cell meets it until it resets, so nothing is tried

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from locks import after, allow
-from locks.escalate import MAX_TURNS_CEILING
+from locks.escalate import API_LIMITS, MAX_TURNS_CEILING
 
 #: Who made the call, as the board says it. `you` is the only one a person did
 #: by hand; `settings` are theirs too, set before the run. `budget` is no cause a
@@ -51,6 +51,8 @@ CAUSES = {
     "load": ("blocked", "environment"),
     # The account's usage limit turned its session away: it resumes once the limit resets.
     "limit": ("blocked", "environment"),
+    # The API kept turning its sessions away (a rate limit, an overload) through locks' waits.
+    "api_limit": ("blocked", "environment"),
     # locks' check failed and the same check at the base could not say what fails there: nothing
     # shows the work caused it, so it is neither charged to the work nor climbed.
     "base_unknown": ("blocked", "locks"),
@@ -272,12 +274,12 @@ def waits_on(store: Any, task: dict[str, Any]) -> str:
 
 def lost_tries(store: Any, task_id: int) -> int:
     """The tries that said nothing about the work, and count toward no attempt ceiling: the
-    network dropped under them, the machine's load timed their check out, or the account's
-    usage limit turned their session away."""
+    network dropped under them, the machine's load timed their check out, or the API turned their
+    session away (the account's usage limit, a rate limit, an overload)."""
     dropped = sum(1 for e in store.events_of(task_id, "moved")
                   if (e["data"] or {}).get("network") or (e["data"] or {}).get("load"))
     return dropped + sum(1 for e in store.events_of(task_id, "attempt_finished")
-                         if (e["data"] or {}).get("limited") == "usage")
+                         if (e["data"] or {}).get("limited") in ("usage", *API_LIMITS))
 
 
 def what_to_do(stop: Stop) -> str:
@@ -302,6 +304,8 @@ def what_to_do(stop: Stop) -> str:
                    "the network is back",
         "limit": "the account's usage limit stopped it; its work is kept: locks resumes it once the limit "
                  "resets" + (f" ({stop.extra['resets_at']})" if stop.extra.get("resets_at") else ""),
+        "api_limit": "the API kept turning its sessions away (a rate limit or an overload) through locks' waits; its "
+                     "work is kept: resume it once the limit has eased",
         "load": "its check's tests kept timing out while the machine was loaded, after the worker's own run "
                 "passed; its work is kept: resume it when the machine is quieter",
         "base_unknown": "its check failed, and the same check at the base could not say what fails there (it "

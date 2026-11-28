@@ -898,3 +898,17 @@ def test_a_continuation_carries_a_reminder_of_the_contract_not_the_text(tmp_path
     launch.run(spec(tmp_path, resume_session="s-1", persist_session=True, resume_prompt=launch.CONTINUE_PROMPT),
                runner=lambda argv, **kw: sent.append(kw["input"]) or subprocess.CompletedProcess(argv, 0, "{}", ""))
     assert len(sent[0]) < 400 and "verdict" not in sent[0]
+
+
+def test_no_prompt_points_at_output_that_is_not_there(tmp_path):
+    def told(**kw):
+        sent = []
+        launch.run(spec(tmp_path, resume_session="s-1", persist_session=True, **kw),
+                   runner=lambda argv, **k: sent.append(k["input"]) or subprocess.CompletedProcess(argv, 0, "{}", ""))
+        return sent[0]
+
+    assert "is below" not in told(resume_prompt=launch.DEEPER_PROMPT)
+    assert "higher effort" in told(resume_prompt=launch.DEEPER_PROMPT)
+    with_output = told(resume_prompt=launch.DEEPER_PROMPT, resume_note="FAILED tests/x.py::t")
+    assert "is below" in with_output and "FAILED tests/x.py::t" in with_output
+    assert "(its output is above)" not in launch.RESULT_INSTRUCTIONS

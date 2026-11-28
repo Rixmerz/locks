@@ -250,8 +250,8 @@ When you are done, end your reply with exactly one fenced block:
   when you needed nothing.
 - `notes_used`: always present: the numbers of the notes from this project's memory
   in your brief (`#12`) that you relied on; `[]` when none helped or none were given.
-- `constraints`: only when a check failed on this task (its output is above)
-  and showed a rule the work must meet that nothing in the repository says (a
+- `constraints`: only when a check failed on this task and you saw its output,
+  and it showed a rule the work must meet that nothing in the repository says (a
   policy, a limit, a case CI enforces): the rule in one line, and the check line
   that showed it. The next work here is told to meet it. `[]` otherwise.
 - `criteria`: when the task lists criteria `S1..Sn`, one entry for each, met or
@@ -341,6 +341,14 @@ CONTRACT_REMINDER = (f"Answer as before: end your reply with exactly one `{RESUL
                      "contract and rules you were given.")
 
 
+def resume_text(spec: LaunchSpec) -> str:
+    """What a continued session is told first: its prompt and the note of what failed. The prompt for more
+    effort says what failed it is below only when something is."""
+    prompt = DEEPER_BARE_PROMPT if spec.resume_prompt == DEEPER_PROMPT and not spec.resume_note.strip() \
+        else spec.resume_prompt
+    return "\n\n".join(p for p in (prompt, spec.resume_note) if p)
+
+
 def instructions(spec: LaunchSpec) -> str:
     """The result contract a worker is given, with the judging note for a step that judges,
     what a plan a workflow fans out over must add, and where a reading worker's answer goes. A session
@@ -371,6 +379,11 @@ DEEPER_PROMPT = ("Your last answer to this task did not pass; what failed it is 
                  "directory and the task is the one you were given. You now think at a higher effort: look deeper "
                  "than before, find why it failed and what else the same cause breaks, fix it, and check it "
                  "before you answer.")
+#: `DEEPER_PROMPT` when nothing failed it (no check output, no blockers) is told: there is nothing below it.
+DEEPER_BARE_PROMPT = ("Your last answer to this task did not pass. Your work so far is in this directory and the "
+                      "task is the one you were given. You now think at a higher effort: look deeper than before, "
+                      "find what is wrong and what else the same cause breaks, fix it, and check it before you "
+                      "answer.")
 #: What a session whose answer could not be read is told: its work stands, only the form
 #: of its answer failed, and what failed it is said below.
 RESHAPE_PROMPT = ("Your last answer to this task could not be read; why is below. Your work so far is in this "
@@ -786,7 +799,7 @@ def run(
     try:
         proc = runner(
             argv,
-            input=(("\n\n".join(p for p in (spec.resume_prompt, spec.resume_note) if p) if spec.resume_session
+            input=((resume_text(spec) if spec.resume_session
                     else spec.prompt) + "\n\n" + instructions(spec)),
             cwd=str(spec.launch_dir),
             capture_output=True,

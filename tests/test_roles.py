@@ -474,3 +474,11 @@ def test_no_bundled_role_tells_a_worker_to_run_the_suite_the_brief_says_locks_ru
                 if path.name == "reviewer.md":  # a reviewer's suite that never imports the code: not a run order
                     continue
                 pytest.fail(f"{path.name}: {flat[:120]}")
+
+
+def test_the_ponytail_skill_never_tells_a_one_shot_worker_to_ask():
+    skills = Path(roles.__file__).parent / "skills"
+    text = " ".join((skills / "ponytail" / "SKILL.md").read_text(encoding="utf-8").split())
+    assert "say so and ask for one" not in text and "state it in the summary and stop" in text
+    # The change from the vendored text is listed, as the skills README requires.
+    assert "states that in its summary and stops" in " ".join((skills / "README.md").read_text(encoding="utf-8").split())

@@ -474,3 +474,26 @@ def test_a_first_unmet_criterion_or_one_after_real_work_still_climbs():
     assert decide(IMPLEMENT, worked).move is Move.MORE_EFFORT
     last = [first, unmet("sonnet/high"), unmet("sonnet/xhigh", changed=("a.py",))]
     assert decide(IMPLEMENT, last).move is Move.NEXT_MODEL
+
+
+def test_turn_exhaustion_is_counted_on_the_cell_that_ran_out_not_over_the_whole_run():
+    """A run whose turns were raised on sonnet/medium, that then climbed on a bug, did not exhaust
+    the raised ceiling at sonnet/high: its first out-of-turns there is raised once as any is."""
+    attempts = [
+        Attempt(Cell("sonnet", "medium"), 80, False, Failure.TURNS_EXHAUSTED, ""),
+        Attempt(Cell("sonnet", "medium"), 160, False, Failure.CODE_BUG, "", changed=("a.py",)),
+        Attempt(Cell("sonnet", "high"), 160, False, Failure.TURNS_EXHAUSTED, ""),
+    ]
+    d = decide(IMPLEMENT, attempts)
+    assert d.move is Move.MORE_TURNS and d.cell == Cell("sonnet", "high") and d.max_turns == 200
+    # two in a row on the same cell still mean the raised attempt changed nothing
+    again = [*attempts, Attempt(Cell("sonnet", "high"), 200, False, Failure.TURNS_EXHAUSTED, "")]
+    assert decide(IMPLEMENT, again).move is Move.REPLAN
+    twice = [Attempt(Cell("sonnet", "high"), 80, False, Failure.TURNS_EXHAUSTED, ""),
+             Attempt(Cell("sonnet", "high"), 160, False, Failure.TURNS_EXHAUSTED, "")]
+    assert decide(IMPLEMENT, twice).move is Move.REPLAN
+    # a network drop between two of them says nothing about the work and does not split them
+    between = [attempts[2], dropped("sonnet/high", changed=()), Attempt(
+        Cell("sonnet", "high"), 200, False, Failure.TURNS_EXHAUSTED, "")]
+    assert decide(IMPLEMENT, between).move is Move.REPLAN
+

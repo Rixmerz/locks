@@ -212,6 +212,22 @@ def load_streak(attempts: Sequence[Attempt]) -> int:
     return n
 
 
+def turns_streak(attempts: Sequence[Attempt]) -> int:
+    """How many times in a row, the last ones, the cell of the last attempt ran out of turns.
+
+    Turns are room for one cell's work: a run that raised them at one cell and then climbed to
+    another has not shown that the raised ceiling is too small for the new one. A try that waited
+    (the network, the load) said nothing about the work and neither ends nor counts in the run."""
+    last, n = attempts[-1], 0
+    for a in reversed(attempts):
+        if waited(a):
+            continue
+        if a.failure is not Failure.TURNS_EXHAUSTED or a.cell != last.cell:
+            break
+        n += 1
+    return n
+
+
 def waited(a: Attempt) -> bool:
     """A try that said nothing about the work: the network dropped, or the machine's load
     timed its tests out. It counts toward no attempt ceiling and no repeated answer."""
@@ -551,7 +567,7 @@ def _decide(
                         split=True)
 
     if failure is Failure.TURNS_EXHAUSTED:
-        raised = sum(1 for a in attempts if a.failure is Failure.TURNS_EXHAUSTED)
+        raised = turns_streak(attempts)
         moving = raised > 1 and bool(last.changed)
         if (raised <= 1 or moving) and last.max_turns < MAX_TURNS_CEILING:
             turns = min(last.max_turns * 2, MAX_TURNS_CEILING)

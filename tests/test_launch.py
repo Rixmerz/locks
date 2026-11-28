@@ -804,3 +804,23 @@ def test_a_timed_out_attempt_keeps_the_session_it_can_read(git_repo, tmp_path, m
     resumed = spec(git_repo, timeout_s=1, persist_session=True, resume_session="r-1")
     assert launch.run(resumed, runner=two).session_id == "r-1"
     assert launch.run(spec(git_repo, timeout_s=1), runner=two).session_id == ""
+
+
+@pytest.mark.parametrize("words", [
+    "Credit balance is too low", "You have reached your monthly spend limit", "Invalid API key · Please run /login",
+    "There's an issue with the selected model (claude-x). It may not exist or you may not have access to it."])
+def test_account_billing_auth_and_model_errors_are_no_launch_that_broke(tmp_path, words):
+    out = parse(proc(envelope(words, is_error=True, subtype="success")), spec(tmp_path))
+    assert out.failure is Failure.ENVIRONMENT and not out.transient and not out.limited and not out.network
+    assert words in out.summary
+    quiet = parse(proc("", 1, words), spec(tmp_path))
+    assert not quiet.transient and words in quiet.summary
+    other = parse(proc(envelope("API Error: 500 internal", is_error=True, subtype="success")), spec(tmp_path))
+    assert other.transient
+
+
+def test_a_bare_429_is_no_rate_limit_but_a_status_is(tmp_path):
+    assert launch.api_limit("the output contains 429 lines and 529 words") == ("", None)
+    assert launch.api_limit("API Error: 429 {}")[0] == "rate_limit"
+    assert launch.api_limit("HTTP 429 Too Many Requests")[0] == "rate_limit"
+    assert launch.api_limit("status: 529")[0] == "overloaded"

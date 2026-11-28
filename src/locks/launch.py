@@ -81,9 +81,27 @@ NETWORK_FLAKY = re.compile(
 #: The API turning a session's calls away for a while: a rate or usage limit (429), or an
 #: overload (529). Read only from the session's own failed call (the CLI's result, or its
 #: own error output when it gave none), never from a check's output, where a test may print it.
-RATE_LIMITED = re.compile(r"\b(?:429|rate[_ ]limit(?:ed|_error)?|too many requests|usage limit reached)\b",
-                          re.IGNORECASE)
-OVERLOADED = re.compile(r"\b(?:529|overloaded(?:_error)?)\b", re.IGNORECASE)
+#: A bare number is no status: `429` counts where an HTTP status goes ("API Error: 429", "status 429",
+#: "429 Too Many Requests"), never in "output contains 429 lines".
+def _status(code: int, words: str) -> re.Pattern[str]:
+    """`words`, or the HTTP status `code` where a status goes (never a bare number in a sentence)."""
+    status = (rf"(?:http|status|error|code)\W{{0,4}}(?:code\W{{0,3}})?{code}\b|"
+              rf"\b{code}\W{{1,3}}(?:too many|rate|overloaded|\{{)")
+    return re.compile(f"{status}|{words}", re.IGNORECASE)
+
+
+RATE_LIMITED = _status(429, r"\b(?:rate[_ ]limit(?:ed|_error)?|too many requests|usage limit reached)\b")
+OVERLOADED = _status(529, r"\b(?:overloaded(?:_error)?)\b")
+#: What no retry, effort or model fixes: the account has no credit or hit its spend limit, its key or login is
+#: refused, or the model is not one it can use. Read only from the session's own failed call. Such an
+#: attempt is no launch that broke (`WorkerResult.transient` false): the CLI's own words reach the person.
+ACCOUNT_ERROR = re.compile(
+    r"credit balance is too low|insufficient (?:credit|funds|quota)|(?:monthly |spend(?:ing)? )limit|"
+    r"billing (?:error|issue|problem|details)|invalid (?:x-)?api[- _]?key|authentication_error|"
+    r"invalid authentication credentials|(?:oauth )?token (?:has )?expired|please run /login|not logged in|"
+    r"permission_error|may not exist or you may not have access|(?:issue|problem) with the selected model|"
+    r"model\b[^\n]{0,60}\b(?:not available|not supported|is not accessible|not found)|not_found_error",
+    re.IGNORECASE)
 _RETRY_AFTER = re.compile(r"retry[-_ ]after\W{0,3}(\d{1,6})", re.IGNORECASE)
 _RESETS_AT = re.compile(r"usage limit reached\|(\d{10})", re.IGNORECASE)
 #: The account's own limit (a session's, the week's, a model's), as the CLI says it: no retry
@@ -856,11 +874,15 @@ def parse(
         detail = (proc.stderr or "").strip()[:300]
         killed = proc.returncode in KILLED
         limited, wait = api_limit(proc.stderr or "")
+        head = (proc.stdout or "").strip()
+        account = not limited and bool(ACCOUNT_ERROR.search(proc.stderr or ""))
         return WorkerResult(False, Failure.ENVIRONMENT,
                             f"the CLI produced no JSON (exit {proc.returncode}"
                             + (", killed: the kernel does so when memory runs out" if killed else "") + f"): {detail}"
-                            + (f" [stdout began: {clip(head, 200, one_line=True)}]" if (head := (proc.stdout or "").strip()) else ""),
-                            transient=True, network=network_trouble(proc.stderr or "", proc.stdout or "", flaky=True),
+                            + (f" [stdout began: {clip(head, 200, one_line=True)}]" if head else ""),
+                            transient=not account,
+                            network="" if account else network_trouble(
+                                proc.stderr or "", proc.stdout or "", flaky=True),
                             limited=limited, retry_after_s=wait,
                             starved="memory" if killed else "disk" if NO_SPACE.search(proc.stderr or "") else "",
                             **common)
@@ -880,8 +902,11 @@ def parse(
         # subtype "success": the reason is in the result text, never the subtype.
         why = text.strip()[:200] if subtype in ("", "success") and text.strip() else subtype or "no reason given"
         limited, wait = api_limit(text)
-        return WorkerResult(False, Failure.ENVIRONMENT, f"the session errored: {why}", raw=text, transient=True,
-                            network=network_trouble(text, flaky=True), limited=limited, retry_after_s=wait,
+        account = not limited and bool(ACCOUNT_ERROR.search(text))
+        return WorkerResult(False, Failure.ENVIRONMENT, f"the session errored: {why}", raw=text,
+                            transient=not account,
+                            network="" if account else network_trouble(text, flaky=True),
+                            limited=limited, retry_after_s=wait,
                             starved="disk" if NO_SPACE.search(text) else "", **common)
     block = result_block(text)
     if block is None and (earlier := answered_before_notices(common["session_id"])):

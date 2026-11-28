@@ -4,6 +4,23 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A session that ended `error_max_turns` is out of turns whatever `is_error` says: it gets more turns instead of being asked again for its answer's form.
+- The CLI's result is recovered from stdout that holds other lines (an update notice before or after it) or a JSON array of stream events (its last `type: result`); stdout with none still reads as no JSON, and its reason now shows a clipped head of stdout.
+- A timed-out attempt keeps the worker's session when it can be read (an envelope written before the kill, the session it resumed, or the one new transcript of its directory), so the more-turns attempt that follows resumes it; when it cannot, the reason says so.
+- A spent credit balance, a spend limit, a refused key or login and a model the account cannot use are no transient launch: the attempt blocks at once with the CLI's words in its summary instead of being retried. A bare `429` or `529` in unrelated text ("output contains 429 lines") is no rate limit or overload: it needs an HTTP-status context.
+- Every optional flag locks passes (`--effort`, `--tools`, `--append-system-prompt-file`, `--no-session-persistence`, `--fork-session`, `--resume`) is checked against `claude --help` once per CLI version. One that cannot be left out (effort, tools) fails the attempt naming the flag and the CLI version; the others are left out, and a session that cannot be continued starts fresh and says why. A help that is not a full listing tells nothing.
+- A continued session (`--resume`, forked or not) is given a one-line reminder of the result contract instead of its 6.6k-character text; a fresh attempt, and a copy of the orchestrating session placed for a fork, still get the text.
+- `DEEPER_PROMPT` no longer says "what failed it is below" when nothing is, and the `constraints` field no longer says its check's output is "above" on a first try.
+- The bundled roles (`implementer`, `feature-builder`, `debugger`, `tester`, `refactorer`) no longer tell a worker to run the whole suite when its brief says locks runs the check as it reports.
+- The vendored `ponytail` skill tells a one-shot worker to state a missing design brief in its summary and stop, instead of asking for one nobody can give.
+- A request's bullets under a header that marks them as evidence, reproduction or background (`Observed:`, `Steps to reproduce:`, `Context:`; `Contexto:`, `Síntomas:`) are no criteria: the brief carries them as context, so a correct fix no longer fails "S2 not met" on a step that reproduces the bug. An indented line under an item continues it (its `Acceptance:` was dropped), and no item is cut at 400 characters any more.
+
+### Changed
+
+- `commands/orchestration.md` and `locks guide dispatch` teach the shape of a dispatched task: `Observed:`, `Tasks:` with a measurable acceptance each, `Out of scope:`, `Check:`. The skill's length bound in `test_plugin.py` goes from 120 to 130 lines for it.
+
 ## [1.0.1] - 2026-11-26
 
 Fixes from a day of running locks on a real delivery: work held behind a dismissed run, MCP servers named by a bare command, effort spent climbing on a decision, the context window after a compaction, and a suite that failed on macOS.

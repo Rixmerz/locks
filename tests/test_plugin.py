@@ -77,7 +77,7 @@ def test_the_skill_is_short_and_every_guide_it_names_exists(capsys):
     from locks import cli
 
     command = (ROOT / "commands" / "orchestration.md").read_text()
-    assert len(command.splitlines()) < 120
+    assert len(command.splitlines()) < 130  # the dispatch shape (`Observed:`, `Tasks:`) added eight
     named = {"when", "dispatch", "endings", "orchestrator", "workflows", "panels", "loops", "notes", "memory",
              "relay", "models"}
     shipped = {p.stem for p in (ROOT / "src" / "locks" / "guides").glob("*.md")}

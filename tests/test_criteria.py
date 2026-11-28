@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from locks import criteria
 
 
@@ -45,7 +47,8 @@ def test_what_the_request_observed_or_how_to_reproduce_it_is_context_not_criteri
     assert "- Observe 81.0 instead of 90.0" in brief.split("context")[1]
     assert criteria.left_out(text) == []
     # Spanish, as people type it, accents or not.
-    es = "Contexto:\n- fallaba en produccion\n\nSíntomas:\n- el total sale 81\n\nHacer:\n- redondear una vez\n- test nuevo"
+    es = ("Contexto:\n- fallaba en produccion\n\nSíntomas:\n- el total sale 81\n\n"
+          "Hacer:\n- redondear una vez\n- test nuevo")
     assert criteria.items(es) == ["redondear una vez", "test nuevo"] and len(criteria.context(es)) == 2
     # Words that merely contain one, or a header that gives work, keep their items as criteria.
     work = "Reproduce and fix these:\n- a uno\n- b dos\n\nContext matters, so be careful.\n- c tres"
@@ -66,3 +69,16 @@ def test_an_indented_line_under_an_item_continues_it_and_nothing_is_cut():
     assert criteria.left_out(text) == ["the invoice layout (another team owns it)"]
     long = "x" * 900 + " end"
     assert criteria.items(f"- {long}\n- b")[0] == long
+
+
+def test_the_headers_the_dispatch_docs_teach_are_the_ones_the_reader_understands():
+    root = Path(__file__).resolve().parent.parent
+    for doc in (root / "commands" / "orchestration.md", root / "src" / "locks" / "guides" / "dispatch.md"):
+        text = doc.read_text(encoding="utf-8")
+        assert "`Observed:`" in text and "`Tasks:`" in text and "Out of scope:" in text and "Check:" in text, doc
+    task = ("Observed:\n- order 12 shows 81.0 (log: /tmp/x.log)\n\nTasks:\n- round once\n"
+            "  Acceptance: total is 90.0 for order 12\n- keep the sign\n\nOut of scope:\n- the invoice layout\n"
+            "Check: npm test\n")
+    assert criteria.items(task) == ["round once Acceptance: total is 90.0 for order 12", "keep the sign"]
+    assert criteria.context(task) == ["order 12 shows 81.0 (log: /tmp/x.log)"]
+    assert criteria.left_out(task) == ["the invoice layout"]

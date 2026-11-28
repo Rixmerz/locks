@@ -45,9 +45,17 @@ that run in rounds), `notes` (and compacting), `memory`, `relay`, `models`.
 
    ```bash
    locks run - --verify "<the command the repository's CI runs: npm test, not ng test>" <<'EOF'
-   <the task, written so a stranger could do it>
+   Observed: <what was seen, and where the log or the reproduction is>
+   Tasks:
+   - <one change, with a measurable acceptance a stranger can check>
+   Out of scope: <what it must not touch>
+   Check: <the exact command, the one in --verify>
    EOF
    ```
+
+   Headers like these make it a task a stranger could do: locks reads a list
+   under `Observed:` or `Steps to reproduce:` as evidence, never as criteria
+   to meet; the items under `Tasks:` are the criteria.
 
    The task goes in on stdin (`-`) through a **quoted** heredoc (`<<'EOF'`),
    never as a double-quoted argument: the shell runs backticks and `$(…)` in

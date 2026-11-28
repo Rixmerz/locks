@@ -826,7 +826,8 @@ def parse(
         limited, wait = api_limit(proc.stderr or "")
         return WorkerResult(False, Failure.ENVIRONMENT,
                             f"the CLI produced no JSON (exit {proc.returncode}"
-                            + (", killed: the kernel does so when memory runs out" if killed else "") + f"): {detail}",
+                            + (", killed: the kernel does so when memory runs out" if killed else "") + f"): {detail}"
+                            + (f" [stdout began: {clip(head, 200, one_line=True)}]" if (head := (proc.stdout or "").strip()) else ""),
                             transient=True, network=network_trouble(proc.stderr or "", proc.stdout or "", flaky=True),
                             limited=limited, retry_after_s=wait,
                             starved="memory" if killed else "disk" if NO_SPACE.search(proc.stderr or "") else "",
@@ -1450,11 +1451,36 @@ def _failure(raw: Any, verdict: str) -> Failure:
     return named or Failure.CODE_BUG
 
 
+#: What marks a JSON object found among other lines as the CLI's envelope, not some line's own JSON.
+_ENVELOPE_KEYS = frozenset({"result", "subtype", "is_error", "session_id", "num_turns"})
+
+
+def _is_envelope(value: Any) -> bool:
+    return isinstance(value, dict) and (value.get("type") == "result" or bool(_ENVELOPE_KEYS & value.keys()))
+
+
 def _json(stdout: str | None) -> dict[str, Any] | None:
+    """The CLI's result envelope in its stdout: the whole of it when it is one JSON object; else the
+    last `type: result` element of a JSON array of stream events; else the last envelope an object
+    that starts a line holds, past a notice before it or an update line after it. None when there is none."""
+    text = stdout or ""
     try:
-        value = json.loads(stdout or "")
+        value = json.loads(text)
     except ValueError:
-        return None
+        value = None
+        found = None
+        for line in re.finditer(r"^[ \t]*[{\[]", text, re.MULTILINE):
+            try:
+                one, _ = _DECODER.raw_decode(text, line.end() - 1)
+            except ValueError:
+                continue
+            if isinstance(one, list):
+                one = next((x for x in reversed(one) if isinstance(x, dict) and x.get("type") == "result"), None)
+            if _is_envelope(one):
+                found = one
+        return found
+    if isinstance(value, list):
+        return next((x for x in reversed(value) if isinstance(x, dict) and x.get("type") == "result"), None)
     return value if isinstance(value, dict) else None
 
 

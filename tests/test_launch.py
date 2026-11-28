@@ -748,3 +748,23 @@ def test_error_max_turns_is_out_of_turns_whatever_is_error_says(tmp_path):
     for flag in (False, True):
         out = parse(proc(envelope("", subtype="error_max_turns", is_error=flag)), spec(tmp_path))
         assert out.failure is Failure.TURNS_EXHAUSTED and not out.transient and out.shape == "", flag
+
+
+def test_the_envelope_is_recovered_from_stdout_with_other_lines_or_an_array(tmp_path):
+    good = block(verdict="pass", summary="ok", evidence="1 passed")
+    one = envelope(good, session_id="s-1")
+    for out in ("update available: 2.0\n" + one + "\n", one + "\nA new version is out.\n",
+                "warning: {not json\n" + one):
+        got = parse(proc(out), spec(tmp_path))
+        assert got.passed and got.session_id == "s-1" and got.cost_usd == 0.12, out
+    events = json.dumps([{"type": "system", "subtype": "init"}, json.loads(envelope(good, type="result",
+                                                                                       session_id="s-2"))])
+    got = parse(proc(events), spec(tmp_path))
+    assert got.passed and got.session_id == "s-2"
+
+
+def test_stdout_with_no_envelope_stays_a_failure_and_shows_its_head(tmp_path):
+    got = parse(proc("Update available: run `claude update`\n" + "x" * 900, 1, "boom"), spec(tmp_path))
+    assert got.failure is Failure.ENVIRONMENT and got.transient and "no JSON" in got.summary
+    assert "boom" in got.summary and "Update available" in got.summary and len(got.summary) < 700
+    assert parse(proc(json.dumps([{"type": "system"}])), spec(tmp_path)).failure is Failure.ENVIRONMENT

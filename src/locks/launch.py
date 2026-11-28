@@ -606,8 +606,53 @@ def plugins_off(claude_bin: str, env: Mapping[str, str], *,
     return off if off and "--settings" in (help_text or _cli_help)(claude_bin) else []
 
 
+@functools.lru_cache(maxsize=8)
+def _cli_version(claude_bin: str) -> str:
+    try:
+        said = subprocess.run([claude_bin, "--version"], capture_output=True, text=True, timeout=20,
+                              stdin=subprocess.DEVNULL, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return said.strip().splitlines()[0] if said.strip() else ""
+
+
+#: The flags locks passes that an older CLI may lack, as the option's own line in `--help` lists them
+#: (the prose that mentions a flag is no listing). A flag the CLI hides from its help (`--max-turns`) is
+#: not probed: only these, and only when the help reads as a full one (`_full_help`).
+PROBED_FLAGS: tuple[str, ...] = ("--effort", "--tools", "--append-system-prompt-file", "--no-session-persistence",
+                                 "--fork-session", "--resume")
+
+
+def _lists(help_text: str, flag: str) -> bool:
+    if flag == "--append-system-prompt-file":  # help writes it `--append-system-prompt[-file]`
+        return bool(re.search(r"--append-system-prompt(?:-file|\[-file\])", help_text))
+    return bool(re.search(rf"^\s*(?:-\w, )?{re.escape(flag)}\b", help_text, re.MULTILINE))
+
+
+def missing_flags(claude_bin: str, *, help_text: Callable[[str], str] | None = None) -> tuple[str, ...]:
+    """The probed flags the installed CLI does not list. None when its `--help` cannot be read as a full
+    one (it did not run, or lists no `--model`): what cannot be told is passed as before, never a stop."""
+    said = (help_text or _cli_help)(claude_bin)
+    if not _lists(said, "--model"):
+        return ()
+    return tuple(flag for flag in PROBED_FLAGS if not _lists(said, flag))
+
+
+def _flag_trouble(spec: LaunchSpec, missing: Sequence[str], claude_bin: str) -> str:
+    """Why an attempt cannot run on this CLI: a flag it needs to set the model's effort or the worker's
+    tools is not there, and running without it would run another attempt than the one asked for."""
+    needs = {"--effort": (bool(spec.cell.effort), f"set the effort ({spec.cell.effort})"),
+             "--tools": (spec.tools is not None, "restrict the worker's tools")}
+    for flag, (used, why) in needs.items():
+        if flag in missing and used:
+            version = _cli_version(claude_bin) or "an unknown version"
+            return (f"the installed CLI ({claude_bin} {version}) does not list `{flag}`, which this attempt needs to "
+                    f"{why}; update the CLI, then resume")
+    return ""
+
+
 def build_argv(spec: LaunchSpec, *, claude_bin: str = "claude", mcp_config_path: Path | None = None,
-               prompt_path: Path | None = None, lean: Sequence[str] = ()) -> list[str]:
+               prompt_path: Path | None = None, lean: Sequence[str] = (), without: Sequence[str] = ()) -> list[str]:
     argv = [
         claude_bin, "-p",
         "--model", spec.model_id or spec.cell.model,
@@ -640,7 +685,7 @@ def build_argv(spec: LaunchSpec, *, claude_bin: str = "claude", mcp_config_path:
         argv += ["--append-system-prompt", spec.append_system_prompt]
     if spec.resume_session:
         argv += ["--resume", spec.resume_session, *(["--fork-session"] if spec.fork_session else [])]
-    if not spec.persist_session:
+    if not spec.persist_session and "--no-session-persistence" not in without:
         argv.append("--no-session-persistence")
     return argv
 
@@ -688,6 +733,15 @@ def run(
     """Run one attempt. Raises only when the CLI itself cannot start."""
     if runner is None:
         runner = Stoppable()  # its own process group: a timeout stops the servers the CLI started too
+    lacking = missing_flags(claude_bin)
+    if trouble := _flag_trouble(spec, lacking, claude_bin):
+        return WorkerResult(False, Failure.ENVIRONMENT, trouble)
+    if spec.resume_session and ("--resume" in lacking or (spec.fork_session and "--fork-session" in lacking)):
+        flag = "--resume" if "--resume" in lacking else "--fork-session"
+        fresh = run(dataclasses.replace(spec, resume_session="", fork_session=False), runner=runner,
+                    claude_bin=claude_bin)
+        return dataclasses.replace(fresh, fresh=f"the installed CLI does not list `{flag}`, so session "
+                                                f"{spec.resume_session} cannot be continued")
     mcp_path = None
     if spec.mcp_servers:
         # Outside the repository: a config file the worker could commit is a
@@ -697,7 +751,7 @@ def run(
             json.dump({"mcpServers": dict(spec.mcp_servers)}, fh)
         mcp_path = Path(name)
     prompt_path = None
-    if len(spec.append_system_prompt) > INLINE_PROMPT_CHARS:
+    if len(spec.append_system_prompt) > INLINE_PROMPT_CHARS and "--append-system-prompt-file" not in lacking:
         fd, name = tempfile.mkstemp(prefix="locks-role-", suffix=".md")
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(spec.append_system_prompt)
@@ -705,7 +759,7 @@ def run(
     if spec.setting_sources and not setting_sources_flag(claude_bin, os.environ):
         spec = dataclasses.replace(spec, setting_sources=None)  # an older CLI has no such flag
     argv = build_argv(spec, claude_bin=claude_bin, mcp_config_path=mcp_path, prompt_path=prompt_path,
-                      lean=lean_flags(claude_bin, os.environ))
+                      lean=lean_flags(claude_bin, os.environ), without=lacking)
     if off := plugins_off(claude_bin, os.environ):
         argv[1:1] = ["--settings", json.dumps({"enabledPlugins": {p: False for p in off}})]
     placed = None

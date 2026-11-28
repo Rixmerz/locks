@@ -592,7 +592,8 @@ def test_run_passes_setting_sources_only_to_a_cli_whose_help_lists_it(tmp_path, 
         seen.append(argv)
         return subprocess.CompletedProcess(argv, 0, "{}", "")
 
-    for said, expected in (("--setting-sources <s>", True), ("--model", False)):
+    every = "\n".join(f"  {flag}" for flag in ("--model", *launch.PROBED_FLAGS)) + "\n"
+    for said, expected in ((every + "  --setting-sources <s>", True), (every, False)):
         seen.clear()
         monkeypatch.setattr(launch, "_cli_help", lambda b, said=said: said)
         launch.run(spec(tmp_path, setting_sources=("user",)), runner=runner)
@@ -824,3 +825,57 @@ def test_a_bare_429_is_no_rate_limit_but_a_status_is(tmp_path):
     assert launch.api_limit("API Error: 429 {}")[0] == "rate_limit"
     assert launch.api_limit("HTTP 429 Too Many Requests")[0] == "rate_limit"
     assert launch.api_limit("status: 529")[0] == "overloaded"
+
+
+HELP = "\n".join(f"  {flag} <x>" for flag in ("--model", *launch.PROBED_FLAGS)) + (
+    "\n  --append-system-prompt <prompt>  Add text. Also --append-system-prompt[-file]\n")
+
+
+def without(*flags: str) -> str:
+    return "\n".join(line for line in HELP.splitlines()
+                     if not any(line.strip().startswith(f"{flag} ") for flag in flags)) + "\n"
+
+
+def test_every_flag_locks_passes_is_probed_and_what_cannot_be_told_is_passed(monkeypatch):
+    assert launch.missing_flags("claude", help_text=lambda b: HELP) == ()
+    assert launch.missing_flags("claude", help_text=lambda b: without("--effort", "--fork-session")) == (
+        "--effort", "--fork-session")
+    # Prose that mentions a flag is no listing, and a help that is not a full one tells nothing.
+    prose = without("--tools") + "  --bare   Skips tools unless --tools names them\n"
+    assert launch.missing_flags("claude", help_text=lambda b: prose) == ("--tools",)
+    assert launch.missing_flags("claude", help_text=lambda b: "") == ()
+    assert launch.missing_flags("claude", help_text=lambda b: "  --disable-slash-commands\n") == ()
+
+
+def test_a_cli_without_effort_or_tools_fails_the_attempt_naming_the_flag_and_version(tmp_path, monkeypatch):
+    monkeypatch.setattr(launch, "_cli_help", lambda b: without("--effort"))
+    monkeypatch.setattr(launch, "_cli_version", lambda b: "1.0.3 (Claude Code)")
+    ran = []
+
+    def runner(argv, **kw):
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "{}", "")
+
+    out = launch.run(spec(tmp_path), runner=runner)
+    assert not ran and out.failure is Failure.ENVIRONMENT and not out.transient
+    assert "`--effort`" in out.summary and "1.0.3" in out.summary and "no JSON" not in out.summary
+    monkeypatch.setattr(launch, "_cli_help", lambda b: without("--tools"))
+    assert "`--tools`" in launch.run(spec(tmp_path, tools=("Read",)), runner=runner).summary
+    assert launch.run(spec(tmp_path), runner=runner).failure is Failure.INCONCLUSIVE and ran  # tools not asked
+
+
+def test_a_cli_without_a_harmless_flag_runs_without_it_and_without_resume_starts_fresh(tmp_path, monkeypatch):
+    older = without("--no-session-persistence", "--append-system-prompt-file", "--fork-session")
+    monkeypatch.setattr(launch, "_cli_help", lambda b: older.replace(" Also --append-system-prompt[-file]", ""))
+    seen = []
+
+    def runner(argv, **kw):
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "{}", "")
+
+    launch.run(spec(tmp_path, append_system_prompt="x" * (launch.INLINE_PROMPT_CHARS + 5)), runner=runner)
+    assert "--no-session-persistence" not in seen[0] and "--append-system-prompt-file" not in seen[0]
+    assert "--append-system-prompt" in seen[0]
+    seen.clear()
+    out = launch.run(spec(tmp_path, resume_session="s-1", fork_session=True, persist_session=True), runner=runner)
+    assert "--resume" not in seen[0] and "--fork-session" in out.fresh and "s-1" in out.fresh

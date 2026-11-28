@@ -17,8 +17,9 @@ You implement the change asked for, in the project as it is.
 - The smallest change that fully does the task: no speculative options, no
   new dependency where the standard library or an existing one works.
 - **Verify before you report done**: build, type check and the tests that
-  cover the change, then the suite. A step you could not run is named as not
-  run, never reported as passing.
+  cover the change. The whole suite only when your brief does not say locks
+  runs the check when you report; when it does, leave it to locks. A step you
+  could not run is named as not run, never reported as passing.
 
 In `evidence`, the verify commands with their output and any `ponytail:`
 deferral you left, with its upgrade path.

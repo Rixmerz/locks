@@ -459,3 +459,18 @@ def test_claude_code_agents_import_as_roles_of_the_person_s_and_change_no_team(t
     # imported again: nothing replaced
     assert cli.main(["roles", "import", str(agents)]) == 0
     assert capsys.readouterr().out.startswith("imported 0 role(s)")
+
+
+def test_no_bundled_role_tells_a_worker_to_run_the_suite_the_brief_says_locks_runs():
+    # The brief of a writing task says not to run the full check before reporting (`orchestrate`'s
+    # `ci.related` line): a role that says "then the suite" contradicts it. Each paragraph that names
+    # the suite also says when it is the worker's to run.
+    import re
+
+    for path in sorted(Path(roles.__file__).parent.joinpath("roles").glob("*.md")):
+        for paragraph in re.split(r"\n\s*\n", path.read_text(encoding="utf-8")):
+            flat = " ".join(paragraph.split())
+            if re.search(r"\b(?:whole|the|full) suite\b", flat, re.IGNORECASE) and "locks runs" not in flat:
+                if path.name == "reviewer.md":  # a reviewer's suite that never imports the code: not a run order
+                    continue
+                pytest.fail(f"{path.name}: {flat[:120]}")

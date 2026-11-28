@@ -768,3 +768,39 @@ def test_stdout_with_no_envelope_stays_a_failure_and_shows_its_head(tmp_path):
     assert got.failure is Failure.ENVIRONMENT and got.transient and "no JSON" in got.summary
     assert "boom" in got.summary and "Update available" in got.summary and len(got.summary) < 700
     assert parse(proc(json.dumps([{"type": "system"}])), spec(tmp_path)).failure is Failure.ENVIRONMENT
+
+
+def test_a_timed_out_attempt_keeps_the_session_it_can_read(git_repo, tmp_path, monkeypatch):
+    import re
+
+    config = tmp_path / "cfg"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    folder = config / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(git_repo))
+    folder.mkdir(parents=True)
+
+    def killed(argv, **kwargs):
+        (git_repo / "app.py").write_text("changed\n")
+        raise subprocess.TimeoutExpired(argv, 1, output=envelope("", session_id="from-stdout").encode())
+
+    s = spec(git_repo, timeout_s=1, persist_session=True)
+    assert launch.run(s, runner=killed).session_id == "from-stdout"
+
+    def left_a_transcript(argv, **kwargs):
+        (folder / "abc-123.jsonl").write_text("{}\n")
+        raise subprocess.TimeoutExpired(argv, 1)
+
+    out = launch.run(s, runner=left_a_transcript)
+    assert out.session_id == "abc-123" and out.failure is Failure.ENVIRONMENT and out.transient
+
+    def two(argv, **kwargs):
+        (folder / "d-1.jsonl").write_text("{}\n")
+        (folder / "d-2.jsonl").write_text("{}\n")
+        raise subprocess.TimeoutExpired(argv, 1)
+
+    for stale in folder.glob("*.jsonl"):
+        stale.unlink()
+    out = launch.run(s, runner=two)
+    assert out.session_id == "" and "session could not be read" in out.summary
+    resumed = spec(git_repo, timeout_s=1, persist_session=True, resume_session="r-1")
+    assert launch.run(resumed, runner=two).session_id == "r-1"
+    assert launch.run(spec(git_repo, timeout_s=1), runner=two).session_id == ""

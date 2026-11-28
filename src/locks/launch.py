@@ -696,6 +696,7 @@ def run(
 
         placed = host_fork.place(spec.session_copy, spec.resume_session, spec.launch_dir, os.environ)
     before = tracked_state(spec.target_dir)
+    began_at = time.time()
     started = time.monotonic()
     began = datetime.now(UTC).isoformat(timespec="seconds")
     try:
@@ -710,18 +711,24 @@ def run(
             env=legacy.mirror({**worker_env(), **spec.env}),
             check=False,
         )
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         changed = changed_paths(before, tracked_state(spec.target_dir), spec.target_dir)
+        # The session the killed worker was in, so the attempt that follows continues it instead of
+        # starting a worker that reads everything again; when none can be read, the reason says so.
+        kept = _timed_out_session(spec, exc, began_at) if spec.persist_session else ""
+        lost = "" if kept or not spec.persist_session else (
+            "; its session could not be read, so what follows starts a fresh worker")
         if changed:
             # The work ran out of time, not the environment: it changed files, so
             # it goes on with more turns (and the time they bring), from what it did.
             return WorkerResult(
                 False, Failure.TURNS_EXHAUSTED,
                 f"the worker ran past its {spec.timeout_s}s time after changing {len(changed)} file(s), "
-                "without a verdict", changed_paths=changed, duration_s=float(spec.timeout_s))
+                f"without a verdict{lost}", changed_paths=changed, duration_s=float(spec.timeout_s),
+                session_id=kept)
         return WorkerResult(
-            False, Failure.ENVIRONMENT, f"the worker exceeded its {spec.timeout_s}s timeout",
-            duration_s=float(spec.timeout_s), transient=True,
+            False, Failure.ENVIRONMENT, f"the worker exceeded its {spec.timeout_s}s timeout{lost}",
+            duration_s=float(spec.timeout_s), transient=True, session_id=kept,
         )
     except FileNotFoundError as exc:
         raise LaunchError(f"{claude_bin!r} is not on PATH: a worker that cannot start is a "
@@ -750,6 +757,31 @@ def run(
     result = own_cost(result, spec)
     _keep_worker_transcript(result)
     return counted_turns(result, began)
+
+
+def _timed_out_session(spec: LaunchSpec, exc: subprocess.TimeoutExpired, began_at: float,
+                       env: Mapping[str, str] | None = None) -> str:
+    """The session a worker killed at its timeout was in, or "": the id in an envelope it wrote before
+    the kill (`exc.stdout`), the one it resumed (not a fork), else the one transcript its working
+    directory gained since the attempt began, never a guess among several."""
+    out = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+    host = {os.environ.get(name) for name in HOST_SESSION_VARS}
+    found = _json(out)
+    if found and isinstance(found.get("session_id"), str) and found["session_id"] and found["session_id"] not in host:
+        return found["session_id"]
+    if spec.resume_session and not spec.fork_session:
+        return spec.resume_session
+    env = os.environ if env is None else env
+    root = Path(env["CLAUDE_CONFIG_DIR"]) if env.get("CLAUDE_CONFIG_DIR") else Path(
+        env.get("HOME") or Path.home()).expanduser() / ".claude"
+    folders = {re.sub(r"[^A-Za-z0-9]", "-", str(p)) for p in (spec.launch_dir, Path(spec.launch_dir).resolve())}
+    try:
+        fresh = {p.stem for folder in folders for p in root.glob(f"projects/{folder}/*.jsonl")
+                 if p.stat().st_mtime >= began_at - 1 and p.stem != spec.resume_session}
+    except OSError:
+        return ""
+    fresh -= host
+    return fresh.pop() if len(fresh) == 1 else ""
 
 
 def own_cost(result: WorkerResult, spec: LaunchSpec) -> WorkerResult:

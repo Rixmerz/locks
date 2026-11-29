@@ -60,7 +60,6 @@ from locks import (
     project,
     racing,
     repo,
-    resident,
     revisions,
     roles,
     runtime,
@@ -1617,26 +1616,6 @@ def run(
             say(f"locks: #{task['id']} " + (f"forks step {trunk.get('step')!r}'s session (#{trunk.get('task')}) "
                                              f"on its first try: {trunked['trunk_why']}" if forking is not None
                                              else trunked["trunk_why"]))
-        # A task outside a workflow run whose role's last worker here passed a moment ago starts as a
-        # fork of that worker's session (`locks.resident`): forked or fresh by its trial, kept either way.
-        if forking is None and not options.trunk and not options.host_fork and resident.enabled() \
-                and workspace is not None \
-                and not resumed and not store.attempts(task["id"]) and not task.get("workflow_run") \
-                and the_plan.race is None and the_plan.role is not None and role_name not in roles.INTERNAL:
-            prior = resident.source(store, key, role_name, task["id"], the_plan.start.model)
-            if prior is not None:
-                held_tokens = trunks.context_tokens(prior["session"])
-                if held_tokens is not None and held_tokens > trunks.MAX_TOKENS:
-                    trunked = {resident.WHY: f"starts fresh, not as a fork of #{prior['task']}: its context held "
-                                             f"{held_tokens} tokens, over {trunks.MAX_TOKENS}"}
-                else:
-                    arm, arm_why = resident.arm(store, key, task["id"])
-                    trunked = {resident.KEY: arm, resident.WHY: arm_why, "resident_task": prior["task"]}
-                    if arm == "fork":
-                        forking = dict(prior)
-                say(f"locks: #{task['id']} " + (f"forks the session of #{prior['task']}, the last {role_name} worker "
-                                                 f"here, on its first try: {trunked[resident.WHY]}"
-                                                 if forking is not None else trunked[resident.WHY]))
         # A task sent with `--fork-session` (`locks.host_fork`): its first try forks the session that sent
         # it, or starts fresh by the trial or because there is nothing to fork; said and kept either way.
         host_forking: dict[str, Any] | None = None
@@ -1928,11 +1907,8 @@ def run(
                 session_copy=host_branch["path"] if host_branch else "",
                 # A fork of the trunk is told it is a new worker, and its role: its system prompt is
                 # the trunk's record. Its brief follows.
-                resume_prompt=(resident.note(branch, capabilities=hints, workdir=workdir,
-                                             base=workspace.base if workspace else None)
-                               if branch and branch.get("resident")
-                               else trunks.note(branch, role=role_text, capabilities=hints, workdir=workdir,
-                                                base=workspace.base if workspace else None) if branch
+                resume_prompt=(trunks.note(branch, role=role_text, capabilities=hints, workdir=workdir,
+                                           base=workspace.base if workspace else None) if branch
                                else host_fork.note(role=role_text, capabilities=hints, workdir=workdir)
                                if host_branch
                                else launch.DEEPER_PROMPT if fork
@@ -1964,9 +1940,7 @@ def run(
                                 "skills": list(briefing.skills)} if briefing else {}),
                             **({"resumed": resume} if resume else {}), **({"fresh": fresh} if fresh else {}),
                             **({"after_death": True} if resume and interrupted and decision is None else {}),
-                            **({"forked_from": branch.get("task"), "forked_session": branch.get("session")}
-                               if branch and branch.get("resident") else
-                               {"forked_trunk": {k: branch.get(k) for k in ("task", "step", "session")}}
+                            **({"forked_trunk": {k: branch.get(k) for k in ("task", "step", "session")}}
                                if branch else {}),
                             **({"forked_host": host_branch["session"]} if host_branch else {}))
             if resume and interrupted and decision is None:

@@ -353,7 +353,7 @@ def instructions(spec: LaunchSpec) -> str:
     """The result contract a worker is given, with the judging note for a step that judges,
     what a plan a workflow fans out over must add, and where a reading worker's answer goes. A session
     continued (`--resume`, forked or not) holds the contract from its first turn (a fork of a trunk's
-    or a resident's does too: every worker's first message ends in the same text), so it gets a reminder
+    does too: every worker's first message ends in the same text), so it gets a reminder
     of it; the notes that vary by step stay whole, since a fork may come from a step that lacked them. A
     copy of the orchestrating session placed for a fork (`session_copy`) never had any, and gets the text."""
     extras = ("\n\n" + JUDGING_INSTRUCTIONS if spec.judging else "") + (

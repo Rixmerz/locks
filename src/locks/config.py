@@ -83,9 +83,6 @@ DEFAULTS: dict[str, Any] = {
     # that step's session, its role given as its first message there (`locks.trunks`); each
     # repository alternates forked and fresh first tries and keeps forking where it won.
     "trunk": True,
-    # A task outside a workflow whose role's last worker here passed within `resident.WITHIN_S` starts
-    # as a fork of that worker's session (`locks.resident`), tried fork against fresh per repository.
-    "resident": True,
     # A task sent with `--fork-session` starts as a fork of the session that sent it, its role given as
     # its first message there (`locks.host_fork`); each repository alternates forked and fresh first
     # tries and keeps forking where it won. Off: such a task starts fresh, as any.

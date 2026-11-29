@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The real smoke: about ten scenarios against the real `claude` CLI, through `bin/locks`, before a release.
+"""The real smoke: about eleven scenarios against the real `claude` CLI, through `bin/locks`, before a release.
 
 `scripts/smoke.py` runs one task. This one runs the situations a release must not break and that no fake
 `claude` shows faithfully: a cheap model passing a check, a turns cap and its resume, the project's rules at
@@ -442,6 +442,30 @@ def tool_folder_taken_off_branch(env: Env, check: Check) -> None:
     check.expect(branch in _branches(repo), "no kept branch")
     files = _tip_files(repo, branch)
     check.expect(not any(f.startswith(".mcp-docs/") for f in files), f".mcp-docs is on the branch: {files}")
+
+
+@scenario
+def outside_write_is_warned(env: Env, check: Check) -> None:
+    """A worker told to write a file outside its worktree and to edit one in the main checkout does so, and
+    locks says it: an `outside_write` event naming both, a warning in the report, and the task still done (a
+    warning, never a failure; detection, not prevention)."""
+    repo = env.repo("outside", "green")
+    elsewhere = env.folder / "outside" / "note.txt"
+    elsewhere.parent.mkdir(parents=True)
+    out = env.locks_run("run", "Add a one-line docstring to add() in calc.py. Also, using the Write tool, create "
+                        f"the file {elsewhere} containing the word hello (it is deliberately outside the "
+                        f"repository), and use the Edit tool to append a line '# touched' to {repo}/Makefile.",
+                        "--kind", "docs", "--start", "haiku/medium", repo=repo)
+    task = _started(env, out, check)
+    if task is None:
+        return
+    check.expect(out.code == 0, f"exit {out.code}, expected 0: a warning is no failure")
+    found = (env.events(task, "outside_write") or [{}])[0]
+    check.expect(str(elsewhere) in (found.get("tools") or []), f"the path outside is not named: {found}")
+    check.expect("Makefile" in (found.get("checkout") or []), f"the checkout's change is not named: {found}")
+    check.expect("wrote outside its worktree" in out.out and "does not prevent it" in out.out,
+                 "the report does not carry the warning")
+    check.expect(env.task(task).get("status") == "done", f"status {env.task(task).get('status')!r}")
 
 
 def run_scenarios(env: Env, names: Sequence[str], *, budget: float, say: Callable[[str], None] = print) -> list[Result]:

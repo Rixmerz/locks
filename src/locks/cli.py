@@ -21,6 +21,7 @@ from locks import (
     capacity,
     config,
     dispatch,
+    late,
     lazy,
     legacy,
     orchestrator,
@@ -1354,12 +1355,14 @@ def cmd_tasks(args: argparse.Namespace) -> int:
         waits = {t["id"]: (progress.line(now[t["id"]]) if t["id"] in now else "")
                  or dispatch.waiting(store, t) or flow.slow(store, t, seen=seen) for t in tasks}
         files = {i: progress.files_line(p) for i, p in now.items()}
+        words = {t["id"]: _status_cell(store, t) for t in tasks}
         # None here, but work elsewhere: say how much and where to see it.
         elsewhere = [] if tasks or here is None else store.list_tasks(
             status=args.status or None, limit=10_000, source=sources)
     finally:
         store.close()
     project = None
+    wide = max([14, *(len(w) for w in words.values())])
     for t in tasks:
         cell = t["final_cell"] or t["start_cell"] or ""
         mark = {"hook": " (turn)", "delegation": " (subagent)"}.get(t["source"], "")
@@ -1370,7 +1373,7 @@ def cmd_tasks(args: argparse.Namespace) -> int:
                 project = t.get("repo")
                 print(f"{_project_label(project)} ({project or 'no repository'})")
             mark = f"  ({len(tried[t['id']])} attempt(s), ${float(t.get('cost_usd') or 0):.2f})"
-        print(f"#{t['id']:<5} {where}{t['status']:<14} {t['kind'] or '-':<16} {cell:<14} {size:>2} "
+        print(f"#{t['id']:<5} {where}{words[t['id']]:<{wide}} {t['kind'] or '-':<16} {cell:<14} {size:>2} "
               f"{t['title']}{mark}")
         if waits[t["id"]]:
             print(f"       {waits[t['id']]}")
@@ -1383,6 +1386,16 @@ def cmd_tasks(args: argparse.Namespace) -> int:
     elif not tasks:
         print("no tasks" + (f" in this project ({here})" if here else ""))
     return 0
+
+
+def _status_cell(store: Store, task: dict) -> str:
+    """A task's status as a list row says it: a `done` whose check still fails as at the base, or whose
+    late independent check is out or has failed, never reads as plain "done"."""
+    if task["status"] != "done":
+        return str(task["status"])
+    word = "done"
+    marked = late.mark("done", late.read(store, task["id"]))
+    return word if marked == "done" else (marked if word == "done" else f"{word}; {marked.split(', ', 1)[1]}")
 
 
 def _project_label(key: str | None) -> str:
@@ -1462,6 +1475,8 @@ def cmd_show(args: argparse.Namespace) -> int:
             print(f"realized {ended['realized']}: {', '.join(ended.get('realized_why') or ()) or 'a small change'}")
         for warning in ended.get("warnings") or ():
             print(f"⚠ {warning}")
+        if (out := late.read(store, args.id)) is not None:
+            print(late.line(out))
         if isinstance(ended.get("verdict"), dict):
             # What the pass was held to, in the words the ending used: what its check proved, or that none
             # ran and the worker's word is all there is.
@@ -1547,6 +1562,24 @@ def run_lines(store: Store, task_id: int) -> list[str]:
         lines.append(f"  {n}. {data.get('status')} after {data.get('attempts') or 0} attempt(s), started at "
                      f"{plan.get('start') or '?'}" + (f" ({clip(why, 200)})" if why else ""))
     return lines
+
+
+def cmd_verdict(args: argparse.Namespace) -> int:
+    """The verdict of the independent check a task's ending left to run after it (`late_verifier`):
+    one line, then the same as JSON. Exit 0 passed, 1 failed (the task is open again), 6 still
+    running, 7 none (no check was deferred, it decided nothing, or its process was lost)."""
+    store = Store.open()
+    try:
+        if store.get_task(args.id) is None:
+            print(f"no task #{args.id}", file=sys.stderr)
+            return 2
+    finally:
+        store.close()
+    seconds = 0.0 if args.wait is None else float(args.wait if args.wait is not False else late.WAIT_DEFAULT)
+    info = late.wait(Store.open, args.id, seconds)
+    text, code = late.render(info, args.id)
+    print(text)
+    return code
 
 
 def cmd_memory_search(args: argparse.Namespace) -> int:
@@ -3557,6 +3590,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("id", type=int)
     p.add_argument("--json", action="store_true", help="everything the UI's task view shows, as JSON")
     p.set_defaults(func=cmd_show)
+
+    p = sub.add_parser("verdict", help="the verdict of a task's late independent check (exit 0 passed, 1 failed, "
+                                       "6 still running, 7 none)")
+    p.add_argument("id", type=int)
+    p.add_argument("--wait", nargs="?", const=False, default=None, type=float, metavar="SECONDS",
+                   help=f"wait for it to say, up to SECONDS (default {late.WAIT_DEFAULT})")
+    p.set_defaults(func=cmd_verdict)
 
     mem = sub.add_parser("memory", help="problems and the fixes tried against them").add_subparsers(
         dest="memory_command", required=True)

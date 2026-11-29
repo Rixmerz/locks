@@ -191,6 +191,8 @@ def _late_check(store: Store, task_id: int, *, text: str, kind: str, risk: risk_
     branch it kept, in a temporary worktree at its tip. A blocker shown reopens the task as `review`,
     its work kept on its branch, and its session hears of it as a new ending; `locks resume` gives
     its first check those blockers. A check that cannot decide leaves the pass standing."""
+    # Said first, so `locks verdict` can tell a check that is running from one whose process died.
+    store.add_event(task_id, "late_check_started", seq=deferred["nth"], pid=os.getpid())
     try:
         with isolate.at_base(repo_dir, commit, home()) as where:
             spec = dataclasses.replace(deferred["spec"], launch_dir=where, workdir=None)

@@ -11,6 +11,7 @@ from typing import Any
 
 from locks import allow as allow_rules
 from locks import isolate, launch, roles, stops
+from locks import late as late_mod
 from locks import points as points_mod
 from locks import risk as risk_mod
 from locks.adapters import Adapter, Status
@@ -393,8 +394,10 @@ class Report:
             lines.append(f"branch {self.branch}{at} — review it, then merge it; your checkout has none of it until "
                          f"then; {self.checked_text()}")
             if self.late_check:
-                lines.append("its independent check runs now, after this ending: a problem it shows reopens the task "
-                             "and reaches this session as a new ending")
+                lines.append("its independent check is still running, after this ending: "
+                             f"`{late_mod.command(self.task_id)}` returns its verdict (exit 0 passed, 1 failed, "
+                             "6 still running); a problem it shows reopens the task and reaches this session as a "
+                             "new ending")
         elif self.branch:
             then = ("decide the open point, then merge it" if self.stop is not None and self.stop.cause == "decision"
                     else f"or `locks resume {self.task_id}` once the block is cleared")

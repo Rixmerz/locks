@@ -1282,7 +1282,7 @@ def test_a_late_check_runs_after_the_ending_and_a_blocker_reopens_the_task(git_r
     report = run("fix the cart total", git_repo, store, Options(verify="true"), registry={}, launcher=script,
                  classifier=kind("implement"))
     # The run ended as a pass before its check ran, and said the check comes after it.
-    assert report.status == "done" and report.late_check and "runs now, after this ending" in report.text()
+    assert report.status == "done" and report.late_check and f"locks verdict {report.task_id} --wait" in report.text()
     kinds = [e["kind"] for e in store.events(task_id=report.task_id)]
     assert "verifier_deferred" in kinds
     first_end, late_check = kinds.index("finished"), kinds.index("verified")

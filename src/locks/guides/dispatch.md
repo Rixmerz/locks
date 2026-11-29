@@ -65,6 +65,14 @@ again in a model call of its own, a few seconds before the worker starts. Left
 out, locks classifies it. A task that must change nothing says
 "read-only" in its text: that is enough, whatever kind it gets.
 
+A passing task may end with "its independent check is still running": that check
+reads the kept branch after the ending, in another process, and a problem it
+shows reopens the task. `locks verdict N --wait` (the command the ending names)
+prints its verdict as one line and JSON and exits 0 passed, 1 failed (the task
+is open again), 6 still running when the wait ends, 7 none (nothing was
+deferred, it decided nothing, or its process was lost). `locks tasks` and
+`locks show N` mark a done task whose late check is out or failed.
+
 Never pipe a run through `tail`, `head` or `grep`: the pipe hides its exit
 code and holds back the lines that say it started. After launching one in
 the background, read its output for `task #N started` before telling the

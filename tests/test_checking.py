@@ -323,6 +323,12 @@ def test_a_risky_pass_is_checked_and_its_findings_earn_one_correction(git_repo, 
 def test_the_independent_check_hears_which_files_locks_check_wrote(git_repo, store, verifier_on):
     """#130: a tracked coverage report the check rewrites is committed as its output, and the verifier
     blocked it as the worker's change in every round."""
+    from .conftest import git
+
+    (git_repo / "cov").mkdir()
+    (git_repo / "cov" / "lcov.info").write_text("0\n")
+    git(git_repo, "add", "-A")
+    git(git_repo, "commit", "-q", "-m", "a tracked coverage report")
     script = Script(passing(), check("pass"), write="app.py")
     report = run("fix the cart total", git_repo, store, Options(verify="mkdir -p cov && date +%N > cov/lcov.info"),
                  registry={}, launcher=script, classifier=kind("implement"))

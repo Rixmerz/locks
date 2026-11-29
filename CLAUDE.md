@@ -944,7 +944,10 @@ yields the default kind, not a guess.
   checked with `--verify` by locks when the task changed something;
   a red check is evidence for the next brief, never a pass.
 - What locks' own check writes in a worktree (`isolate.fingerprint` before
-  and after it) is committed with the work and said: a `check_rewrote` event,
+  and after it) is told apart. A file it created (untracked before the check ran, so not the worker's, and tracked
+  nowhere: a coverage report, a log, a build's output) is no part of the work: removed from the worktree before
+  the commit and said (`isolate.made_by_check`, a `check_made` event, `Report.check_made`), unless the task's
+  own words or surfaces name it. A tracked file it rewrote is committed with the work and said: a `check_rewrote` event,
   the report's line beside `changed (from git)`, and a `Locks-Check-Output`
   trailer. It is never a verdict, and the independent check is told which files
   they are (`verifier_brief`'s `generated`, the late check's too): a tracked
@@ -953,7 +956,7 @@ yields the default kind, not a guess.
   back as at the task's base after the check (`isolate.restore_built`, a `built_restored` event, `finished.rebuilt`):
   the check passed on the build it made, the branch keeps the source alone, and the report and the ending say to
   rebuild after merging. Only a folder tracked at the base and written by the check; one the task's words or
-  surfaces name is its work and is kept, and one never committed is kept as any file.
+  surfaces name is its work and is kept, and one never committed is the check's output like any other new file.
 - A repository's specs are kept alive, never written by locks (`locks.specs`): where `openspec/` exists, a
   writing worker is told a change of behaviour updates the spec it reaches in the same work, the plan says how
   far the specs are behind (said once a day), and an ending whose change wrote no spec, where they are

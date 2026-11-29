@@ -388,7 +388,8 @@ def test_a_cheap_cell_s_fix_that_the_check_proved_is_not_read_again_and_the_reas
 
 
 def test_a_cheap_cell_s_code_that_the_check_only_found_green_is_read_and_the_line_names_the_rule(
-        git_repo, store, _verifier):
+        git_repo, store, _verifier, monkeypatch):
+    monkeypatch.setenv("LOCKS_LATE_VERIFIER", "off")  # the all-on profile reads it after the ending instead
     from locks.matrix import Cell
 
     from .test_checking import check, passing
@@ -436,3 +437,37 @@ def test_a_docstring_only_run_on_a_cheap_cell_is_passive_and_unread(git_repo, st
     assert report.plan.risk.reasons == [risk_mod.DOCS_ONLY]
     why = store.final_event(report.task_id)["data"]["verdict"]["independent"]["why"]
     assert why.startswith("risk passive") and f"risk passive: {risk_mod.DOCS_ONLY}" in report.text()
+
+
+def test_the_plan_s_allowed_line_lists_what_the_launch_allows_including_the_detected_check(git_repo, store,
+                                                                                         monkeypatch):
+    import subprocess
+
+    monkeypatch.setenv("LOCKS_DETECT_CHECK", "on")
+    (git_repo / "tests").mkdir()
+    (git_repo / "tests" / "test_a.py").write_text("def test_a():\n    assert True\n")
+    subprocess.run(["git", "add", "-A"], cwd=git_repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "a test"], cwd=git_repo, check=True)
+    lines: list[str] = []
+    script = Script(WorkerResult(True, None, "done", evidence="1 passed", cost_usd=0.1), write="app.py")
+    report = run("fix the greeting", git_repo, store, registry={}, launcher=script,
+                 classifier=kind("implement"), progress=lines.append)
+    said = next(ln for ln in lines if "allowed for this project: " in ln).split("allowed for this project: ")[1]
+    on_stdout = next(r for r in report.plan.reasons if r.startswith("allowed for this project: "))
+    assert report.detected and "pytest" in said and on_stdout == f"allowed for this project: {said}"
+    assert store.last_event(report.task_id, "attempt_started")["data"]["project_allowed"] == said.split(", ")
+    assert report.plan.reasons.count(on_stdout) == 1
+
+
+def test_spend_leaves_out_a_section_with_no_row(capsys, store):
+    store.close()
+    assert cli.main(["spend"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("last 7 day(s): $0.00") and "sessions, by model:" not in out
+    s = Store.open()
+    task = s.create_task("t", status="done", source="locks", repo="r", cwd="/tmp")
+    s.add_attempt(task["id"], cell="haiku/high", max_turns=5, passed=1, cost_usd=0.01)
+    s.close()
+    assert cli.main(["spend"]) == 0
+    out = capsys.readouterr().out
+    assert "workers, by cell:" in out and "haiku/high" in out and "sessions, by model:" not in out

@@ -783,6 +783,40 @@ def restore_built(ws: Workspace, wrote: Sequence[str], named: str = "") -> dict[
     return restored
 
 
+def made_by_check(ws: Workspace, before: Mapping[str, str] | None, wrote: Sequence[str],
+                  named: str = "") -> list[str]:
+    """The files that exist only because locks' own check ran, taken out of the worktree: among the files the
+    check wrote (`wrote`), the ones that were not there before it (`before`, `fingerprint`: the worker's own
+    files are in it) and that no commit tracks, so the check created them (a coverage report, a log, a build's
+    output). They are no part of the work: left in, they are committed with it. A file the task's own words or
+    surfaces name (`named`) is its work and stays; a tracked file the check rewrote is `rewritten`'s, kept as
+    the check's output. Removed, with the folders that held only them; the paths said."""
+    if before is None:
+        return []
+    made: list[str] = []
+    for path in wrote:
+        if path in before or (ws.path / path).is_symlink() or not (ws.path / path).is_file():
+            continue
+        if _run_git(["ls-files", "--error-unmatch", "--", path], ws.path).returncode == 0:
+            continue
+        if _run_git(["cat-file", "-e", f"{ws.base}:{path}"], ws.path).returncode == 0:
+            continue
+        if re.search(rf"(?<![\w.-]){re.escape(path)}(?![\w-])", named) or (
+                path.rpartition("/")[2] and re.search(rf"(?<![\w./-]){re.escape(path.rpartition('/')[2])}(?![\w-])",
+                                                      named)):
+            continue
+        try:
+            (ws.path / path).unlink()
+        except OSError:
+            continue
+        made.append(path)
+        parent = (ws.path / path).parent
+        while parent != ws.path and parent.is_dir() and not any(parent.iterdir()):
+            parent.rmdir()
+            parent = parent.parent
+    return sorted(made)
+
+
 def rewritten(before: Mapping[str, str] | None, after: Mapping[str, str] | None) -> tuple[str, ...]:
     """The files a check wrote: their content after it differs from before it."""
     if before is None or after is None:

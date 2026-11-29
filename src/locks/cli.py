@@ -1747,12 +1747,15 @@ def cmd_spend(args: argparse.Namespace) -> int:
         print(json.dumps(report, indent=2))
         return 0
     print(f"last {args.days} day(s): ${report['total_usd']:.2f} at API rates")
-    print("sessions, by model:")
+    # A section with no row says nothing: it is left out, as the late checks' is.
+    if report["sessions"]:
+        print("sessions, by model:")
     for row in report["sessions"]:
         tokens_in = row["input_tokens"] + row["cache_read"] + row["cache_write"]
         print(f"  {row['family']:<7} {row['model']:<24} {row['output_tokens']:>9} out  {tokens_in:>11} in  "
               f"${row['usd']:.2f}")
-    print("workers, by cell:")
+    if report["workers"]:
+        print("workers, by cell:")
     for row in report["workers"]:
         print(f"  {row['cell']:<14} {row['attempts']:>3} attempts  {row['passed'] or 0:>3} passed  "
               f"${row['usd'] or 0:.2f}")

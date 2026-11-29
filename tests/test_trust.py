@@ -283,6 +283,7 @@ def test_a_qualified_cell_s_pass_the_sampling_does_not_draw_goes_unchecked_and_s
     monkeypatch.setenv("LOCKS_VERIFIER", "on")
     monkeypatch.setenv("LOCKS_TRUST", "on")
     monkeypatch.setattr(trust, "due", lambda repo_, task_id, every: False)
+    monkeypatch.setenv("LOCKS_DETECT_CHECK", "off")  # the test file added below would be found as a check
     _covered(git_repo)  # code a test of the repository references: the risk stays medium, a cheap cell's
     script = Script(passing(), write="app.py")
     report = run("rename the helper in app.py", git_repo, store, Options(start=HAIKU), registry={},

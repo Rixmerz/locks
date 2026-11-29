@@ -63,6 +63,7 @@ from locks import findings as findings_mod
 from locks import ledger as ledger_mod
 from locks import method as method_mod
 from locks import methods as methods_mod
+from locks import planning as planning_mod
 from locks import predict as predict_mod
 from locks import read_handoff as read_handoff_mod
 from locks import risk as risk_mod
@@ -858,6 +859,7 @@ def run(
         the_plan.reasons.append(f"extensions: the check also runs {', '.join(e.name for e in extended if e.check)}'s")
         options = dataclasses.replace(options, verify=checked)
     options = _found_check(options, the_plan, text, repo_dir)
+    planning_mod.refresh_allowed(the_plan, options, repo_dir)
     plan_s = time.monotonic() - clock
     if options.dry_run:
         if options.verify:
@@ -1559,6 +1561,16 @@ def run(
                     wrote = tuple(p for p in wrote if not p.startswith(inside))
                     result = dataclasses.replace(result, changed_paths=tuple(
                         p for p in result.changed_paths if not p.startswith(inside)))
+                # What exists only because the check ran (untracked before it, written by it) is no part of the
+                # work: taken out before the commit, and said (`isolate.made_by_check`).
+                made = isolate.made_by_check(workspace, before, wrote, f"{task['body']} {' '.join(options.surfaces)}")
+                if made:
+                    report.check_made = sorted({*report.check_made, *made})
+                    store.add_event(task["id"], "check_made", command=options.verify, n=len(made),
+                                    files=list(made[:200]))
+                    wrote = tuple(p for p in wrote if p not in made)
+                    result = dataclasses.replace(result, changed_paths=tuple(
+                        p for p in result.changed_paths if p not in made))
                 report.check_output = sorted({*report.check_output, *wrote})
                 if wrote:
                     store.add_event(task["id"], "check_rewrote", command=options.verify, n=len(wrote),

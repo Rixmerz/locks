@@ -269,18 +269,43 @@ def test_a_committed_build_folder_the_check_rebuilt_is_left_as_at_the_base(git_r
     assert named.rebuilt == {} and named.check_output == ["_fresh/app.js"]
 
 
-def test_files_the_check_itself_writes_are_said_and_marked_on_the_commit(git_repo, store):
+def test_files_the_check_itself_rewrites_are_said_and_marked_on_the_commit(git_repo, store):
+    (git_repo / "gen.txt").write_text("0\n")
+    git(git_repo, "add", "-A")
+    git(git_repo, "commit", "-q", "-m", "a tracked report")
     script = Script(ok(), write="src.py")
-    report = run("build it", git_repo, store, Options(verify="mkdir -p out && date +%N > out/bundle.js"),
-                 registry={}, launcher=script, classifier=kind("implement"))
-    assert report.status == "done" and report.check_output == ["out/bundle.js"]
+    report = run("build it", git_repo, store, Options(verify="date +%N > gen.txt"), registry={}, launcher=script,
+                 classifier=kind("implement"))
+    # a tracked file the check rewrote is the check's output: committed with the work, and said
+    assert report.status == "done" and report.check_output == ["gen.txt"] and report.check_made == []
     assert "written by the check itself (1, committed as its output" in report.text()
-    assert store.last_event(report.task_id, "check_rewrote")["data"]["files"] == ["out/bundle.js"]
+    assert store.last_event(report.task_id, "check_rewrote")["data"]["files"] == ["gen.txt"]
     assert "Locks-Check-Output: 1 file" in git(git_repo, "log", "-1", "--format=%B", report.branch)
     # a check that writes nothing says nothing
     quiet = run("build it again", git_repo, store, Options(verify="true"), registry={},
                 launcher=Script(ok(), write="other.py"), classifier=kind("implement"))
     assert quiet.check_output == [] and "written by the check" not in quiet.text()
+
+
+def test_files_that_exist_only_because_the_check_ran_are_not_committed_with_the_work(git_repo, store):
+    script = Script(ok(), write="src.py")
+    report = run("build it", git_repo, store,
+                 Options(verify="mkdir -p out && date +%N > out/bundle.js && echo ok > coverage.log"),
+                 registry={}, launcher=script, classifier=kind("implement"))
+    assert report.status == "done" and report.check_output == []
+    assert report.check_made == ["coverage.log", "out/bundle.js"] and report.changed == ["src.py"]
+    assert "made by the check itself, not committed (2): coverage.log, out/bundle.js" in report.text()
+    assert store.last_event(report.task_id, "check_made")["data"]["files"] == ["coverage.log", "out/bundle.js"]
+    assert git(git_repo, "diff", "--name-only", "HEAD", report.branch).split() == ["src.py"]
+    assert "Locks-Check-Output" not in git(git_repo, "log", "-1", "--format=%B", report.branch)
+    # a file the worker's own tools wrote before the check ran is its work, whatever the check does to it
+    kept = run("build it", git_repo, store, Options(verify="echo more >> made_by_worker.py"), registry={},
+               launcher=Script(ok(), write="made_by_worker.py"), classifier=kind("implement"))
+    assert kept.check_made == [] and "made_by_worker.py" in kept.changed
+    # and one the task's own words name is its work too
+    named = run("write report.xml with the results", git_repo, store, Options(verify="echo x > report.xml"),
+                registry={}, launcher=Script(ok(), write="src2.py"), classifier=kind("implement"))
+    assert named.check_made == [] and "report.xml" in named.changed
 
 
 def test_a_check_that_passes_keeps_the_pass(git_repo, store):

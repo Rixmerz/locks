@@ -249,7 +249,7 @@ def plan(text: str, repo_dir: Path, store: Store, options: Options, registry: Ma
     if mode != "auto":
         neighbour_notes.append(grants.announce(mode) or f"workers run in {mode} mode on every rung")
     if applied:
-        neighbour_notes.append("allowed for this project: " + ", ".join(applied))
+        neighbour_notes.append(ALLOWED_SAID + ", ".join(applied))
     node = runtime.node_bin(repo_dir)
     if node is not None:
         neighbour_notes.append(f"workers run node {node.version} from {node.bin} ({node.source})")
@@ -475,6 +475,25 @@ def _project_allowed(options: Options, where: Path) -> tuple[str, ...]:
     if options.no_project_allow or not config.enabled("project_allow", os.environ):
         return ()
     return grants.project_rules(where, options.verify)
+
+
+ALLOWED_SAID = "allowed for this project: "
+
+
+def refresh_allowed(the_plan: Plan, options: Options, where: Path) -> None:
+    """Make the plan's "allowed for this project" reason say the rules the run applies: the plan wrote it
+    before the check was known (a detected one, an extension's), and a rule the check asks for
+    (`grants.project_rules`) is part of what the launch allows, so stdout, stderr and the attempts agree."""
+    applied = _project_allowed(options, where)
+    line = ALLOWED_SAID + ", ".join(applied) if applied else ""
+    at = next((i for i, r in enumerate(the_plan.reasons) if r.startswith(ALLOWED_SAID)), None)
+    if at is None:
+        if line:
+            the_plan.reasons.append(line)
+    elif line:
+        the_plan.reasons[at] = line
+    else:
+        del the_plan.reasons[at]
 
 
 def _refused_here(store: Store, key: str | None, granted: Sequence[str], mode: str) -> list[tuple[str, int]]:

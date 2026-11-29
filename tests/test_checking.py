@@ -544,6 +544,17 @@ def test_a_worker_that_climbed_to_many_turns_does_not_hand_them_to_its_check(git
     assert worker.max_turns == 150 and verifier.max_turns == orchestrate.VERIFIER_TURNS
 
 
+def test_the_independent_check_keeps_its_own_turns_under_a_small_cap(git_repo, store, verifier_on):
+    """A person's `--max-turns 2` caps the work: the check that reads it still gets its own room (a
+    cap of 4 and of 2 ended every late check "used all its turns without a verdict")."""
+    script = Script(passing(), check("pass"), write="app.py")
+    run("fix the cart total", git_repo, store, Options(max_turns=2), registry={}, launcher=script,
+        classifier=kind("implement"))
+    worker, verifier = script.specs
+    assert worker.max_turns == 2 and verifier.max_turns == orchestrate.VERIFIER_TURNS
+    assert verifier.timeout_s == launch.timeout_for(orchestrate.VERIFIER_TURNS)
+
+
 def test_a_person_s_verifier_role_takes_the_bundled_one_s_place():
     from locks import roles
 

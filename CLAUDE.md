@@ -502,7 +502,7 @@ yields the default kind, not a guess.
   passed its own check: kept on its branch, never `failed`. A verifier that
   cannot decide keeps the pass and says so. It is told why it runs (the
   risk's reasons) and, for a fix, to show the failure at the base and gone; it
-  has its own turns (`VERIFIER_TURNS`), never the worker's raised ones, and is
+  has its own turns (`VERIFIER_TURNS`), never the worker's raised ones and never a person's smaller `--max-turns`, and is
   never told to stash the work it checks. A resume after a `review` stop (a
   dismissed one too) gives its first check the blockers the `verified` event
   kept, and its worker too (`orchestrate.review_context`, `REVIEW_FINDINGS`): a resumed worker never told what

@@ -3422,8 +3422,9 @@ def verify_cell(cell: Cell) -> Cell:
     return cell
 
 
-#: The turns of one independent check: it reads a diff and runs probes, and a
-#: worker that climbed to many turns does not hand it the same room.
+#: The turns of one independent check: it reads a diff and runs probes. They are its own: a
+#: worker that climbed to many turns does not hand it the same room, and a person's `--max-turns`
+#: caps the work, never the check that reads it (a cap of 2 or 4 ended every check undecided).
 VERIFIER_TURNS = 40
 #: The settings the independent check loads: the person's own, never the repository's.
 VERIFIER_SETTING_SOURCES = ("user",)
@@ -4095,7 +4096,7 @@ def _check_spec(*, text: str, kind: str, cell: Cell, spec: launch.LaunchSpec, wo
                                         *extensions_mod.verifier_lines(extensions_mod.applying(
                                             extensions_mod.load(home())[0], kind, changed, workdir), workdir)]),
         verdicts=fixing, verdict_words=ledger_mod.WORDS["recheck"] if fixing else (),
-        cell=vcell, max_turns=min(spec.max_turns, VERIFIER_TURNS),
+        cell=vcell, max_turns=VERIFIER_TURNS,
         # Its calls are never the worker's: the log keeps them under no attempt, so what a worker used
         # (`evidence.owed`, `capability_calls`, `behavior`) is read from its own calls alone.
         env=_verifier_env(spec.env),
@@ -4103,7 +4104,7 @@ def _check_spec(*, text: str, kind: str, cell: Cell, spec: launch.LaunchSpec, wo
         resume_session="", fork_session=False, resume_note="", persist_session=False,
         # Not the repository's settings files: hooks and rules it commits never reach the check that judges it.
         setting_sources=VERIFIER_SETTING_SOURCES,
-        timeout_s=launch.timeout_for(min(spec.max_turns, VERIFIER_TURNS)),
+        timeout_s=launch.timeout_for(VERIFIER_TURNS),
         model_id=models.pinned(vcell.model), permission_mode=grants.mode_for(vcell.model),
         disallowed_tools=tuple(dict.fromkeys([*spec.disallowed_tools, *launch.WRITE_TOOLS])),
         append_system_prompt="\n\n".join([roles.brief(role).system_prompt,

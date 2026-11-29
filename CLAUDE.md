@@ -125,6 +125,7 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `src/locks/services.py` | the servers a task needs up (`--service 'cmd@port'`): started in the task's directory, waited for, stopped with their process group when the run ends |
 | `src/locks/isolate.py` | one git worktree per writing task, the checkout's ignored dependencies linked in; work that stopped for a person kept unverified; `at_base`, a temporary worktree at a task's base for comparing its check |
 | `scripts/mutate.py`, `docs/workflows.md` | mutation testing of a module against the tests named for it (one AST change at a time, the module always put back, a suite that fails unmutated refused): the rules a suite runs but does not pin; and which bundled workflow fits which work, with one measured run of each |
+| `scripts/smoke_real.py`, `tests/test_smoke_real.py` | the real smoke before a release: ten scenarios (a cheap-model fix, a turns cap and its resume, the project rules at launch, a reading task, a docstring-only change, an impossible acceptance, a check failing at the base, the late independent check, a file only the check made, a tool folder on a worker's branch) against the real CLI, each on its own throwaway repository, results read from the store, cost per scenario from the task records, `--budget` stopping it; stdlib; its tests fake the CLI |
 | `scripts/bump.py` | a new version in every file that names it at once (`__init__.py`, `pyproject.toml`, `uv.lock`, the plugin and marketplace manifests), the CHANGELOG's `[Unreleased]` closed under it; nothing written when one file is off or the notes are empty |
 | `scripts/livespec_check.py`, `.github/workflows/livespec-pin.yml` | the livespec locks runs kept current: every week a release on PyPI newer than `PINNED` is pinned, verified against a real index of this repository (the index read, a brief, a change's reach, every tool locks names served, `validate_openspec`), and proposed as a draft pull request once the suite passed with it; stdlib, no model |
 | `scripts/release_notes.py`, `.github/workflows/release.yml` | a version that reaches main with CI green is tagged `v<version>` and released with its CHANGELOG section, by itself; one already tagged is left alone, and a person tags an older one by hand (`workflow_dispatch`); stdlib, no model |
@@ -152,6 +153,7 @@ LOCKS_TEST_ALL_ON=1 .venv/bin/python -m pytest -n auto
 claude plugin validate .
 claude plugin test .
 .venv/bin/python scripts/smoke.py   # before a release: one real task, real money
+.venv/bin/python scripts/smoke_real.py   # before a release: the real smoke, ten scenarios, ~$0.5 (--only NAME, --keep, --budget USD)
 ```
 
 Coverage measures the processes the tests start too (`patch = ["subprocess"]`): `combine` gathers them.
@@ -176,7 +178,11 @@ resume, a part, a lane) gets a scenario; a bug that shipped gets a doctor rule;
 a request the router got wrong goes in `tests/corpus/requests.json`; a field
 one place writes and another reads gets a round trip in `tests/test_contracts.py`.
 Before a release, a small real task runs on the new version too: the CLI and the
-model are the one thing no test here fakes faithfully.
+model are the one thing no test here fakes faithfully. Release steps: run the suite in both profiles, then
+`scripts/smoke_real.py` (the real smoke: about ten scenarios against the real `claude` through `bin/locks`, each
+on a throwaway repository and a locks home of its own, asserting on stored events and exit codes, never on a
+model's prose; exits non-zero on any failure, 3 when `--budget` stopped it first) and read its table; a
+scenario that fails is a release blocker until it is explained. `scripts/smoke.py` is the one-task version.
 
 The coverage floor lives in one place, `[tool.coverage.report] fail_under` in
 `pyproject.toml`. Raise it when the real number rises; never lower it to pass.

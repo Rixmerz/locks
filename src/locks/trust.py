@@ -205,7 +205,11 @@ def probation_arm(store: Store, repo: str | None, kind: str, band: int, start: C
         return None, ""
     mine = [t for t in standards.ended(store, repo=repo) if t.kind == kind]
     sized = [t for t in mine if t.band == band][-standards.WINDOW:]
-    window = sized if len(sized) >= standards.MIN_SAMPLES else mine[-standards.WINDOW:]
+    # A size with too few tasks of its own reads the kind's tasks of its size and larger, never the smaller
+    # ones: a few trivial passes would cheapen the start of a large task. A record without a band is the
+    # smallest, so it counts for none but the smallest.
+    window = sized if len(sized) >= standards.MIN_SAMPLES else [
+        t for t in mine if (t.band or 0) >= band][-standards.WINDOW:]
     passed, tried = standards.rates(window).get(first.label, [0, 0])
     if tried < standards.MIN_SAMPLES or passed / tried < standards.PASS_FIRST:
         return None, ""

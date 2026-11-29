@@ -437,18 +437,51 @@ def test_a_repository_that_joins_a_workspace_takes_its_standards_and_open_change
     assert standards.judge(store, "r", now=NOW) == []
 
 
-def test_a_size_with_too_few_tasks_starts_where_the_kind_s_tasks_of_every_size_pass(store):
-    for points in (1, 2, 3, 5, 8):
+def test_a_size_with_too_few_tasks_starts_where_the_kind_s_tasks_of_its_size_and_larger_pass(store):
+    for points in (5, 5, 8, 8, 13):
         finished(store, ("sonnet/xhigh", True), kind="ui", points=points)
     changes = standards.calibrate(store, "r", now=NOW)
     pooled = [c for c in changes if c["band"] == standards.ANY_SIZE]
     assert [(c["field"], c["new_value"]) for c in pooled] == [("start_cell", "sonnet/xhigh")]
     assert not [c for c in changes if c["band"] != standards.ANY_SIZE and c["field"] == "start_cell"]
-    used = standards.for_plan(store, "r", "ui", 13, pinned=False, explicit_turns=False)
+    assert standards.pooled_floor(store.standard("r", "ui", standards.ANY_SIZE)) == 5
+    # a size no larger than the smallest that fed the pool starts there: a pass on a big task is evidence
+    # for a smaller one (a cell that does the harder work does the easier), and the judge reverts it if not
+    used = standards.for_plan(store, "r", "ui", 3, pinned=False, explicit_turns=False)
     assert used.cell.label == "sonnet/xhigh" and used.changes == (pooled[0]["id"],)
-    assert any("ui here (every size: 13 points has too few tasks)" in r for r in used.reasons)
-    assert standards.for_plan(store, "r", "ui", 13, pinned=True, explicit_turns=False).cell is None
+    assert any("ui here (pooled from tasks of 5 points and up: 3 points has too few)" in r for r in used.reasons)
+    assert standards.for_plan(store, "r", "ui", 5, pinned=False, explicit_turns=False).cell.label == "sonnet/xhigh"
+    assert standards.for_plan(store, "r", "ui", 3, pinned=True, explicit_turns=False).cell is None
     assert standards.size(standards.ANY_SIZE) == "any size"
+
+
+def test_small_passes_do_not_cheapen_the_start_of_a_larger_task(store):
+    """The leak: a few trivial tasks pooled into the kind's standard started every larger task there too."""
+    for points in (1, 1, 2, 2, 3):
+        finished(store, ("sonnet/xhigh", True), kind="ui", points=points)
+    standards.calibrate(store, "r", now=NOW)
+    assert store.standard("r", "ui", standards.ANY_SIZE)["start_cell"] == "sonnet/xhigh"
+    assert standards.pooled_floor(store.standard("r", "ui", standards.ANY_SIZE)) == 1
+    for points in (2, 5, 13):
+        used = standards.for_plan(store, "r", "ui", points, pinned=False, explicit_turns=False)
+        assert used.cell is None and used.changes == (), points
+        assert any("measured on tasks down to 1 point, which say nothing of the larger" in r for r in used.reasons)
+        assert any(r.startswith(f"no standard for ui at {points} points here yet") for r in used.reasons)
+    assert standards.for_plan(store, "r", "ui", 1, pinned=False, explicit_turns=False).cell.label == "sonnet/xhigh"
+
+
+def test_a_pooled_standard_measured_before_its_floor_was_kept_serves_only_the_smallest_size(store):
+    store.set_standard("r", "ui", standards.ANY_SIZE, start_cell="sonnet/xhigh", measured="{}")
+    assert standards.pooled_floor(store.standard("r", "ui", standards.ANY_SIZE)) == standards.SMALLEST_BAND
+    assert standards.pooled_floor({"measured": "not json"}) == standards.SMALLEST_BAND
+    assert standards.pooled_floor({}) == standards.SMALLEST_BAND
+    assert standards.for_plan(store, "r", "ui", 1, pinned=False, explicit_turns=False).cell.label == "sonnet/xhigh"
+    assert standards.for_plan(store, "r", "ui", 3, pinned=False, explicit_turns=False).cell is None
+    # the next calibration records the floor, and the old row then reads as any other
+    for points in (3, 3, 5, 5, 8):
+        finished(store, ("sonnet/xhigh", True), kind="ui", points=points)
+    standards.calibrate(store, "r", now=NOW)
+    assert standards.pooled_floor(store.standard("r", "ui", standards.ANY_SIZE)) == 3
 
 
 def test_an_estimate_is_raised_a_step_where_the_kind_turned_out_bigger(store):

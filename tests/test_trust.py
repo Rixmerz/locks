@@ -163,6 +163,21 @@ def test_a_trial_runs_only_where_the_first_rung_passes_and_its_arms_alternate(st
     assert _arm(store) == (None, "")
 
 
+def test_small_passes_do_not_open_a_trial_for_a_larger_task(store: Store, monkeypatch):
+    monkeypatch.setenv("LOCKS_PROBATION", "on")
+    monkeypatch.setenv("LOCKS_VERIFIER", "on")
+    many(store, 6, ("sonnet/medium", 1), points=1)
+    assert _arm(store) == (None, "")  # a 3-point task: six 1-point passes are not its record
+    task = store.create_task("old", status="done", source="locks", repo="r", kind="implement")  # no points at all
+    store.add_attempt(task["id"], cell="sonnet/medium", max_turns=30, passed=1, failure=None, turns=20)
+    assert _arm(store) == (None, "")  # a record without a band is the smallest
+    assert trust.probation_arm(store, "r", "implement", 1, FIRST, tier="medium", eligible=True)[0] == "probation"
+    many(store, 6, ("sonnet/medium", 1), points=8)  # larger passes count for a smaller size
+    assert _arm(store)[0] == "probation"
+    many(store, 5, ("sonnet/medium", 1), points=3)  # its own size, once it has enough, speaks for itself
+    assert _arm(store)[0] == "probation"
+
+
 def test_no_trial_where_the_first_rung_does_not_pass_often_enough(store: Store, monkeypatch):
     monkeypatch.setenv("LOCKS_PROBATION", "on")
     monkeypatch.setenv("LOCKS_VERIFIER", "on")

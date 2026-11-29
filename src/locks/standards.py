@@ -95,10 +95,15 @@ SKIP_WINDOW = WINDOW
 #: pass than those that climbed into it, before the skip is reverted: a skip is for time, and one
 #: that does not save it is undone, as one whose climbs pass less by `REVERT_MARGIN` is.
 SKIP_SLOWER = 1.25
-#: The band of a kind at every size: its start cell is measured over all of the kind's tasks
-#: here, for the sizes whose own band has too few to tell (`for_plan`). Its turns never move:
-#: what a task needs in turns depends on its size.
+#: The band of a kind at every size: its start cell is measured over the kind's tasks of the sizes
+#: whose own band has too few to tell, pooled, and serves those sizes (`for_plan`) only down from the
+#: smallest size that fed it (`pooled_floor`): a pass on a big task is some evidence for a smaller one,
+#: never the reverse, so a few small passes cannot cheapen the start of a large task. Its turns never
+#: move: what a task needs in turns depends on its size.
 ANY_SIZE = 0
+#: The smallest band of the scale (`points.SCALE`): where a pooled standard measured before its floor
+#: was recorded is taken to reach, and so serves only a task of that size.
+SMALLEST_BAND = 1
 #: The last ending a settle read, and each repository's endings since its last calibration.
 SEEN_KEY = "standards:seen"
 #: Set once every task that ended before it had points was sized and every repository with
@@ -386,7 +391,8 @@ def calibrate(store: Store, repo: str, *, now: datetime | None = None) -> list[d
         window = tasks[-WINDOW:]
         cells = rates(window)
         row = store.standard(repo, kind, band) or {}
-        store.set_standard(repo, kind, band, measured={**metrics(window), "cells": cells})
+        floor = {"floor": min(t.band for t in window if t.band)} if band == ANY_SIZE else {}
+        store.set_standard(repo, kind, band, measured={**metrics(window), "cells": cells, **floor})
         if (kind, band) in waiting:
             continue
         moved, evidence = start_cell(rungs_of(kind), _cell(row.get("start_cell")), cells, ladder_for(kind)[0],
@@ -805,6 +811,18 @@ class Used:
                 "changes": list(self.changes)}
 
 
+def pooled_floor(row: Mapping[str, Any]) -> int:
+    """The smallest size whose tasks fed a kind's pooled standard (its `ANY_SIZE` row): the pooled start
+    serves a task of that size or smaller. A row measured before the floor was kept has none: it is taken
+    to start at the smallest band, so it serves only the smallest tasks until its next calibration."""
+    try:
+        floor = json.loads(row.get("measured") or "{}").get("floor")
+    except (TypeError, ValueError):
+        floor = None
+    return int(floor) if isinstance(floor, int | float) and not isinstance(floor, bool) and floor >= 1 \
+        else SMALLEST_BAND
+
+
 def for_plan(store: Store, repo: str, kind: str, band: int, *, pinned: bool, explicit_turns: bool) -> Used:
     """The standard a task of this kind and size starts on here. A cell a person pinned, or
     turns they asked for, always win; a cell the ladder no longer holds is none."""
@@ -812,13 +830,16 @@ def for_plan(store: Store, repo: str, kind: str, band: int, *, pinned: bool, exp
     latest = {c["field"]: c for c in store.calibrations(repo=repo) if c["kind"] == kind and c["band"] == band}
     name = f"{kind} at {size(band)} here"
     reasons, changes = [], []
-    if not row.get("start_cell") and not pinned and band != ANY_SIZE and (
-            pooled := store.standard(repo, kind, ANY_SIZE) or {}).get("start_cell"):
-        # Its own size has too few tasks to tell: where the kind's tasks of every size here start.
+    pooled = store.standard(repo, kind, ANY_SIZE) or {} if band != ANY_SIZE else {}
+    if pooled.get("start_cell") and not row.get("start_cell") and not pinned and band > pooled_floor(pooled):
+        reasons.append(f"the pooled standard for {kind} here was measured on tasks down to "
+                       f"{size(pooled_floor(pooled))}, which say nothing of the larger {size(band)}")
+    elif not row.get("start_cell") and not pinned and pooled.get("start_cell"):
+        # Its own size has too few tasks to tell: where the kind's tasks of its size and larger here start.
         row = {**row, "start_cell": pooled["start_cell"]}
         latest = {**latest, **{c["field"]: c for c in store.calibrations(repo=repo)
                                if c["kind"] == kind and c["band"] == ANY_SIZE and c["field"] == "start_cell"}}
-        name = f"{kind} here (every size: {size(band)} has too few tasks)"
+        name = f"{kind} here (pooled from tasks of {size(pooled_floor(pooled))} and up: {size(band)} has too few)"
     cell = _cell(row.get("start_cell"))
     if cell is not None and (cell not in rungs_of(kind) or cell.needs_approval):
         reasons.append(f"the standard for {name} says {cell.label}, which the {kind} ladder no longer holds: "

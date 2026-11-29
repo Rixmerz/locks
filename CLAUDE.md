@@ -703,7 +703,12 @@ yields the default kind, not a guess.
 - A kind's sizes whose own band holds fewer than `standards.MIN_SAMPLES` tasks, two or more
   of them, are measured together as the kind at any size (`standards.ANY_SIZE`, band 0): its
   start cell moves by the same rule (never its turns), is judged by the kind's tasks of every
-  size, and a band with no start cell of its own starts there, and the plan says so. A kind's
+  size, and a band with no start cell of its own starts there only if it is no larger than the
+  smallest size that fed the pool (`standards.pooled_floor`, kept in the row's `measured`; a row
+  without one is the smallest size): a pass on a big task is evidence for a smaller one, never the
+  reverse, so small passes never cheapen a large task's start. The probation trial (`trust.probation_arm`)
+  reads the same way: a size with too few tasks of its own reads those of its size and larger, and a
+  record without points counts for none but the smallest. The plan says so. A kind's
   estimate is raised one step of the scale when its tasks here turned out `points.UNDER_RATIO`
   or more times their estimate at the median of `UNDER_SAMPLES` (`points.corrected`,
   `standards.size_ratio`); never lowered.

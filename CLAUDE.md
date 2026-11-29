@@ -51,7 +51,17 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `src/locks/adapters/` | neighbours the core *adopts*: read their data, brief, route and assess with it. `livespec.py` is the first; `engram.py` reads the team's engram memory over its server and writes to it only opt-in |
 | `src/locks/config.py` | locks' settings (`livespec`, `parallel`, `autowork`, `names`, `notes`, `scribe`, `prune`, `plugins`, `verifier`, `trust`, `probation`, `evidence`, `race`, `route`, `primer`, `trunk`, `host_fork`, `overlap`, `late_verifier`, `detect_check`, `check_proof`, `ui_check`, `lean_plugins`, `board`, `specs`, `tracer`, `habit_review`, `habit_auto`, `role_trials`, `note_trials`, `recall_fusion`, `methods`, `dossier_trial`, `read_handoff`, `predict`, `critique`, `engram`, `engram_write`, `delegate`, `trace`, `notes_fork`, all on/off; `compact`, a word; `max_parallel`, `auto` or a number; `livespec_wait`, seconds, 0 never waits), copied from plugin options by SessionStart |
 | `src/locks/ci.py` | what a repository's own checks run, read from its files (and the one it would run when none is given, `detect`: package.json's test script, a deno task, pytest, go.mod, Cargo.toml, a Makefile target): the scripts a command names (package.json, deno.json), whether its tests drive a headless browser, and its CI's jobs (`.github/workflows/*.yml`, a line reader, no YAML dependency) with the services and env each sets, and the jobs a person quieted per repository |
-| `src/locks/orchestrate.py` | the loop: plan, attempt, verify, move, remember |
+| `src/locks/orchestrate.py` | the loop: plan, attempt, verify, move, remember: `run` and what only it calls (why a run stopped, the waits and cancels, the several-workers split, the notes a plan says once a day, `carries_work`); it re-exports every name moved out to the modules below, so `orchestrate.<name>` still resolves, and imports each of them (nothing below imports it) |
+| `src/locks/reporting.py` | what a run is given and hands back, the bottom of the order: `Options`, `Plan`, `Report`, `WorkerSession`, `Cancelled`, the launcher type, the verdict card, the proof clause and the realized size; data and wording only |
+| `src/locks/checking.py` | the repository's own check: the run (`_run_check`, `VERIFY_TIMEOUT_S`), the same command at the base (`Baseline`, `base_timeout_s`), the flake rerun and the known flakes, `_verified`, and what a worker's word about its failing check is worth (`_weigh_base_claim`, `_only_the_base`); no model |
+| `src/locks/needs.py` | what a task's own words ask for, read before any attempt: that it browses (`asks_to_browse`), that it changes nothing (`declares_read_only`), the servers it names by port, the unmet needs and the unmeasured UI note, the CI jobs its check leaves out; words and the checkout only |
+| `src/locks/sessions.py` | the session the next attempt continues (`_continues`, `_dead_session`, `_turns_session`), the turns a kind has needed here (`turns_from_history`), a session's cost so far, and what came before a dispatched run (`_gaps`, `pickup_causes`) |
+| `src/locks/worktrees.py` | the worktree and branch a run leaves: what a new worktree lacks, the checkouts an in-place run may change, the tip and fallback title of a kept branch, an integrate step's join (`_integrate`), the files a task touches and the paths it would need beyond its surfaces (`_widen`) |
+| `src/locks/briefing.py` | what a worker is told: `brief`, the resume and review instructions, the lines on running the tools, the session thread and read handoff, the capabilities handed with it (`_equip`); text from the store and files |
+| `src/locks/verifying.py` | the independent check: its cell and brief, the check started beside locks' own (`Ahead`, `_ahead`), the late one, the second read of a pass that read nothing, the correction rounds and what the verdict does to the pass (`_judged`), and what the neighbours' indexes say a change reaches (`_impact`, `_risk_of_change`) |
+| `src/locks/ending.py` | what follows a run's ending: the notes, the engram, the matched problems and the fix kept with its cell, the late check, and the detached process that does it when the command is not to wait |
+| `src/locks/starting.py` | where a writing task starts (`choose_start`) and whether its first try is raced (`race_cell`), the second launch, the lost attempt kept and the check on the winner (`_race`) |
+| `src/locks/planning.py` | `plan`: the kind, the team and role, the neighbours brought current, the start cell, the capabilities, the risk and size, and every note a plan says of what it found; the refusals a repository's workers met, the tests a change leaves out, the README warning; no worker runs |
 | `src/locks/trace.py` | the opt-in observability trace (`trace`, off by default): every hook event, tool call (input and output, secrets masked) and locks event of a session, tagged (`hook:`, `tool:`, `inject:`, `locks:`), each record with the release that wrote it, and what the hooks did to the session beyond injecting (`ACTIONS`: its launch, a hook skipped as a program's, the orchestrator role, a relay, notes filed from it, a dispatcher revived), in the locks home's `traces/<session>.jsonl`, the transcript copied beside it at each Stop; `locks trace` reads it, `skills/insight/` audits with it; stdlib, never fails what it watches |
 | `src/locks/forensics.py` | `locks forensics`: where money, the cache and tool friction went, read from a copy of the store (a SQLite backup, or `--db`), never the live file; the cache share from the sessions' usage, else from the workers' attempts; every figure observed, none modeled; no model (`docs/observability.md`) |
 | `src/locks/footprint.py` | `locks footprint`: each `briefed` event's footprint (context and system characters, skills, the release) as the median per kind and release of tasks outside a workflow, and a release that grew it `GROWTH` times named when both sides hold `MIN_TASKS`; said, never acted on |
@@ -266,7 +276,7 @@ yields the default kind, not a guess.
   (`--resume <id> --fork-session --effort <new>`, the session it came from
   kept as it was), in the same worktree, told to look deeper and given what
   failed: the check's failing output, or the independent check's blockers in
-  a correction round (`orchestrate.continuation_note`). When it cannot be
+  a correction round (`briefing.continuation_note`). When it cannot be
   continued (no id, the CLI refuses it, the worktree was reset, a different
   model, or for more turns a different cell) the attempt starts fresh and
   says why. The `moved` event says what the next attempt does (`continued`,
@@ -310,7 +320,7 @@ yields the default kind, not a guess.
   with where the change goes before its verb ("In src/x.py add …", `classify._WHERE`).
   A reading kind a caller passes with `--kind` (`chat`, `explore`, a review) on
   such a request is widened to `implement` and the plan says so
-  (`orchestrate._caller_kind`), unless the text says it changes nothing, is a
+  (`planning._caller_kind`), unless the text says it changes nothing, is a
   question, or the task is a workflow step, whose definition chose its kind.
 - The plan says a task needs servers when it tells the worker to start them,
   or mentions one and its check talks to one (or it has no check), and names
@@ -393,7 +403,7 @@ yields the default kind, not a guess.
   and the ending offers its bugfix without starting it. A base that passes, an
   unreadable output, or a new failing line keeps it a `code_bug`, fail closed,
   and the evidence names which lines are new. The base's run is given
-  `orchestrate.base_timeout_s` (the longest run of the work's own check seen,
+  `checking.base_timeout_s` (the longest run of the work's own check seen,
   `Baseline.check_s`, times `BASE_TIMEOUT_FACTOR` plus `BASE_TIMEOUT_MARGIN_S`,
   never under `VERIFY_TIMEOUT_S`), and one that timed out is never kept: it
   runs again at the next try, since a kept timeout read as the base's answer to
@@ -408,15 +418,15 @@ yields the default kind, not a guess.
   that stopped on a point (`spec_bug`, `architecture_bug`) whose work stands
   only because the check's failures were all at the base, that names the check
   or one of those failures, and that leaves no criterion unmet passes
-  (`orchestrate._only_the_base`); any other point stays a `decision`. A report
+  (`checking._only_the_base`); any other point stays a `decision`. A report
   that did not pass and says its check's failure was there before its work
   (a `pre-existing` finding, or its words) is checked, never taken or dropped
-  (`orchestrate._weigh_base_claim`): locks runs the check and compares it with
+  (`checking._weigh_base_claim`): locks runs the check and compares it with
   the base; it passes only on that comparison with every `S#` of the request
   answered and met, else
   the report stands with the comparison added. An answer with no single result
   block is never weighed.
-- A check's verdict says what it proved (`orchestrate.proof_state`, `_prove`, the `check_proof` setting): a check that
+- A check's verdict says what it proved (`checking.proof_state`, `_prove`, the `check_proof` setting): a check that
   passes is run once at the task's base too (kept like any base run), and the verdict card, the report, the ending,
   `locks show` and `locks stats` say one of three things: `fixed` (it failed at the base and passes now), `green`
   (it passed before and after: no regression, and no proof the change works) or `failing_at_base` (it still fails,
@@ -427,7 +437,7 @@ yields the default kind, not a guess.
   the card's `independent.proven`); uncovered code, an unreadable or broad change, rendered UI, an unlinked spec, a
   kind that asks, a task with no check and a check that proved nothing keep it.
 - A writing task sent with no `--verify` gets the project's own test command (`ci.detect`, the `detect_check`
-  setting, `orchestrate._found_check`): named in the plan and the report as detected, never stored in the task's
+  setting, `verifying._found_check`): named in the plan and the report as detected, never stored in the task's
   options (a resume finds it again), left out and said when its `preflight` fails; with none found the plan, the
   report, the verdict card (`no_check`), `locks show` and `locks stats` say "unchecked: the worker's word only".
   Never for work that reads, a workflow step (its run's check is its own), or a task that was given a check.
@@ -440,13 +450,13 @@ yields the default kind, not a guess.
   exits 0, is said in the plan (`ci.weak`): a warning, never a refusal. So is one
   that runs a tool a project script runs with more (`ng test` against `npm test`'s
   `ng test --code-coverage`, `ci.bypassed`): what the script adds is not checked.
-- A red check with at most `orchestrate.FLAKY_MAX` failing tests runs once more
+- A red check with at most `checking.FLAKY_MAX` failing tests runs once more
   (`_steady_check`); one that passes then is flaky: the pass stands, a `check_flaky`
   event names the tests, they are kept per repository in the store's meta, and the
-  ending says so; every later writing brief there names them (`orchestrate.known_flaky`),
+  ending says so; every later writing brief there names them (`checking.known_flaky`),
   as data. Anything else is the first run's failure, unchanged.
 - Work that fixes a flake (writing work whose request names a flaky, intermittent or
-  "1 of N" failure, `orchestrate.flake_fix_runs`) runs its check `FLAKE_FIX_RUNS` times
+  "1 of N" failure, `checking.flake_fix_runs`) runs its check `FLAKE_FIX_RUNS` times
   (`_repeated_check`, a `check_repeated` event) and passes only when every run does; runs
   that disagree are the flake still there, never the one-rerun pass and never excused by the
   base; every run failing the same tests is one steady failure, compared with the base as any
@@ -473,12 +483,12 @@ yields the default kind, not a guess.
   kept) is measured from the runs (`workflows.reviewer_yield`, `locks stats`), never a reason
   the engine changes a definition.
 - A review that reports no finding and read nothing is no review: a blind review step (`behavior.REVIEW_KINDS`,
-  or a step that judges) that passes clean (`orchestrate._clean_answer`) while its own calls read no code
+  or a step that judges) that passes clean (`verifying._clean_answer`) while its own calls read no code
   (`behavior.read_calls`, from the log's signatures: a file read, `grep`, `glob`, `git diff|show|log`, a shell
   read, a reading livespec tool; a chained or unknown shell call counts as a read, since unknown is not none)
   is held back once (`behavior.UNREAD_SHAPE`): the same worker goes on in its own session told to read the diff
   against its base (`UNREAD_PROMPT`), and a second unread clean answer climbs as any inconclusive does. An
-  independent check that passed clean and read nothing runs once more (`orchestrate._reread`); unread twice, it
+  independent check that passed clean and read nothing runs once more (`verifying._reread`); unread twice, it
   decided nothing: the pass stands on locks' own check and the verdict card says so (`verified.unread`). Calls
   that never reached the log (`tools_logged` false) hold nothing back. `review_unread` events, `locks stats`
   (`analysis.reviews_unread`) and `locks doctor` (`clean-review-read-nothing`) keep the count.
@@ -499,14 +509,14 @@ yields the default kind, not a guess.
   request verbatim and the diff, never the worker's summary; it runs at high
   effort on the work's model (never Haiku), and keeps only the capabilities
   that measure (`plugins.MEASURES`, `Capability.measures`), plus any its change touches, and the
-  code index where one is present (`orchestrate._index_servers`): livespec behind `mcp_guard`'s
+  code index where one is present (`verifying._index_servers`): livespec behind `mcp_guard`'s
   `livespec` policy, an allow-list of reading tools (`LIVESPEC_READ`; a tool's own `readOnlyHint`
   is not trusted, `export_openspec` carries it and writes files), the late check's too. A correction's re-check in
   a worktree is told what the correction changed since the snapshot the round before read (`isolate.snapshot`,
-  `read_at` on its `verified` event, `orchestrate._read_before`, the event's `delta`) and to read that first, the
+  `read_at` on its `verified` event, `verifying._read_before`, the event's `delta`) and to read that first, the
   rest of the change being read already; after a new model, outside a worktree or with no snapshot it reads the
   whole change. It reads and never writes: what it wrote in the worktree (a shell writes with no write tool) is put
-  back as a snapshot taken before it ran held it (`orchestrate._read_only`, a `verifier_wrote` event). A correction
+  back as a snapshot taken before it ran held it (`verifying._read_only`, a `verifier_wrote` event). A correction
   round is earned by a blocker that
   persists or by progress (every blocker of the round before fixed and a new
   one a probe shows), at most `MAX_CORRECTIONS`; a new finding after progress
@@ -520,34 +530,34 @@ yields the default kind, not a guess.
   has its own turns (`VERIFIER_TURNS`), never the worker's raised ones and never a person's smaller `--max-turns`, and is
   never told to stash the work it checks. A resume after a `review` stop (a
   dismissed one too) gives its first check the blockers the `verified` event
-  kept, and its worker too (`orchestrate.review_context`, `REVIEW_FINDINGS`): a resumed worker never told what
+  kept, and its worker too (`briefing.review_context`, `REVIEW_FINDINGS`): a resumed worker never told what
   was wrong verified its earlier work and changed nothing. When the change will need it, the verifier starts beside locks' own check, not after
-  it (`orchestrate.Ahead`, the `overlap` setting): a passing writing attempt in a worktree, a
+  it (`verifying.Ahead`, the `overlap` setting): a passing writing attempt in a worktree, a
   check to run and no services (their ports would be shared); it reads the diff the check runs
   on and is told the check is running and not to run it itself. A check that fails stops it, its
   verdict dropped as one that never ran and its cost kept (`verifier_dropped`); a change the check
   itself did not write since it started is read again. Its `verified` event says `beside_check`.
-  A cheap cell is Haiku or a model below Opus at low effort (`orchestrate._cheap`): Opus at low
+  A cheap cell is Haiku or a model below Opus at low effort (`verifying._cheap`): Opus at low
   effort passed every hidden test of `bench/speed/versus.py` on its own, and checked as cheap its
   medium changes climbed to opus/high for nothing.
   The check may run after the ending (`late_verifier`, on by default): a pass that locks' own check
   settled ends at once (`verifier_deferred`), and the verifier reads its kept branch afterwards in a
-  temporary worktree at its tip (`orchestrate._late_check`, a `verified` event with `late`, its cost
+  temporary worktree at its tip (`verifying._late_check`, a `verified` event with `late`, its cost
   the task's). A blocker it shows reopens the task as `review` with a `stops.Stop` and a new ending
   its session hears of; one that cannot decide leaves the pass. Never late for a workflow step, a
-  fix of ledger rows, or work something queued `--after` waits on (`orchestrate._awaited`): what
+  fix of ledger rows, or work something queued `--after` waits on (`ending._awaited`): what
   those release could not be taken back. `locks run` and the resumes the dispatcher starts do what
   follows an ending (notes, the late check) in a fresh detached process with its own store
-  (`Options.detach_after`, `orchestrate._after_ending`), so the command exits with the ending: never
+  (`Options.detach_after`, `ending._after_ending`), so the command exits with the ending: never
   a fork, since a forked child's SQLite writes were lost when it closed.
   The check runs with `--setting-sources user` when the installed CLI lists the flag
-  (`launch.setting_sources_flag`, `LaunchSpec.setting_sources`, `orchestrate.VERIFIER_SETTING_SOURCES`; the first
+  (`launch.setting_sources_flag`, `LaunchSpec.setting_sources`, `verifying.VERIFIER_SETTING_SOURCES`; the first
   check, a correction's re-check and the late check alike, kept on the `verified` event): the repository it
   judges cannot choose, by a committed `.claude/settings*.json`, the hooks and rules it runs under. Workers and
   blind review steps keep the repository's settings.
   Tests run with `LOCKS_VERIFIER=off`, `LOCKS_OVERLAP=off` and `LOCKS_LATE_VERIFIER=off`.
 - A change that renders UI (`capabilities.renders`) is checked rendered (`ui_check`, on by default): its
-  tier is raised to high (`orchestrate._risk_of_change`), so the independent check runs on every such
+  tier is raised to high (`verifying._risk_of_change`), so the independent check runs on every such
   pass and is told to render and measure it (`evidence.ui_check_lines`: overflow and overlap at a phone
   and a desktop width, the project's spacing and tokens, contrast, the states it reaches, keyboard and
   focus, composition), with layout-inspector's tools where handed; with none, what it could not render
@@ -564,7 +574,7 @@ yields the default kind, not a guess.
   `trust.QUALIFY` inspections in a row came clean, a medium change a cheap cell made is checked one
   pass in two, after another `QUALIFY` one in `trust.EVERY[-1]`, never fewer; one blocker returns
   the cell to every pass. A high risk, a correction's re-check, a resume carrying blockers and a fix
-  of ledger rows are checked every time (`orchestrate._sampling`); locks' own check runs on every
+  of ledger rows are checked every time (`verifying._sampling`); locks' own check runs on every
   pass. Which passes are checked is a hash of the repository and the task (`trust.due`), never the
   clock; a pass let through is a `verifier_sampled` event with its cell's level, said in the run
   and on the verdict card, and neither qualifies nor resets a cell. `locks trust` and `locks stats`
@@ -589,7 +599,7 @@ yields the default kind, not a guess.
   `standards.PROBATION_SLOWER` times as long (`bench/speed/kinds.py`: Haiku five times slower). Tests run with `LOCKS_PROBATION=off`.
 - A task that stops on a point (`spec`, `decision`) because its surfaces kept it from the
   cause (it changed a path outside them, or its worker says so and names one,
-  `orchestrate._widen`) keeps those paths on its stop (`widen`), and its next step is
+  `worktrees._widen`) keeps those paths on its stop (`widen`), and its next step is
   `locks resume N --surface …` with them: the resume adds them and its brief keeps the
   diagnosis. Nothing widens a task's surfaces but that resume.
 - A check that fails only in tests outside the task's surfaces (its work changed files, the failures are not
@@ -658,8 +668,8 @@ yields the default kind, not a guess.
   (`Store.landings`, `""`), or a start history raised keeps every later task as high; a
   reading kind's pass is its answer, so its landings count where they passed. So may it
   raise the turns it starts with: when at least
-  `orchestrate.MIN_TURN_SAMPLES` recent tasks of its kind here (one, for a task of
-  `orchestrate.LARGE_POINTS` or more) ran out at the kind's turns and passed with more, it starts at the median those passes
+  `sessions.MIN_TURN_SAMPLES` recent tasks of its kind here (one, for a task of
+  `planning.LARGE_POINTS` or more) ran out at the kind's turns and passed with more, it starts at the median those passes
   needed (capped at `escalate.MAX_TURNS_CEILING`), and the plan says so. An
   explicit `--max-turns` wins. A calibrated standard (below) takes the place of
   these rules for its band, and may lower the start cell, never below the
@@ -743,7 +753,7 @@ yields the default kind, not a guess.
   locks never hard-codes a model id; the model that served an attempt is read
   from the CLI's `modelUsage`, never assumed from the alias.
 - A plan names the rules workers here were refused only from the repository's latest
-  `orchestrate.REFUSALS_WINDOW` attempts, and only one refused in `REFUSED_IN_TASKS` tasks or
+  `planning.REFUSALS_WINDOW` attempts, and only one refused in `REFUSED_IN_TASKS` tasks or
   more: one task's refusal is not repeated to every task after it.
 - A worker is lean (`lean`, `launch.lean_flags`): no subagent tool (its description lists
   every agent defined, read each turn), no skill listing (its role's skills are in its
@@ -956,7 +966,7 @@ yields the default kind, not a guess.
   files do not meet the slice's Definition of Ready (`method.unready`); the phases' writing steps are held to
   `docs/tracer/` and `openspec/` by their surfaces, and the person's decisions are question steps.
 - What livespec's index says a change reaches (`adapter.assess`: specs touched, callers outside it) goes in
-  the independent check's brief as where to probe, data, never findings (`orchestrate._impact`); and each spec
+  the independent check's brief as where to probe, data, never findings (`verifying._impact`); and each spec
   requirement the changed code implements (its `REQUIREMENT_PREFIX` lines) is a criterion `L#` the check says
   still holds, one it no longer meets a finding: an edit may have broken a spec its code was linked to; whether
   workers handed livespec call it is counted from the tool-call log (`Store.capability_use`), observed, never
@@ -985,7 +995,7 @@ yields the default kind, not a guess.
   spec it writes (`spec_links_brief`), and what the change touched that no code names is a line of the
   report and of the independent check's brief (`specs.unlinked`, `LINK_PREFIX`): a spec the change
   wrote blocks, one that was already there is a warning, data and never a verdict of locks' own. A spec
-  the change wrote with none raises its tier to high (`orchestrate._risk_of_change`), so the independent
+  the change wrote with none raises its tier to high (`verifying._risk_of_change`), so the independent
   check that blocks always runs, a docs task's too; a warning raises nothing. Whether the dossier helps is a
   trial (`dossier_trial`, `briefed.dossier_arm`): a repository's first briefs draw `dossier` or `none` per
   nature of work (a resume keeps its arm), and once each arm has its first tries it is briefed only where
@@ -1051,7 +1061,7 @@ yields the default kind, not a guess.
   judged (the event's `seen` and `moved`). `locks lanes --beside N` is
   the session's word that a queued task starts beside the work ahead; it never
   moves work held `--after`. A task that will
-  not write (`matrix.READ_ONLY_KINDS`, or text `orchestrate.declares_read_only`
+  not write (`matrix.READ_ONLY_KINDS`, or text `needs.declares_read_only`
   reads as read-only; with no kind yet, the one `classify` gives it without the
   model, a build when no rule reads it) is never put to Haiku: it runs beside
   running work, and is no conflict for a writing task, which is judged against
@@ -1182,7 +1192,7 @@ yields the default kind, not a guess.
 - A `git status --porcelain -z` is read through `isolate.status_paths` (and `launch._status`): a rename or copy
   is `XY new\0old`, and its old name, an entry with no status before it, is a path whole, never cut as one with.
 - A stray path outside a task's surfaces is a finding of its own: it never rewrites an `environment` failure, nor a `code_bug` with the check's output, as `approach`, and never empties `check_tail`. Surfaces are read from inside the repository as well as from the folder, and a dependency folder is never offered as one. A container stack a worker started in its worktree is stopped when its task ends (`isolate.stop_stacks`).
-- A resume's brief carries the notes filed since its last attempt and the instruction a session passed with `locks resume N -` (`orchestrate.resume_context`), quoted as context, never the task. The independent check gets that instruction too, as the session's later decision: following it is no finding. The late check blocks by the first check's rule (a finding only read from the code goes with the pass). A lockfile that differs only in the project's own version is not stale (`isolate._stale`), and an overlap notice never names a kept branch HEAD already holds (`isolate.already_in_head`).
+- A resume's brief carries the notes filed since its last attempt and the instruction a session passed with `locks resume N -` (`briefing.resume_context`), quoted as context, never the task. The independent check gets that instruction too, as the session's later decision: following it is no finding. The late check blocks by the first check's rule (a finding only read from the code goes with the pass). A lockfile that differs only in the project's own version is not stale (`isolate._stale`), and an overlap notice never names a kept branch HEAD already holds (`isolate.already_in_head`).
 - Forensics, the footprint and skill use read a copy of the store, never the live file, and say what
   they observed, never a modeled figure; a dormant skill is said, never archived by locks. The notes
   fork is judged by facts kept per filing, never by its cost, which is shown beside it.
@@ -1321,12 +1331,12 @@ yields the default kind, not a guess.
   and the endings tell it to ask in its conversation and run the line on a yes. The orchestrator
   gains no power: it still resumes `--unattended`, and a dismissal it types is
   recorded as its call, never as the person's.
-- A start that rarely passes its first try here (under `orchestrate.RACE_BELOW` over at
+- A start that rarely passes its first try here (under `starting.RACE_BELOW` over at
   least `RACE_SAMPLES` first tries of its kind in the repository, `standards.rates`)
   races the next rung that needs no approval on that try (`race_cell`, the `race`
   setting): each in its own worktree (`isolate.race_lane`), each checked there, the
   first to pass kept and the other stopped (`launch.Stoppable`, its process group). A start whose failed first
-  tries here mostly ran out of turns (`orchestrate._outgrew`, at least half) never races: another cell gets no more
+  tries here mostly ran out of turns (`starting._outgrew`, at least half) never races: another cell gets no more
   room, and the plan says so.
   A rung that wins has its work carried into the task's worktree (`isolate.adopt`);
   when neither passes, the climb goes on from the rung. Both tries are attempts with
@@ -1396,7 +1406,7 @@ yields the default kind, not a guess.
   `attempt_lost` event, added to the task's cost; unreadable is kept as unknown, never $0), and
   the next attempt takes a number past every one started (`Store.next_attempt`), so a dead
   attempt's tool calls are never read as the next one's.
-  A resume after a death goes on in the dead worker's own session (`orchestrate._dead_session`, the session the
+  A resume after a death goes on in the dead worker's own session (`sessions._dead_session`, the session the
   sweep kept on `attempt_lost`, `launch.INTERRUPTED_PROMPT`, `attempt_started.after_death`): only at the same cell
   and model, in its worktree, its transcript still there; else it starts fresh and says why.
   The dispatcher keeps that record too when it sees the death first (`flow._Process.poll`; `doctor`:
@@ -1480,7 +1490,7 @@ yields the default kind, not a guess.
   and verdict is appended to `role_revisions`, which refuses an update or a
   delete. Tests run with `LOCKS_ROLE_TRIALS=off`; a test that wants them
   passes a fake `ask`.
-- A passing ending keeps its verdict (`orchestrate.verdict_card`): each criterion the
+- A passing ending keeps its verdict (`reporting.verdict_card`): each criterion the
   worker answered with its evidence, the check locks ran (never the worker's word), the
   independent check's outcome or why it did not run, and the attempts. The ending notice
   gives it (`hooks.verdict_lines`) and tells the session not to re-read the code, re-run
@@ -1503,7 +1513,7 @@ yields the default kind, not a guess.
 - A problem is solved when the work it is about passes: a task whose attempts left a failed
   fix, in this run or an earlier one, closes its own problem when it passes, and its pass
   closes the open problems of its repository its own text matches strictly
-  (`orchestrate._solve_matched`). A failure on work that strictly matches a solved problem
+  (`ending._solve_matched`). A failure on work that strictly matches a solved problem
   of its repository makes that problem `recurring` and disproves its fixes (`Store.regressed`).
   A problem is one request's text, not its clipped title (`Store.open_problem`). `locks doctor`
   says a problem still open after its task passed (`problem-open-after-pass`), a flake fix
@@ -1554,7 +1564,7 @@ yields the default kind, not a guess.
   constraint.
   How each attempt's worker worked is read from its own tool calls (`locks.behavior`, kept on
   `attempt_finished.behavior`): observed, never a rule's input. The independent check runs with its
-  attempt marked as the check's (`orchestrate._verifier_env`), so the log keeps its calls under no
+  attempt marked as the check's (`verifying._verifier_env`), so the log keeps its calls under no
   attempt and nothing read as the worker's use (`evidence.owed`, `capability_calls`) holds them. A person's note and
   Haiku's from a conversation are current as written. Haiku files under topics that
   exist and never invents a link; without Haiku a fact is kept by its words.
@@ -1596,11 +1606,11 @@ yields the default kind, not a guess.
   `LOCKS_EVIDENCE=off`.
 - Each CORRECT line of the TRACER flows a request names is a criterion of the independent check,
   `C1..Cn` (`tracer.criteria`; the lines that fit in half of `tracer.BRIEF_CHARS`, the rest said by
-  count), added to its `criteria`: one it says is not met is a blocker (`orchestrate._correct_lines`),
+  count), added to its `criteria`: one it says is not met is a blocker (`verifying._correct_lines`),
   a correction like any, the late check's too; one it leaves unanswered is kept on its `verified`
   event (`tracer_unanswered`), said on the verdict card and the ending (`unchecked`), and lets the
   diff be opened: never taken as met. Before that the check is asked once more for exactly those
-  lines (`orchestrate.reask_lines`, `tracer_reasked`), its two answers merged; what stays
+  lines (`verifying.reask_lines`, `tracer_reasked`), its two answers merged; what stays
   unanswered is what is kept.
 - A method is how a kind's workers are told to work (`locks.methods`, the `methods` setting): a
   diagnosis for `debug-unclear` (reproduce, where it fails and where not, a cause shown before a
@@ -1751,7 +1761,7 @@ yields the default kind, not a guess.
   the commit it reads and that those branches are unmerged work, not the project's state (`READING_STATE`); with
   `--no-isolate` it runs in the checkout and is told the same.
 - A `locks resume` after a `turns` stop goes on in the last attempt's session when it kept one on the same cell
-  and its transcript is there (`orchestrate._turns_session`: `continued: true`); else the attempt says why it
+  and its transcript is there (`sessions._turns_session`: `continued: true`); else the attempt says why it
   starts fresh. Attempts are numbered as the store numbers them (`Report.first_attempt`).
 - A stop on the attempts ceiling names the rungs of its ladder never tried and the resume that tries them
   (`stops.attempts_reason`, `--start <rung>`).
@@ -1933,13 +1943,13 @@ yields the default kind, not a guess.
   when it would be another. A tag or `--kind` is narrowed the same way and
   says so. A team left with no role serves as the bundled one, and says so.
 - A pickup is split by what it waited on, from the task's own records
-  (`orchestrate.pickup_causes`, the `pickup_*_s` of its `finished` event): the spans a dispatch
+  (`sessions.pickup_causes`, the `pickup_*_s` of its `finished` event): the spans a dispatch
   decision said wait, the spans the usage limit held the queue, and the rest a worker: the
   person's ceiling when the level stood at it (`dispatched.ceiling`, a choice), else the
   machine's level. The parts add up to the pickup; `locks stats` shows them, and a pickup from
   before they were kept as not told. Compaction advice the orchestrating session chose not to
   take is counted apart from a compaction that did not run.
-- A request about a README in a repository holding several is warned (`orchestrate.readmes`):
+- A request about a README in a repository holding several is warned (`planning.readmes`):
   which one is the session's to say. Notes filed from a conversation are written in English,
   domain words and quotes kept as the person wrote them; the notes' index says how many wait
   for review.

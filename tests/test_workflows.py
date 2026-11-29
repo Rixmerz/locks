@@ -142,7 +142,7 @@ def test_a_run_goes_on_by_itself_each_step_on_the_work_before_it(git_repo, store
     assert [r.status for r in report.ran] == ["done", "done", "done"]
 
     build, check, polish = seen
-    assert "Task (implement):\nBuild the export" in build["prompt"]
+    assert "The task, exactly as dispatched:\nBuild the export" in build["prompt"]
     # The reading step reads the build in a worktree of its own, and cannot write.
     assert check["reads_only"] and "step1.txt" in check["files"]
     assert check["dir"] != git_repo and "git diff" in check["prompt"]

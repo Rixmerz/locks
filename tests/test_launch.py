@@ -887,7 +887,7 @@ def test_a_continuation_carries_a_reminder_of_the_contract_not_the_text(tmp_path
     for fork in (False, True):
         short = launch.instructions(spec(tmp_path, resume_session="s-1", fork_session=fork, judging=True, report=True))
         assert short.startswith(launch.CONTRACT_REMINDER) and "locks-result" in short
-        assert launch.RESULT_INSTRUCTIONS not in short and len(short) < 1000
+        assert launch.RESULT_INSTRUCTIONS not in short and len(short) < 1600  # findings shape rides with judging
         # What varies by step stays whole: a fork may come from a step that lacked it.
         assert launch.JUDGING_INSTRUCTIONS in short and launch.REPORT_INSTRUCTIONS in short
     assert launch.instructions(spec(tmp_path, resume_session="s-1")) == launch.CONTRACT_REMINDER

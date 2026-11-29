@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- One permission regime for a whole ladder: every model runs in auto mode (`grants.DEFAULT_MODES`), and a run reads its mode once, from the model it starts on, for every rung. Haiku used to run in `bypassPermissions` on the belief that auto mode does not serve it; a probe (Claude Code 2.1.332, `--model haiku --permission-mode auto`, with a Bash call) shows it does, and the change of regime on a climb made a failure after it impossible to attribute. `bypassPermissions` is never a default for any model; chosen by a person (`locks config mode`, `LOCKS_MODE`) it is announced in the plan and the run.
+- The rules a project's own files ask for are applied to workers at launch, on every rung (`grants.project_rules`): `pyproject.toml` / `requirements*.txt` / `setup.py` the python preset, `package.json` the node preset and `npm run <script>` per declared script, `Makefile` make, `go.mod` go, `Cargo.toml` cargo, and the program of `--verify`; never a bare tool, network, `rm`, `sudo`, `curl` or `git push`. Listed as "allowed for this project", kept on `attempt_started` and `attempt_finished` as `project_allowed`. `--no-project-allow` or the `project_allow` setting turns it off; a refusal's suggestion is still never applied.
+- A refusal that decided nothing is a warning: a task whose attempt passed its check with a tool call refused is done, and its report and `locks show` say what was refused and the rule that would allow it. A failed attempt with a refusal still blocks, and one that ran out of turns with a refusal blocks naming both.
+
 ### Fixed
 
 - A resume after a `turns` stop starts with at least the turns of the attempt that ran out (`stops.resume_turns`, never above `escalate.MAX_TURNS_CEILING`), whether the suggested line, a person's `locks resume N` or the automatic resume: it was a fixed 120, less room than an attempt raised to 160 or 200 had. A stop whose attempt already ran at the ceiling no longer offers more turns: it offers `locks split N` and says why.

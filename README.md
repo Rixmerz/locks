@@ -691,8 +691,14 @@ else a worker needs to run, grant with `--allow "Bash(npm run build:*)"` — or 
 it for every task in the repository with `locks allow "Bash(npm run build:*)"`
 (`--preset read|node|python` for the usual sets), or with `--keep` on the resume
 that grants it, so one approval per program is the last one. Workers run in Claude Code's
-auto mode, which lets safe commands through without a rule (Haiku workers
-bypass permissions; `locks config mode` changes either), and the project's
+auto mode on every model of the ladder (so a failure after a climb is never a change of
+permissions; `bypassPermissions` is never a default, only a choice made with `locks config mode`
+and announced in the run), which lets safe commands through without a rule. The commands the
+project's own files ask for (`pyproject.toml` or `requirements*.txt`, `package.json` and its
+scripts, `Makefile`, `go.mod`, `Cargo.toml`, the `--verify` program) are allowed to workers at
+launch, the same on every rung and listed in the run's output; `--no-project-allow` or the
+`project_allow` setting turns that off. A refusal on work that passed its check is a warning
+in the report, not a stop. The project's
 Node from `.nvmrc` / `engines.node` is first on their PATH. A project that
 declares none still gets the Node its installed dependencies need (a CLI's
 own `engines.node`) when the one on the PATH is too old: one nvm installed, of

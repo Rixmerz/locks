@@ -104,6 +104,7 @@ from locks.escalate import (
     Move,
     Skip,
     decide,
+    refusal_warning,
     review_reason,
     waited,
 )
@@ -173,6 +174,9 @@ class Options:
     livespec: bool | None = None
     #: Permission rules a person granted the workers, e.g. `Bash(npm run build)`.
     allow_tools: tuple[str, ...] = ()
+    #: The project's own rules (`grants.project_rules`) are not applied for this run (`--no-project-allow`);
+    #: otherwise the `project_allow` setting decides.
+    no_project_allow: bool = False
     #: None reads the `notes` setting (on by default): the project's notes in the
     #: brief, and what a passing worker learned filed into them.
     notes: bool | None = None
@@ -243,6 +247,7 @@ class Options:
         uncommitted work it was continuing."""
         values = {"verify": self.verify, "kind": self.kind,
                   "allow_approval": self.allow_approval, "allow_tools": list(self.allow_tools),
+                  "no_project_allow": self.no_project_allow,
                   "livespec": self.livespec, "no_isolate": not self.isolate, "role": self.role,
                   "step_role": self.step_role, "surfaces": list(self.surfaces),
                   "ledger": self.ledger, "add_dirs": list(self.add_dirs), "services": list(self.services),
@@ -394,6 +399,8 @@ class Report:
     #: A passing plan's parts and the contract they keep, for the workflow step that fans out over it.
     parts: tuple[dict, ...] = ()
     contract: str = ""
+    #: Things a pass carries that a person should read: a refusal that stopped nothing (`escalate.refusal_warning`).
+    warnings: list[str] = field(default_factory=list)
     #: Security problems the passing worker named (`alerts`), secrets masked.
     alerts: list[str] = field(default_factory=list)
     #: locks' check failed only as it does at the base (`Baseline.found`): what it found, else None.
@@ -501,6 +508,7 @@ class Report:
             lines.append("off the board: " + ", ".join(f"#{i}" for i in self.superseded)
                          + ", earlier copies of this task that had stopped")
         lines += [f"⚠ security: {alert}" for alert in self.alerts]
+        lines += [f"⚠ {warning}" for warning in self.warnings]
         if self.noted:
             lines.append("notes: " + "; ".join(
                 f"{'kept' if n['new'] else 'already known as'} #{n['id']} [{n['topic']}] {n['title']}"
@@ -832,10 +840,13 @@ def plan(text: str, repo_dir: Path, store: Store, options: Options, registry: Ma
                                f"{lag['sessions']}: the installed Claude Code's alias is older. Pin it with "
                                f"`{lag['command']}`, or update Claude Code")
     mode = grants.mode_for(start.model)
-    seen = _refused_here(store, repo.key(repo_dir), (*options.allow_tools, *grants.granted(repo.key(repo_dir))),
-                         mode)
+    applied = _project_allowed(options, repo_dir)
+    seen = _refused_here(store, repo.key(repo_dir),
+                         (*options.allow_tools, *grants.granted(repo.key(repo_dir)), *applied), mode)
     if mode != "auto":
-        neighbour_notes.append(f"workers on {start.model} run in {mode} mode")
+        neighbour_notes.append(grants.announce(mode) or f"workers run in {mode} mode on every rung")
+    if applied:
+        neighbour_notes.append("allowed for this project: " + ", ".join(applied))
     node = runtime.node_bin(repo_dir)
     if node is not None:
         neighbour_notes.append(f"workers run node {node.version} from {node.bin} ({node.source})")
@@ -1160,7 +1171,7 @@ def _race(launcher: Launcher, spec: launch.LaunchSpec, start: Cell, rung: Cell, 
         return None
     there = str(lane.path)
     second = dataclasses.replace(
-        spec, cell=rung, model_id=models.pinned(rung.model), permission_mode=grants.mode_for(rung.model),
+        spec, cell=rung, model_id=models.pinned(rung.model),
         launch_dir=lane.path, prompt=spec.prompt.replace(str(workspace.path), there),
         env={**spec.env, "LOCKS_WORKER_ATTEMPT": spec.env.get("LOCKS_WORKER_ATTEMPT", "") + "-race"},
         resume_session="", fork_session=False)
@@ -1528,7 +1539,15 @@ def run(
             if drift:
                 say(f"locks: #{task['id']} starts {drift}")
         workdir = workspace.path if workspace else repo_dir
-        context += how_to_run(workdir, (*options.allow_tools, *grants.granted(key)))
+        # One regime for the whole ladder: the mode of the start's model and the project's rules, read
+        # once here and used by every rung, so a failure after a climb is never a change of permissions.
+        run_mode = grants.mode_for(the_plan.start.model)
+        project_allowed = _project_allowed(options, workdir)
+        if project_allowed:
+            say(f"locks: #{task['id']} allowed for this project: {', '.join(project_allowed)}")
+        if announced := grants.announce(run_mode):
+            say(f"locks: #{task['id']} {announced}")
+        context += how_to_run(workdir, (*options.allow_tools, *grants.granted(key), *project_allowed))
         # The thread of the session that sent it, as the scribe kept it: the worker
         # does not start from the task's text alone.
         from_session, got = _session_context(task, text)
@@ -1886,7 +1905,7 @@ def run(
                 host_branch = None
             spec = launch.LaunchSpec(
                 model_id=models.pinned(cell.model),
-                permission_mode=grants.mode_for(cell.model),
+                permission_mode=run_mode,
                 prompt=prompt,
                 cell=cell,
                 launch_dir=launch_dir,
@@ -1903,7 +1922,7 @@ def run(
                 # tools of every MCP server locks itself hands this worker (a
                 # capability it was given and then refused is no capability), and
                 # reading the skill folders of its role.
-                allowed_tools=tuple(dict.fromkeys([*options.allow_tools, *grants.granted(key),
+                allowed_tools=tuple(dict.fromkeys([*options.allow_tools, *grants.granted(key), *project_allowed,
                                                    *(f"mcp__{name}" for name in selection.servers),
                                                    *(roles.read_rules(briefing) if briefing else ()),
                                                    *(f"Read(/{Path(d).resolve()}/**)" for d in selection.read_dirs)])),
@@ -1957,7 +1976,8 @@ def run(
                             **({"suspended_s": asleep} if (asleep := suspend.suspended()) is not None else {}),
                             **({"base": workspace.base, "links": list(workspace.links)} if workspace else {}),
                             **({"places": places} if places else {}),
-                            model=spec.model_id or cell.model,
+                            model=spec.model_id or cell.model, permission_mode=run_mode,
+                            **({"project_allowed": list(project_allowed)} if project_allowed else {}),
                             max_turns=turns, capabilities=list(selection.names),
                             since_start_s=round(time.monotonic() - clock, 2), brief_chars=len(spec.prompt),
                             **({"role": the_plan.role.name, "team": the_plan.team,
@@ -2256,6 +2276,7 @@ def run(
                             turns=result.turns, summary=result.summary[:500], denied=list(result.denied),
                             allow=list(result.allow), served_model=result.served_model,
                             permission_mode=result.permission_mode,
+                            **({"project_allowed": list(project_allowed)} if project_allowed else {}),
                             # Whether it went on in an earlier attempt's session; `fresh` says why one due did not.
                             continued=bool(spec.resume_session) and not result.fresh,
                             **({"fresh": result.fresh} if result.fresh else {}),
@@ -2324,6 +2345,9 @@ def run(
                 break
             if result.passed:
                 report.status, report.final_cell, report.summary = "done", cell.label, result.summary
+                if result.denied:
+                    # A refusal that changed nothing: the work passed its check, so it is said, not a stop.
+                    report.warnings.append(refusal_warning(result.denied, result.allow))
                 report.learned, report.parts, report.contract = result.learned, result.parts, result.contract
                 report.criteria = result.criteria
                 if result.constraints:
@@ -2510,6 +2534,7 @@ def run(
                         tip=_tip(workspace, report.branch), base=workspace.base if workspace else None,
                         commit=report.commit, checked=report.checked, isolated=report.isolated,
                         **({"in_place": report.in_place} if report.in_place else {}), alerts=report.alerts,
+                        **({"warnings": report.warnings} if report.warnings else {}),
                         **({"rebuilt": report.rebuilt} if report.rebuilt else {}),
                         **({"specs": drifted.data()} if drifted else {}),
                         changed=report.changed[:CHANGED_KEPT], changed_n=len(report.changed),
@@ -2985,6 +3010,14 @@ def _spans(repo_dir: Path, add_dirs: Sequence[str]) -> str | None:
 REFUSALS_WINDOW = 40
 #: The tasks a rule must have been refused in, within that window, before a plan names it.
 REFUSED_IN_TASKS = 2
+
+
+def _project_allowed(options: Options, where: Path) -> tuple[str, ...]:
+    """The rules the project's own files ask of its workers (`grants.project_rules`), unless the run
+    or the `project_allow` setting turned them off: applied at launch, never read from a refusal."""
+    if options.no_project_allow or not config.enabled("project_allow", os.environ):
+        return ()
+    return grants.project_rules(where, options.verify)
 
 
 def _refused_here(store: Store, key: str | None, granted: Sequence[str], mode: str) -> list[tuple[str, int]]:

@@ -163,13 +163,13 @@ def test_allow_keeps_rules_for_the_repository_and_config_mode_sets_modes(capsys,
 
     assert cli.main(["config", "mode"]) == 0
     out = capsys.readouterr().out
-    assert "haiku   bypassPermissions" in out and "sonnet  auto" in out
+    assert "haiku   auto" in out and "sonnet  auto" in out
     assert cli.main(["config", "mode", "haiku", "acceptEdits"]) == 0
     assert capsys.readouterr().out.strip() == "haiku   acceptEdits"
     assert cli.main(["config", "mode", "default", "dontAsk"]) == 0
     assert "opus    dontAsk" in capsys.readouterr().out
     assert cli.main(["config", "mode", "haiku", "reset"]) == 0
-    assert "bypassPermissions" in capsys.readouterr().out
+    assert "haiku   dontAsk" in capsys.readouterr().out
     assert cli.main(["config", "mode", "gpt"]) == 1
     assert cli.main(["config", "mode", "opus", "plan"]) == 1
 

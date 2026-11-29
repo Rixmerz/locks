@@ -219,6 +219,12 @@
       "description": "Unclear bugs are briefed a diagnosis protocol (reproduce, where it fails and where it does not, why until a cause that can be shown, then the fix) and plans a pre-mortem whose risks reach the checks of the work after them. Each is tried in turns against its absence in every repository and kept where it did no worse. Off: neither is briefed.",
       "default": true
     },
+    "project_allow": {
+      "type": "boolean",
+      "title": "Allow the project's own commands",
+      "description": "The commands a project's own files ask for (its tests, make, npm scripts, the check you pass with --verify) are allowed to workers at launch, the same on every rung of the ladder, and listed in the run's output. Never network, rm, sudo, curl or git push. Off: a refused command is only suggested as an --allow rule.",
+      "default": true
+    },
     "habit_review": {
       "type": "boolean",
       "title": "Review new habits with a worker",

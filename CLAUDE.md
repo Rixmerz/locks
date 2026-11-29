@@ -89,10 +89,10 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `bench/memory/` | the memory benchmark: real workers on a small pricing engine, judged by hidden tests, cold against briefed with a teacher's memory; what it measured is in its README (real money: run on purpose) |
 | `src/locks/notes.py` | what a project knows, by topic: notes, typed links between them, anchors to code that send them to review; filed by Haiku, recalled by topic, file and one link away; constraints, the rules a change must meet, briefed apart as requirements |
 | `src/locks/models.py` | what `--model` gets for an alias (the alias, or a person's pin), the model that served an attempt, and workers lagging the person's sessions |
-| `src/locks/grants.py` | what workers may do: the permission mode per model (auto; Haiku bypasses) and the rules a person keeps per repository with `locks allow` |
+| `src/locks/grants.py` | what workers may do: the permission mode per model (auto for every model, one regime for a whole ladder; `bypassPermissions` only by a person's choice, announced), the rules a person keeps per repository with `locks allow`, and `project_rules`: the rules a project's own manifests ask for, applied at launch |
 | `src/locks/runtime.py` | what a worker and the check run with: the Node a project declares (`.nvmrc`, `.node-version`, `engines.node`), or its installed dependencies need when it declares none, found among nvm's and put first on PATH; and the project's own Python package here first on PYTHONPATH when its `.venv` imports it from elsewhere (an editable install read from a worktree, `package_elsewhere`) |
 | `src/locks/preflight.py` | whether a task's check can start here, read before its first attempt: the programs it (and the scripts it names) starts on the PATH it runs with, the scripts and deno tasks it names, the Node the project declares, and a `.venv` importing the package from elsewhere (a warning); no model, fails open |
-| `src/locks/allow.py` | a refused call → the `--allow` rules that let it through, one per program; suggestions only, nothing is granted |
+| `src/locks/allow.py` | a refused call → the `--allow` rules that let it through, one per program; suggestions for a person to pass, never applied by locks |
 | `src/locks/stops.py` | why a task stopped, who made the call, and the command that continues it; one account on its `finished` event; light, the hooks and the UI read it |
 | `src/locks/orchestrator.py` | which session orchestrates a project (`.locks/orchestrator.json`): claimed by sending work, handed on by a relay, a clear in its place or going quiet, with the work the old one sent; stdlib |
 | `src/locks/project.py` | a project's `.locks/` folder: enrollment (only enrolled projects show in the UI) and `sessions.json`, the session names; stdlib, no git call |
@@ -813,18 +813,36 @@ yields the default kind, not a guess.
   session's skills and hooks are still that version's; the prompt hook says a newer install
   once per session and version. `locks ui` stops an older locks UI on its port, found by
   its command line, never another program.
-- locks suggests permission rules and never grants one: `allow.py` only
-  writes text a person passes with `--allow` or keeps with `locks allow` or
+- A refusal's rule is suggested, never applied: `allow.py` only writes text
+  a person passes with `--allow` or keeps with `locks allow` or
   `locks resume --keep` (stored in their locks home, never in a repository;
-  `--keep` is refused with `--unattended`). A rule for an absolute
+  `--keep` is refused with `--unattended`). What locks does apply, before
+  launch and on every rung alike, is what the project's own files ask for
+  (`grants.project_rules`: python, node and its scripts, make, go, cargo, the
+  `--verify` program; only `Bash(<program>:*)`, never network, `rm`, `sudo`,
+  `curl` or `git push`), listed in the run ("allowed for this project") and
+  kept on each attempt (`project_allowed`); `--no-project-allow` or the
+  `project_allow` setting turns it off. Why: a rule read from a manifest says
+  nothing a refusal's guess does not, and a person typing `--allow make` on
+  every run added nothing the Makefile did not already say. A rule for an absolute
   path has two slashes (`Read(//abs)`). Three things are allowed with the
   worker itself: the tools of the MCP servers locks hands it, reading the
-  skill folders of its role, and the permission mode its model runs in
-  (auto; Haiku bypasses), which a person changes with `locks config mode`.
+  skill folders of its role, and the permission mode of the run
+  (auto for every model: read once, from the model it starts on, and kept for every rung, so a
+  failure after a climb is never a change of permissions; a probe on Claude Code 2.1.332 showed
+  auto mode serves Haiku, so the old `bypassPermissions` for Haiku is gone). `bypassPermissions`
+  is never a default: only a person's choice (`locks config mode`, `LOCKS_MODE`), and the plan
+  and the run say it is in force.
 - Two corrections in a row on one model, each leaving the independent check's
   blockers, go to the next model, not the next effort.
-- A refused attempt blocks; it never climbs, whatever else it ended with,
-  unless the worker found the task wrong. One refused by locks' own worker guard (`escalate.WORKER_GUARD`:
+- A refusal that decided the outcome blocks; it never climbs, whatever else the
+  attempt ended with, unless the worker found the task wrong. One that decided
+  nothing is a warning: an attempt that passed its check with a tool call refused
+  is done, and the report and `locks show` say what was refused and the rule that
+  would allow it (`escalate.refusal_warning`). An attempt that failed with a
+  refusal blocks as before, and one that ran out of turns with a refusal blocks
+  naming both facts. Why: stopping finished work for a refusal that changed nothing
+  costs a person's time for no evidence. One refused by locks' own worker guard (`escalate.WORKER_GUARD`:
   the task asks a worker to start locks work) is a `decision`, its work kept. A refused write to a file in the
   worker's own directory that git shows changed anyway is no refusal: it
   stopped nothing.

@@ -1093,9 +1093,9 @@ def test_a_worker_gets_its_mode_the_repository_s_rules_and_the_tools_it_was_hand
     assert spec.allowed_tools[:3] == ("Bash(make:*)", "Bash(npm:*)", "mcp__browser")
     script = Script(ok())
     run("where is it", git_repo, store, registry={}, launcher=script, classifier=kind("explore"))
-    assert script.specs[0].permission_mode == "bypassPermissions"  # a haiku cell
+    assert script.specs[0].permission_mode == "auto"  # a haiku cell: one regime for the whole ladder
     dry = run("where is it", git_repo, store, Options(dry_run=True), registry={}, classifier=kind("explore"))
-    assert "workers on haiku run in bypassPermissions mode" in dry.plan.reasons
+    assert not any("mode" in r and "run in" in r for r in dry.plan.reasons)
 
 
 def test_a_refused_attempt_tells_how_to_keep_its_rules(git_repo, store):

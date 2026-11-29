@@ -59,8 +59,13 @@ code and holds back the lines that say it started. After launching one in
 the background, read its output for `task #N started` before telling the
 person it is running; a usage error there means nothing ran.
 
-Workers run in Claude Code's auto mode (Haiku workers bypass permissions):
-a classifier lets safe commands through, so most work needs no rules. What
+Workers run in Claude Code's auto mode, every model alike (a climb never
+changes the permission regime), and the commands the project's own files ask
+for (its tests, make, npm scripts, the `--verify` program) are allowed at
+launch and listed in the run's output ("allowed for this project"; off with
+`--no-project-allow` or the `project_allow` setting). A classifier lets safe
+commands through, so most work needs no more rules. A refusal on a task that
+passed its check is a warning, not a stop. What
 it still refuses is named in the report with the rule that lets it through.
 Keep rules for every task in this repository with `locks allow <rule>…` or a
 preset (`locks allow --preset node`), instead of passing `--allow` to each

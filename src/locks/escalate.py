@@ -31,6 +31,7 @@ opinion of its own output is not evidence about the output.
 """
 from __future__ import annotations
 
+import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -399,6 +400,19 @@ def _unmet_again(last: Attempt, before: Sequence[Attempt]) -> Attempt | None:
     return next((a for a in reversed(before) if a.not_met and set(last.not_met) <= set(a.not_met)), None)
 
 
+def refusal_warning(denied: Sequence[str], allow: Sequence[str] = ()) -> str:
+    """What a pass says of a refusal that decided nothing: the work passed its check, so the task is
+    done, and the person is told what was refused and the rule that would allow it."""
+    from locks import allow as allow_rules
+
+    rules = tuple(allow) or allow_rules.from_refusals(denied)
+    more = len(denied) - 3
+    refused = ", ".join(denied[:3]) + (f" and {more} more" if more > 0 else "")
+    how = (f"; to allow it next time: locks allow {' '.join(shlex.quote(r) for r in rules)}" if rules
+           else "; no rule can name it")
+    return f"the worker was refused {refused}, and the work passed its check anyway: the task is done{how}"
+
+
 def decide(
     ladder: Sequence[Cell],
     attempts: Sequence[Attempt],
@@ -459,12 +473,16 @@ def _decide(
         # run its tools is not shallow work, and more effort meets the same refusal.
         more = len(last.denied) - 3
         refused = (", ".join(last.denied[:3]) + (f" and {more} more" if more > 0 else "")) or "a tool call"
+        ran_out = failure is Failure.TURNS_EXHAUSTED
         grant = " ".join(f"--allow '{rule}'" for rule in last.allow)
         how = (f"allow it ({grant})" if grant else
                "no specific rule can be suggested for it (what it ran names no program a rule could allow): allow "
                "the program it needed with `--allow 'Bash(<program>:*)'`")
-        return Decision(Move.BLOCKED, reason=f"the worker was refused {refused}; {how}, then resume",
+        also = f" and it also ran out of its {last.max_turns} turns" if ran_out else ""
+        return Decision(Move.BLOCKED, reason=f"the worker was refused {refused}{also}; {how}, then resume",
                         because=(seen, f"refused: {', '.join(last.denied) or 'a tool call'}",
+                                 *(["it also ran out of turns: more turns meet the same refusal, so the rule comes "
+                                    "first"] if ran_out else []),
                                  "a refusal is a setting: a retry, or a stronger model, gets the same refusal",
                                  *([f"the rules that let it through, one per program: {', '.join(last.allow)}"]
                                    if last.allow else [])))

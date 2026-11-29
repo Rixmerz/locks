@@ -27,6 +27,10 @@ DEFAULTS: dict[str, Any] = {
     # the index and says so, and the index keeps building. Seconds; 0 never waits.
     "livespec_wait": 120,
     "predict": True,
+    # The rules a project's own manifests ask of its workers (`grants.project_rules`: its tests, its
+    # make, its scripts) are applied at launch, the same on every rung, and listed in the run's output.
+    # Off: what a refusal would have needed is only suggested, as before.
+    "project_allow": True,
     # Haiku decides whether a queued task can start beside the ones running in
     # its repository. Off: one task at a time per repository.
     "parallel": True,

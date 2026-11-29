@@ -403,6 +403,7 @@ def queued_options(task: dict, defaults: Options) -> Options:
         livespec=raw.get("livespec", defaults.livespec),
         use_model_classifier=defaults.use_model_classifier,
         allow_tools=tuple(raw.get("allow_tools") or defaults.allow_tools),
+        no_project_allow=bool(raw.get("no_project_allow")) or defaults.no_project_allow,
         isolate=defaults.isolate and not raw.get("no_isolate"),
         max_turns=int(raw["max_turns"]) if raw.get("max_turns") else defaults.max_turns,
         base=raw.get("base") or defaults.base,

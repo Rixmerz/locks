@@ -354,3 +354,19 @@ def test_the_failures_that_predate_the_work_are_counted_in_agreement():
     many = preexisting_line({"n": 3, "fixed": 1, "command": "t"})
     assert "its 1 failure here was there before this work" in one
     assert "its 3 failures here were all there before this work" in many
+
+
+def test_the_task_list_words_a_done_task_whose_check_still_fails_as_the_other_surfaces_do(git_repo, store, proof,
+                                                                                          capsys):
+    command = "echo 'FAIL legacy/old.test.js'; exit 1"
+    red = run("add the export button", git_repo, store, Options(verify=command), registry={},
+              launcher=Script(ok(), write="f.py"), classifier=kind("implement"))
+    green = run("add the import button", git_repo, store, Options(verify="true"), registry={},
+                launcher=Script(ok(), write="g.py"), classifier=kind("implement"))
+    assert red.check_state == "failing_at_base" and not green.check_state
+    assert cli.main(["tasks", "--repo", str(git_repo)]) == 0
+    rows = {int(ln.split()[0].lstrip("#")): ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("#")}
+    assert "done, check still failing as at the base" in rows[red.task_id]
+    assert "done, check still failing" not in rows[green.task_id] and " done " in rows[green.task_id]
+    # the columns after the status line up whatever its width
+    assert rows[red.task_id].index("implement") == rows[green.task_id].index("implement")

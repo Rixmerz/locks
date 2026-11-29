@@ -1393,7 +1393,8 @@ def _status_cell(store: Store, task: dict) -> str:
     late independent check is out or has failed, never reads as plain "done"."""
     if task["status"] != "done":
         return str(task["status"])
-    word = "done"
+    shown = (store.final_event(task["id"]) or {}).get("data") or {}
+    word = stops.status_word("done", str(shown.get("check_state") or ""))
     marked = late.mark("done", late.read(store, task["id"]))
     return word if marked == "done" else (marked if word == "done" else f"{word}; {marked.split(', ', 1)[1]}")
 

@@ -60,7 +60,6 @@ from locks import (
     project,
     racing,
     repo,
-    resident,
     revisions,
     roles,
     runtime,
@@ -142,6 +141,11 @@ KEEPS_WORK = frozenset({"done", "blocked", "needs_approval"})
 #: How many finished tasks of a kind it takes before history moves the start.
 MIN_REPO_SAMPLES = 3
 MIN_GLOBAL_SAMPLES = 5
+#: What a reading task is told of the one state it reads (`base`: the commit its tree is at).
+READING_STATE = ("You read the project as it is at commit {base}. Branches named `locks/task-*` hold other tasks' "
+                 "unmerged work, not the project's state: do not read them, and do not report what is on them as "
+                 "what the code does.")
+
 #: How many recent tasks of a kind here that outgrew their turns raise where the next one's start,
 #: and how many recent tasks are looked at.
 MIN_TURN_SAMPLES, TURN_HISTORY = 2, 10
@@ -405,6 +409,8 @@ class Report:
     alerts: list[str] = field(default_factory=list)
     #: locks' check failed only as it does at the base (`Baseline.found`): what it found, else None.
     preexisting: dict[str, Any] | None = None
+    #: The store's number of the run's first attempt: a resume's attempts go on from the task's last, not from 1.
+    first_attempt: int = 1
     #: Why the passing worker never ran its own check (out of turns, refused), when locks' passed in its place.
     unchecked: str = ""
 
@@ -450,7 +456,8 @@ class Report:
             lines.append(f"capabilities {', '.join(self.plan.capabilities)}")
         for i, (cell, move) in enumerate(zip(self.cells, [*self.moves, ""], strict=False), 1):
             model = self.served[i - 1] if i <= len(self.served) and self.served[i - 1] else ""
-            lines.append(f"attempt {i} {cell}" + (f" [{model}]" if model else "") + (f" → {move}" if move else ""))
+            lines.append(f"attempt {i + self.first_attempt - 1} {cell}" + (f" [{model}]" if model else "")
+                         + (f" → {move}" if move else ""))
             if i <= len(self.decisions):
                 d = self.decisions[i - 1]
                 lines += [f"    · {line}" for line in d.because[1:]]
@@ -1493,7 +1500,7 @@ def run(
         context = list(the_plan.context)
         # A reading step of a workflow reads the work of the steps before it: it gets
         # their commit too, in a worktree its tools cannot write to.
-        if options.isolate and (writes or options.base) and repo.toplevel(repo_dir) is not None:
+        if options.isolate and repo.toplevel(repo_dir) is not None:
             try:
                 # A task that never ran owns no branch yet: one of its name is another's.
                 never_ran = (len(store.events_of(task["id"], "planned")) <= 1 and not store.attempts(task["id"])
@@ -1559,6 +1566,11 @@ def run(
             context += handed_reads.pop("_text")
         handed_reads.pop("_text", None)
         launch_dir = options.launch_dir.resolve() if options.launch_dir else workdir
+        if (not writes or declared_read_only) and repo.toplevel(repo_dir) is not None \
+                and (seen_at := workspace.base if workspace else _head(repo_dir)):
+            # A reading task answers for one state of the code: said, since the branches of other tasks sit in
+            # the same repository and a worker that lists them reads their unmerged work as the project's.
+            context.append(READING_STATE.format(base=seen_at[:12]))
 
         # Strict, as the prompt hook: a task's text shares a word or two with
         # nearly every task in its repository, and a loose match puts unrelated
@@ -1576,7 +1588,8 @@ def run(
         role_name = the_plan.role.name if the_plan.role is not None else None
         primed: dict[str, Any] = {}
         if config.enabled("primer", os.environ):
-            lines = cells.primer(store, key, role=role_name, areas=reach)
+            lines = cells.primer(store, key, role=role_name, areas=reach, repo_dir=repo_dir,
+                                 base=workspace.base if workspace else options.base or _head(repo_dir))
             if lines:
                 arm, why = cells.primer_arm(store, key, task["id"], cells.nature_of(the_plan.kind))
                 primed = {"primer_arm": arm, "primer_lines": len(lines), "primer_why": why,
@@ -1636,26 +1649,6 @@ def run(
             say(f"locks: #{task['id']} " + (f"forks step {trunk.get('step')!r}'s session (#{trunk.get('task')}) "
                                              f"on its first try: {trunked['trunk_why']}" if forking is not None
                                              else trunked["trunk_why"]))
-        # A task outside a workflow run whose role's last worker here passed a moment ago starts as a
-        # fork of that worker's session (`locks.resident`): forked or fresh by its trial, kept either way.
-        if forking is None and not options.trunk and not options.host_fork and resident.enabled() \
-                and workspace is not None \
-                and not resumed and not store.attempts(task["id"]) and not task.get("workflow_run") \
-                and the_plan.race is None and the_plan.role is not None and role_name not in roles.INTERNAL:
-            prior = resident.source(store, key, role_name, task["id"], the_plan.start.model)
-            if prior is not None:
-                held_tokens = trunks.context_tokens(prior["session"])
-                if held_tokens is not None and held_tokens > trunks.MAX_TOKENS:
-                    trunked = {resident.WHY: f"starts fresh, not as a fork of #{prior['task']}: its context held "
-                                             f"{held_tokens} tokens, over {trunks.MAX_TOKENS}"}
-                else:
-                    arm, arm_why = resident.arm(store, key, task["id"])
-                    trunked = {resident.KEY: arm, resident.WHY: arm_why, "resident_task": prior["task"]}
-                    if arm == "fork":
-                        forking = dict(prior)
-                say(f"locks: #{task['id']} " + (f"forks the session of #{prior['task']}, the last {role_name} worker "
-                                                 f"here, on its first try: {trunked[resident.WHY]}"
-                                                 if forking is not None else trunked[resident.WHY]))
         # A task sent with `--fork-session` (`locks.host_fork`): its first try forks the session that sent
         # it, or starts fresh by the trial or because there is nothing to fork; said and kept either way.
         host_forking: dict[str, Any] | None = None
@@ -1785,6 +1778,10 @@ def run(
         if workspace is not None and resumed:
             resume, fresh = _dead_session(store, task["id"], cell)
             interrupted = bool(resume)
+        if workspace is not None and not resume and not fresh and store.attempts(task["id"]):
+            # Out of turns on its last attempt: more turns go on in that session, not a fresh read of it all. Its
+            # worktree is the same folder even when nothing was kept (no change, no branch), so its session is there.
+            resume, fresh = _turns_session(store, task["id"], cell)
         # The commit's subject: the last line a worker proposed for the change.
         # In the checkout itself, one run at a time: the work and its check share the
         # person's files. A run in a worktree has its own.
@@ -1852,8 +1849,10 @@ def run(
                         attempt=len(attempts), account=findings_mod.text(attempts[-1].blockers)[:2000])
                     report.status, report.summary = "blocked", report.stop.reason
                 else:
-                    report.stop = stops.Stop("attempts", f"{options.max_attempts} attempts without a pass",
-                                             attempt=len(attempts))
+                    why, kept = stops.attempts_reason(
+                        options.max_attempts, task["id"], [c.label for c in the_plan.ladder],
+                        [a.cell.label for a in [*history, *attempts]])
+                    report.stop = stops.Stop("attempts", why, attempt=len(attempts), extra=kept)
                     report.status, report.summary = "failed", report.stop.reason
                 break
             _check_cancel(store, task["id"])
@@ -1868,6 +1867,8 @@ def run(
             # Numbered as the store numbers it: a resumed task's attempts go on from its last, and
             # from one whose worker died too (`Store.next_attempt`), so its calls stay its own.
             nth = store.next_attempt(task["id"])
+            if not report.cells:
+                report.first_attempt = nth
             fork = bool(resume) and decision is not None and decision.move is Move.MORE_EFFORT
             # A later attempt also reads the notes anchored to the files the work changed so far, which
             # the first brief could not name (`notes.anchored_to`).
@@ -1947,11 +1948,8 @@ def run(
                 session_copy=host_branch["path"] if host_branch else "",
                 # A fork of the trunk is told it is a new worker, and its role: its system prompt is
                 # the trunk's record. Its brief follows.
-                resume_prompt=(resident.note(branch, capabilities=hints, workdir=workdir,
-                                             base=workspace.base if workspace else None)
-                               if branch and branch.get("resident")
-                               else trunks.note(branch, role=role_text, capabilities=hints, workdir=workdir,
-                                                base=workspace.base if workspace else None) if branch
+                resume_prompt=(trunks.note(branch, role=role_text, capabilities=hints, workdir=workdir,
+                                           base=workspace.base if workspace else None) if branch
                                else host_fork.note(role=role_text, capabilities=hints, workdir=workdir)
                                if host_branch
                                else launch.DEEPER_PROMPT if fork
@@ -1961,7 +1959,7 @@ def run(
                                else launch.CONTINUE_PROMPT),
                 resume_note=prompt if branch or host_branch
                 else "\n\n".join(resumed_with) if interrupted and decision is None
-                else continuation_note([*history, *attempts][-1]) if resume else "",
+                else continuation_note([*history, *attempts][-1]) if resume and (history or attempts) else "",
             )
             store.update_task(task["id"], current_cell=cell.label)
             say(f"locks: #{task['id']} attempt {nth} at {cell.label}")
@@ -1984,9 +1982,7 @@ def run(
                                 "skills": list(briefing.skills)} if briefing else {}),
                             **({"resumed": resume} if resume else {}), **({"fresh": fresh} if fresh else {}),
                             **({"after_death": True} if resume and interrupted and decision is None else {}),
-                            **({"forked_from": branch.get("task"), "forked_session": branch.get("session")}
-                               if branch and branch.get("resident") else
-                               {"forked_trunk": {k: branch.get(k) for k in ("task", "step", "session")}}
+                            **({"forked_trunk": {k: branch.get(k) for k in ("task", "step", "session")}}
                                if branch else {}),
                             **({"forked_host": host_branch["session"]} if host_branch else {}))
             if resume and interrupted and decision is None:
@@ -2383,7 +2379,8 @@ def run(
                               several=_several(the_plan, options, task, attempts),
                               skips=_skips(store, key, the_plan.kind),
                               earlier=[dataclasses.replace(a, not_met=a.not_met or launch.unmet_ids(a.summary))
-                                       for a in history])
+                                       for a in history],
+                              turns_floor=turns_for(the_plan.kind))
             resume, fresh = _continues(decision, session)
             store.set_move(task["id"], seq, decision.move.value, decision.reason)
             to = decision.cell.label if decision.cell and decision.continues else None
@@ -2413,7 +2410,9 @@ def run(
                     account=clip(findings_mod.text(attempt.blockers) if decision.move is Move.REVIEW
                                  else result.summary, 2000),
                     extra=({"checked": report.checked} if decision.move is Move.DECIDE
-                           else _limit_extra(store, attempt) if _cause(decision, attempt) == "limit" else {})
+                           else _limit_extra(store, attempt) if _cause(decision, attempt) == "limit"
+                           else stops.turns_extra(attempt.max_turns, turns_for(the_plan.kind))
+                           if _cause(decision, attempt) == "turns" else {})
                     | ({"widen": widen} if _cause(decision, attempt) in ("spec", "decision")
                        and (widen := list(dict.fromkeys([
                            *(p for p in outside_tests if _existing(workdir, p)),
@@ -2955,6 +2954,32 @@ def _dead_session(store: Store, task_id: int, cell: Cell,
         session, found = None, None
     if not session or found is None:
         return "", f"attempt {seq}'s worker died and left no session to go on in"
+    return session, ""
+
+
+def _turns_session(store: Store, task_id: int, cell: Cell,
+                   env: Mapping[str, str] | None = None) -> tuple[str, str]:
+    """The session a resume of a task whose last attempt ran out of turns goes on in, and why not when one was
+    due: the attempt's worker holds its brief and what it read, and more turns on the same cell are a
+    continuation (`_continues`), whoever asks for them. Only the same cell on the same model, its session kept
+    and its transcript still there; ("", "") for a task that did not stop on turns."""
+    from locks import usage
+
+    rows = store.attempts(task_id)
+    last = rows[-1] if rows else None
+    if last is None or last.get("failure") != Failure.TURNS_EXHAUSTED.value:
+        return "", ""
+    seq, session = last["seq"], str(last.get("session_id") or "")
+    if last.get("cell") != cell.label:
+        return "", f"attempt {seq} ran at {last.get('cell')}, this one runs at {cell.label}"
+    if not session:
+        return "", f"attempt {seq} kept no session to continue"
+    try:
+        found = usage.transcript_of(session, env)
+    except Exception:  # reading it never fails a run: it starts fresh
+        found = None
+    if found is None:
+        return "", f"attempt {seq}'s session {session} is no longer on this machine"
     return session, ""
 
 

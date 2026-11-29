@@ -912,3 +912,16 @@ def test_no_prompt_points_at_output_that_is_not_there(tmp_path):
     with_output = told(resume_prompt=launch.DEEPER_PROMPT, resume_note="FAILED tests/x.py::t")
     assert "is below" in with_output and "FAILED tests/x.py::t" in with_output
     assert "(its output is above)" not in launch.RESULT_INSTRUCTIONS
+
+
+def test_a_turn_stop_says_what_the_cli_counted_beside_what_it_allows(tmp_path):
+    """Measured on the real CLI: `--max-turns 4` ended with `num_turns` 5, `--max-turns 2` with 3,
+    `--max-turns 1` with 2. The summary never says "all N" for a count that is not N."""
+    for allowed, counted in ((4, 5), (2, 3), (1, 2)):
+        out = parse(proc(envelope("", subtype="error_max_turns", is_error=True, num_turns=counted)),
+                    spec(tmp_path, max_turns=allowed))
+        assert out.failure is Failure.TURNS_EXHAUSTED and out.turns == counted
+        assert f"counted {counted} against the {allowed} it allows" in out.summary
+        assert "used all" not in out.summary
+    same = parse(proc(envelope("", subtype="error_max_turns", is_error=True, num_turns=7)), spec(tmp_path, max_turns=7))
+    assert same.summary == "used all 7 turns without a verdict"

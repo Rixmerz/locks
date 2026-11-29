@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from locks import arms as arms_mod
@@ -255,14 +256,47 @@ def record_orientation(store: Store, task_id: int, lines: Sequence[str], *, role
     return kept
 
 
-def primer(store: Store, repo: str | None, *, role: str | None, areas: Sequence[str]) -> list[str]:
+def holds(store: Store, repo_dir: Path | None, base: str | None, task_id: int,
+          known: dict[tuple[int, str], bool] | None = None) -> bool:
+    """Whether what a task said about the code is true on `base`: the task's work is part of `base`'s history
+    (its kept branch's tip, as its ending recorded it or as the branch stands now), or it kept no work at all
+    (a reading task describes the code it read, never a change of its own). A task whose branch waits to be
+    merged described a tree `base` does not have. Git unable to say counts as it holding: nothing to compare."""
+    from locks import notes, repo
+
+    top = repo.toplevel(repo_dir) if repo_dir is not None else None
+    if top is None or not base:
+        return True
+    ended = store.last_event(task_id, "finished")
+    tip = ((ended or {}).get("data") or {}).get("tip")
+    if not tip:
+        found = notes._git(top, "rev-parse", "--verify", "--quiet", f"refs/heads/locks/task-{task_id}")
+        tip = found.stdout.strip() if found.returncode == 0 else None
+    if not tip:
+        return True
+    key = (task_id, tip)
+    if known is not None and key in known:
+        return known[key]
+    # 1: not an ancestor; anything else (128: unknown commit) says nothing.
+    answer = notes._git(top, "merge-base", "--is-ancestor", tip, base).returncode != 1
+    if known is not None:
+        known[key] = answer
+    return answer
+
+
+def primer(store: Store, repo: str | None, *, role: str | None, areas: Sequence[str],
+           repo_dir: Path | None = None, base: str | None = None) -> list[str]:
     """The lines a worker of `role` whose task reaches `areas` starts from: what the recent
     passing workers of its cell (same role, or an area in common) had to find, newest
-    first, each once."""
+    first, each once. With the checkout and the `base` the worker starts from, only what holds there: a
+    line a task found on a branch not yet merged into `base` describes a tree the worker does not have."""
     if repo is None:
         return []
     out: dict[str, str] = {}
+    known: dict[tuple[int, str], bool] = {}
     for found in store.orientations(repo, limit=PRIMER_FROM):
+        if base and found.get("task") is not None and not holds(store, repo_dir, base, int(found["task"]), known):
+            continue
         same_role = role is not None and found.get("role") == role
         if not same_role and not set(found.get("areas") or ()) & set(areas):
             continue

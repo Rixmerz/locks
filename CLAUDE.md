@@ -49,7 +49,7 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `docs/images/`, `scripts/demo.py` | the README's screenshots of `locks ui`, taken on demo data with generic project names: `scripts/demo.py DIR --shots` writes it with locks' own commands and the scenarios' fake `claude` (no money), spreads times and costs to a real worker's size, and takes them with Playwright |
 | `src/locks/roles/`, `src/locks/skills/` | the bundled team and the skills it carries; every vendored skill keeps its license, and `skills/README.md` credits it and lists what locks changed |
 | `src/locks/adapters/` | neighbours the core *adopts*: read their data, brief, route and assess with it. `livespec.py` is the first; `engram.py` reads the team's engram memory over its server and writes to it only opt-in |
-| `src/locks/config.py` | locks' settings (`livespec`, `parallel`, `autowork`, `names`, `notes`, `scribe`, `prune`, `plugins`, `verifier`, `trust`, `probation`, `evidence`, `race`, `route`, `primer`, `trunk`, `host_fork`, `overlap`, `resident`, `late_verifier`, `ui_check`, `lean_plugins`, `board`, `specs`, `tracer`, `habit_review`, `habit_auto`, `role_trials`, `note_trials`, `recall_fusion`, `methods`, `dossier_trial`, `read_handoff`, `predict`, `critique`, `engram`, `engram_write`, `delegate`, `trace`, `notes_fork`, all on/off; `compact`, a word; `max_parallel`, `auto` or a number; `livespec_wait`, seconds, 0 never waits), copied from plugin options by SessionStart |
+| `src/locks/config.py` | locks' settings (`livespec`, `parallel`, `autowork`, `names`, `notes`, `scribe`, `prune`, `plugins`, `verifier`, `trust`, `probation`, `evidence`, `race`, `route`, `primer`, `trunk`, `host_fork`, `overlap`, `late_verifier`, `ui_check`, `lean_plugins`, `board`, `specs`, `tracer`, `habit_review`, `habit_auto`, `role_trials`, `note_trials`, `recall_fusion`, `methods`, `dossier_trial`, `read_handoff`, `predict`, `critique`, `engram`, `engram_write`, `delegate`, `trace`, `notes_fork`, all on/off; `compact`, a word; `max_parallel`, `auto` or a number; `livespec_wait`, seconds, 0 never waits), copied from plugin options by SessionStart |
 | `src/locks/ci.py` | what a repository's own checks run, read from its files: the scripts a command names (package.json, deno.json), whether its tests drive a headless browser, and its CI's jobs (`.github/workflows/*.yml`, a line reader, no YAML dependency) with the services and env each sets, and the jobs a person quieted per repository |
 | `src/locks/orchestrate.py` | the loop: plan, attempt, verify, move, remember |
 | `src/locks/trace.py` | the opt-in observability trace (`trace`, off by default): every hook event, tool call (input and output, secrets masked) and locks event of a session, tagged (`hook:`, `tool:`, `inject:`, `locks:`), each record with the release that wrote it, and what the hooks did to the session beyond injecting (`ACTIONS`: its launch, a hook skipped as a program's, the orchestrator role, a relay, notes filed from it, a dispatcher revived), in the locks home's `traces/<session>.jsonl`, the transcript copied beside it at each Stop; `locks trace` reads it, `skills/insight/` audits with it; stdlib, never fails what it watches |
@@ -108,7 +108,6 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `src/locks/loops.py` | goals that run in rounds (`locks loop`): a definition, a diary and a state per loop in the person's locks home, each round a workflow run, the metric measured by locks, stops on evidence, strategies tried in arms; `loop_cli.py` is `locks loop …` and the detached `loop-runner` |
 | `src/locks/host_fork.py` | a task sent with `--fork-session` (work that points back into the conversation): its first try forks the session that sent it in its own worktree (the host's transcript copied into the worktree's Claude Code project folder for the attempt and removed after, `place`), its role as its first message (`note`), then locks' check, verifier and escalation as any; fresh, and said, with no session, no worktree, no transcript, a context over `MAX_TOKENS` or another model; the trial `host_fork_arm`; no model |
 | `src/locks/trunks.py` | a workflow step whose first try forks the session of a reading step before it (`trunk`): what it forks, the note that marks the role it takes from there, and the trial (`fork` against `fresh`) that keeps forking only where it paid; no model |
-| `src/locks/resident.py` | resident workers: a task outside a workflow whose role's last worker here passed within `WITHIN_S` on the same model forks that session on its first try (`source`, `note`), tried fork against fresh per repository (`resident_arm`, judged as the trunk's); no model |
 | `src/locks/workflows.py` | saved chains of tasks: definitions in three scopes (project, user, bundled `workflow_templates/`), runs the engine advances when a step passes, each step on the commit the one before kept; a step that fans out over a plan's parts, one that joins their branches, a large change's review by area; the bundled templates (`feature`, `feature-parallel`, `bugfix`, `review-fix`, `dual-review`, `panel`, `tracer-slice`, `design-review`: four blind readings of a design document, one lens each, then a refuter, no fix; `drift`: one read-only step comparing a folder's documents with the code); steps that choose (`when`), ask the person (`ask`) or run another workflow (`workflow`); the graph as Mermaid (`render`); a change refused on a stale revision (`expect`); `workflow_cli.py` is `locks workflow …` |
 | `hooks/locks.tsx` | the mod (function hooks), a thin layer over `bin/locks`: model tools, waking the session on endings, a status line, `/locks` opens the web board; `hooks/locks-cli.ts` its engine-free helpers, `types/index.d.ts` its state contract, `hooks/locks.test.tsx` its tests |
 | `src/locks/services.py` | the servers a task needs up (`--service 'cmd@port'`): started in the task's directory, waited for, stopped with their process group when the run ends |
@@ -1422,7 +1421,9 @@ yields the default kind, not a guess.
   note is) is kept as an `oriented` event with its role and the areas of its
   change, and the next worker of that role, or of a task reaching one of those
   areas, gets the recent lines in its brief, as data, never instructions; the
-  verifier never does. Whether it earns its place is measured, never assumed:
+  verifier never does. A line is briefed only where it is true: one a task found on a branch not yet merged
+  into the base the new worker starts from is left out (`cells.holds`: the task's tip, as its ending kept it,
+  an ancestor of the base; a task that kept no work, a reading one, always holds). Whether it earns its place is measured, never assumed:
   a repository's briefs alternate with and without it until each arm has
   `cells.PRIMER_TRIAL` first tries, then it stays only where its workers reached
   their first change in fewer calls and passed their first tries no worse than
@@ -1724,16 +1725,25 @@ yields the default kind, not a guess.
   than `MARGIN` below and reached their first change in fewer calls or finished sooner
   (`trunks.arm`, the `briefed` event's `trunk_arm`, `locks stats`); the `trunk` setting
   turns it off, and tests run with `LOCKS_TRUNK=off`.
-- A task outside a workflow run may start as a fork of the last passing worker of its role in its repository
-  (`locks.resident`, the `resident` setting): passed within `resident.WITHIN_S`, its session kept, on the planned
-  start's model (`trunks.same_model`), its context under `trunks.MAX_TOKENS`, and only its first try, in a
-  worktree, never a resume, a race, a trunk step, an internal role or the verifier. The fork is told by its first
-  message that it is a new worker on a new task, where its directory is and its tools (`resident.note`), its
-  brief after; a session the CLI cannot find from the new worktree starts fresh and says why (`launch.run`'s
-  fallback). Tried fork against fresh per repository (`briefed.resident_arm`, `resident_why`, judged and pooled
-  as the trunk's trial), its first attempt's `attempt_started` keeps `forked_from`, and `locks stats` shows the
-  arms. Tests run with `LOCKS_RESIDENT=off`. `LOCKS_TRUNK_ARM=fork|fresh` forces the arm for one
-  process (a benchmark's), and a forced step is left out of the trial.
+- A worker's session is only ever one of its own task's (an earlier attempt, kept for a resume or a raise), the
+  orchestrating session's when `--fork-session` is given (`locks.host_fork`), or a workflow step's trunk: never
+  another task's. The resident reuse of the last worker of a role (v1.0) is removed, since two unrelated tasks
+  shared a context and the later one inherited the earlier's beliefs about files that were never its own.
+  `LOCKS_TRUNK_ARM=fork|fresh` forces the arm for one process (a benchmark's), and a forced step is left out of the trial.
+- A reading task (`READ_ONLY_KINDS`) reads one state: the base commit, in a worktree of its own (removed with its
+  branch when it ends), never the checkout, where other tasks' `locks/task-*` branches may be out. Its brief says
+  the commit it reads and that those branches are unmerged work, not the project's state (`READING_STATE`); with
+  `--no-isolate` it runs in the checkout and is told the same.
+- A `locks resume` after a `turns` stop goes on in the last attempt's session when it kept one on the same cell
+  and its transcript is there (`orchestrate._turns_session`: `continued: true`); else the attempt says why it
+  starts fresh. Attempts are numbered as the store numbers them (`Report.first_attempt`).
+- A stop on the attempts ceiling names the rungs of its ladder never tried and the resume that tries them
+  (`stops.attempts_reason`, `--start <rung>`).
+- The turns a resume suggests and takes are the next step of the raise (double what ran out) from what the stop kept, never below the kind's
+  default (`stops.resume_turns`). A stop whose last attempt ran below the kind's default turns was cut by the cap
+  it was given (`stops.turns_extra`, `capped`): it says so and advises no split; `locks split` is for work that
+  ran out at the ceiling or as several pieces. The CLI counts the turn that hits `--max-turns` as one more
+  (`--max-turns 4` ends at `num_turns` 5), so a summary names what it counted beside what it allows.
 - A worker's answer is refused for its form only by what its result contract
   told it (`launch.RESULT_INSTRUCTIONS`, `PARTS_INSTRUCTIONS`): a check the
   worker was never told of is a lost attempt, never a shape. Length is no form:

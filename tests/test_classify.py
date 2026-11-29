@@ -206,3 +206,34 @@ def test_a_change_that_opens_with_where_it_goes_is_the_change_not_its_tests():
     from locks.classify import opens_with_change
 
     assert opens_with_change("In src/locks/arms.py add a function describe")
+
+
+@pytest.mark.parametrize("text", [
+    "Change total() in src/calc.py to ignore refunds. Add a regression test.",
+    "change total() so it skips refunds and add a regression test",
+    "fix the rounding in price() and add a test",
+    "Arregla el redondeo en precio() y agrega su test",
+    "Cambia total() para ignorar reembolsos y agrega un test de regresion",
+])
+def test_a_fix_that_asks_for_its_test_is_the_fix_never_the_test_kind(text):
+    got = classify(text, use_model=False)
+    assert got.kind not in ("test", *("chat", "explore")) and got.kind == "implement", (text, got)
+    assert (found := by_rules(text)) is None or found.kind != "test"
+
+
+@pytest.mark.parametrize("text", [
+    "write tests for the parser in src/parse.py",
+    "add tests covering the refund path",
+    "Escribe pruebas para el modulo de pagos",
+])
+def test_a_request_for_tests_stays_the_test_kind(text):
+    assert by_rules(text).kind == "test"
+
+
+def test_a_change_verb_that_changes_nothing_is_no_order_to_change():
+    from locks.classify import opens_with_change
+
+    assert not opens_with_change("Change nothing.")
+    got = classify("Read-only audit: list the call sites of the importer. Change nothing.", use_model=False)
+    assert got.kind.startswith("review"), got
+    assert opens_with_change("Change total() to skip refunds")

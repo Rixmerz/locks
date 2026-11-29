@@ -8,6 +8,7 @@ import pytest
 from locks import arms, cells, hooks
 from locks.store import Store
 
+from .conftest import git
 from .test_hooks import prompt
 
 
@@ -230,6 +231,12 @@ def test_a_run_leaves_its_orientation_and_the_next_run_s_brief_follows_its_arm(g
     assert store.last_event(report.task_id, "oriented")["data"]["lines"] == [
         "the export lives in src/export.py; run pytest -q tests"]
     assert "primer_arm" not in store.last_event(report.task_id, "briefed")["data"]  # nothing to prime with yet
+    # What it found was found on a branch nobody merged: the next brief does not say it.
+    unmerged = Script(ok(), write="unmerged.py")
+    held = run("add the unmerged", git_repo, store, registry={}, launcher=unmerged, classifier=kind("implement"))
+    assert "primer_arm" not in store.last_event(held.task_id, "briefed")["data"]
+    assert "src/export.py" not in unmerged.specs[0].prompt
+    git(git_repo, "merge", "-q", "--no-ff", report.branch, "-m", "merge the export")
     seen = {}
     # The arm is the task's hash until the arms drift two apart (`arms.side`): a few runs see both.
     for _ in range(2 + arms.BALANCE):

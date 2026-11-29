@@ -171,15 +171,28 @@ def test_a_wrong_approach_resets_the_worktree_and_changes_model(git_repo, store)
     assert seen[1] == ["app.py"]  # the second model started from the base commit
 
 
-def test_read_only_work_gets_no_edit_tools_and_no_worktree(git_repo, store):
+def test_read_only_work_gets_no_edit_tools_and_reads_the_base_in_a_worktree_of_its_own(git_repo, store):
     script = Script(ok("found it"))
     report = run("where is the router defined", git_repo, store, registry={}, launcher=script,
                  classifier=kind("explore"))
     spec = script.specs[0]
     assert spec.disallowed_tools == WRITE_TOOLS
-    assert spec.launch_dir == git_repo.resolve()
-    assert "read-only" in spec.prompt
+    # one state: the base commit, in a worktree, not the checkout where other tasks' branches may be out
+    assert spec.launch_dir != git_repo.resolve() and spec.launch_dir.name == f"task-{report.task_id}"
+    assert "read-only" in spec.prompt and f"commit {git(git_repo, 'rev-parse', 'HEAD')[:12]}" in spec.prompt
+    assert "`locks/task-*` hold other tasks' unmerged work" in spec.prompt
     assert report.branch is None and report.final_cell == "haiku/medium"
+    assert not spec.launch_dir.exists() and git(git_repo, "branch", "--list", "locks/*") == ""
+
+
+def test_read_only_work_in_the_checkout_is_told_which_state_it_reads(git_repo, store):
+    script = Script(ok("found it"))
+    run("where is the router defined", git_repo, store, Options(isolate=False), registry={}, launcher=script,
+        classifier=kind("explore"))
+    spec = script.specs[0]
+    assert spec.launch_dir == git_repo.resolve()
+    assert f"commit {git(git_repo, 'rev-parse', 'HEAD')[:12]}" in spec.prompt
+    assert "unmerged work, not the project's state" in spec.prompt
 
 
 def test_a_capability_joins_the_work_that_touches_its_files(git_repo, store, monkeypatch, on_path):
@@ -1076,7 +1089,7 @@ def test_work_that_outgrew_its_turns_is_kept_for_the_resume(git_repo, store):
     assert report.status == "replan" and report.stop.cause == "turns"
     assert report.branch == f"locks/task-{report.task_id}"
     assert "half.py" in git(git_repo, "show", "--name-only", report.branch)
-    assert f"locks resume {report.task_id} --max-turns 160" in report.text()
+    assert f"locks resume {report.task_id} --max-turns 200" in report.text()
 
 
 def test_a_worker_gets_its_mode_the_repository_s_rules_and_the_tools_it_was_handed(git_repo, store, tmp_path):

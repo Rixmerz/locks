@@ -353,7 +353,7 @@ def instructions(spec: LaunchSpec) -> str:
     """The result contract a worker is given, with the judging note for a step that judges,
     what a plan a workflow fans out over must add, and where a reading worker's answer goes. A session
     continued (`--resume`, forked or not) holds the contract from its first turn (a fork of a trunk's
-    or a resident's does too: every worker's first message ends in the same text), so it gets a reminder
+    does too: every worker's first message ends in the same text), so it gets a reminder
     of it; the notes that vary by step stay whole, since a fork may come from a step that lacked them. A
     copy of the orchestrating session placed for a fork (`session_copy`) never had any, and gets the text."""
     extras = ("\n\n" + JUDGING_INSTRUCTIONS if spec.judging else "") + (
@@ -910,6 +910,16 @@ def _keep_worker_transcript(result: WorkerResult, env: Mapping[str, str] | None 
         pass
 
 
+def turns_ran_out(allowed: int, counted: int) -> str:
+    """How a summary says an attempt ran out of turns. The CLI counts the turn that hits `--max-turns`
+    as one more (`--max-turns 4` ends at `num_turns` 5: measured), so what it counted and what it
+    allows are said side by side, never "all of them" for a count that is not the allowance."""
+    if not counted or counted == allowed:
+        return f"used all {allowed} turns without a verdict"
+    return (f"ran out of turns without a verdict: the CLI counted {counted} against the {allowed} it allows "
+            "(the turn that hits the cap is counted too)")
+
+
 def counted_turns(result: WorkerResult, since: str, env: Mapping[str, str] | None = None) -> WorkerResult:
     """The attempt's turns as its worker's transcript counts them (each model call once, from
     `since`), when that is more than the CLI's `num_turns`: a session that compacted inside
@@ -974,8 +984,8 @@ def parse(
     subtype = str(envelope.get("subtype") or "")
     if "max_turns" in subtype:
         # The subtype decides, whatever `is_error` says: a session that ran out of turns is out of room.
-        return WorkerResult(False, Failure.TURNS_EXHAUSTED,
-                            f"used all {spec.max_turns} turns without a verdict", raw=text, **common)
+        return WorkerResult(False, Failure.TURNS_EXHAUSTED, turns_ran_out(spec.max_turns, common.get("turns", 0)),
+                            raw=text, **common)
     if envelope.get("is_error") and not _answered_anyway(envelope, text):
         # An API error (a usage limit, an overload) arrives as `is_error` with
         # subtype "success": the reason is in the result text, never the subtype.

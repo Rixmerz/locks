@@ -1310,21 +1310,8 @@ def run(
         while ready:
             # A try after the network dropped, or the load timed its tests out, is no
             # attempt at the work: it does not count toward the ceiling, and its own
-            # streak is bounded in `decide`.
-            if sum(not waited(a) for a in attempts) >= options.max_attempts:
-                if attempts and attempts[-1].blockers:
-                    # The work passed its own check; only the independent check's blockers stand.
-                    report.stop = stops.Stop(
-                        "review", review_reason(attempts[-1], f"the limit of {options.max_attempts} attempts"),
-                        attempt=len(attempts), account=findings_mod.text(attempts[-1].blockers)[:2000])
-                    report.status, report.summary = "blocked", report.stop.reason
-                else:
-                    why, kept = stops.attempts_reason(
-                        options.max_attempts, task["id"], [c.label for c in the_plan.ladder],
-                        [a.cell.label for a in [*history, *attempts]])
-                    report.stop = stops.Stop("attempts", why, attempt=len(attempts), extra=kept)
-                    report.status, report.summary = "failed", report.stop.reason
-                break
+            # streak is bounded in `decide`. The ceiling is met after an attempt's decision
+            # (below): a move it prevents is never recorded as taken.
             _check_cancel(store, task["id"])
             selection = _equip(_with_role(caps.select(
                 registry, the_plan.kind, failed_before=bool(attempts), workdir=workdir,
@@ -1798,7 +1785,7 @@ def run(
                               load=result.load, failing=result.failing, base_unknown=result.base_unknown,
                               shape=result.shape, limited=result.limited, retry_after_s=result.retry_after_s,
                               blockers=open_blockers, stands=(bool(stands) or widened) and result.failure in REPLAN,
-                              outside=outside_tests, not_met=result.not_met)
+                              outside=outside_tests, not_met=result.not_met, number=nth)
             attempts.append(attempt)
             if raced is not None and not raced_first:
                 # The start's try went on: the rung's, stopped or failed, is recorded after it.
@@ -1860,6 +1847,15 @@ def run(
                                        for a in history],
                               turns_floor=turns_for(the_plan.kind))
             resume, fresh = _continues(decision, session)
+            if decision.continues and not waited(attempt) \
+                    and sum(not waited(a) for a in attempts) >= options.max_attempts:
+                # The ceiling ends the run before the move could run: it was never taken, so no `moved`
+                # event, no move on the attempt and no line in the report claim it; the stop says what
+                # would have come next (`next_move`).
+                report.stop = _ceiling_stop(store, task["id"], options, the_plan, attempts, history, decision, seq)
+                report.status = {"review": "blocked", "turns": "replan"}.get(report.stop.cause, "failed")
+                report.summary = report.stop.reason
+                break
             store.set_move(task["id"], seq, decision.move.value, decision.reason)
             to = decision.cell.label if decision.cell and decision.continues else None
             report.moves.append(f"{decision.move.value}" + (f" to {to}" if to else "") + f": {decision.reason}")
@@ -2114,6 +2110,29 @@ def _blocked_cause(decision: Decision, attempt: Attempt) -> str:
     if attempt.network:
         return "network"
     return "load" if attempt.load else "environment"
+
+
+def _ceiling_stop(store: Store, task_id: int, options: Options, the_plan: Plan, attempts: Sequence[Attempt],
+                  history: Sequence[Attempt], decision: Decision, seq: int) -> stops.Stop:
+    """The stop of a run whose attempts ceiling was met while its last decision would have gone on. The
+    independent check's blockers when they are all that failed it (a `review` stop); a last attempt that ran
+    out of turns is a `turns` stop (the raise it called for never ran, and a resume goes on with the next
+    step of `stops.resume_turns`, never the starved cap); else the attempts, with the rungs not yet tried."""
+    last = attempts[-1]
+    would = {"next_move": decision.move.value, "would_be": decision.reason}
+    if last.blockers:
+        # The work passed its own check; only the independent check's blockers stand.
+        return stops.Stop("review", review_reason(last, f"the limit of {options.max_attempts} attempts"),
+                          attempt=seq, account=findings_mod.text(last.blockers)[:2000], extra=would)
+    if last.failure is Failure.TURNS_EXHAUSTED:
+        floor = turns_for(the_plan.kind)
+        return stops.Stop(
+            "turns", stops.ceiling_turns_reason(last.max_turns, decision.max_turns, options.max_attempts, floor),
+            attempt=seq, account=clip(last.summary, 2000), extra=stops.turns_extra(last.max_turns, floor) | would)
+    why, kept = stops.attempts_reason(
+        len(store.attempts(task_id)) - stops.lost_tries(store, task_id), task_id,
+        [c.label for c in the_plan.ladder], [a.cell.label for a in [*history, *attempts]], options.max_attempts)
+    return stops.Stop("attempts", why, attempt=seq, extra=kept | would)
 
 
 def _cause(decision: Decision, attempt: Attempt) -> str:

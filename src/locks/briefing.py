@@ -181,7 +181,8 @@ def brief(
     if attempts:
         lines = ["Previous attempts on this task — already tried, do not repeat:"]
         for i, a in enumerate(attempts, 1):
-            lines.append(f"  attempt {i} [{a.cell.label}, {a.failure or 'no verdict'}] {clip(a.summary, 300)}")
+            lines.append(f"  attempt {a.number or i} [{a.cell.label}, {a.failure or 'no verdict'}] "
+                         f"{clip(a.summary, 300)}")
             if a.denied:
                 lines.append(f"    refused: {', '.join(a.denied[:5])}")
         if failed := failed_output(attempts[-1]):

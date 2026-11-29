@@ -168,6 +168,9 @@ class Attempt:
     outside: tuple[str, ...] = ()
     #: The criteria ids it says are not met (`WorkerResult.not_met`).
     not_met: tuple[str, ...] = ()
+    #: The number the store gave it (`attempts.seq`), 0 when it has none yet: attempts are named by it
+    #: everywhere, so a resume's first attempt is never called "attempt 1" in its reasons.
+    number: int = 0
 
 
 @dataclass(frozen=True)
@@ -451,7 +454,8 @@ def _decide(
     if last.passed:
         raise ValueError("the last attempt passed; there is nothing to decide")
     failure = last.failure or Failure.INCONCLUSIVE
-    seen = f"attempt {len(attempts)} at {last.cell.label} ended {failure}: {MEANING[failure]}"
+    nth = last.number or len(earlier) + len(attempts)
+    seen = f"attempt {nth} at {last.cell.label} ended {failure}: {MEANING[failure]}"
 
     if failure in REPLAN and last.stands and not last.denied:
         # The worker did the work and its check passed, and it names a point the work

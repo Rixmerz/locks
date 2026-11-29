@@ -1762,9 +1762,16 @@ yields the default kind, not a guess.
   `--no-isolate` it runs in the checkout and is told the same.
 - A `locks resume` after a `turns` stop goes on in the last attempt's session when it kept one on the same cell
   and its transcript is there (`sessions._turns_session`: `continued: true`); else the attempt says why it
-  starts fresh. Attempts are numbered as the store numbers them (`Report.first_attempt`).
+  starts fresh. Attempts are numbered as the store numbers them everywhere, reasons included (`Report.first_attempt`,
+  `escalate.Attempt.number`).
 - A stop on the attempts ceiling names the rungs of its ladder never tried and the resume that tries them
-  (`stops.attempts_reason`, `--start <rung>`).
+  (`stops.attempts_reason`, `--start <rung>`), and counts the task's attempts, not only the run's ("1 attempt", "2
+  attempts without a pass"). The ceiling is met after an attempt's decision: a move it prevents is never recorded as
+  taken (no `moved` event, no move on the attempt, no line in the report); the stop keeps it as
+  `next_move`/`would_be` (`orchestrate._ceiling_stop`). When the last attempt ran out of turns the stop is a `turns`
+  stop (`stops.ceiling_turns_reason`: the raise never ran, and below the kind's default turns the caller's cap stopped
+  it), whose resume carries `--max-turns` from `resume_turns` and no `--start` climb, so a `--max-turns 1
+  --max-attempts 1` run never loops through the ladder.
 - The turns a resume suggests and takes are the next step of the raise (double what ran out) from what the stop kept, never below the kind's
   default (`stops.resume_turns`). A stop whose last attempt ran below the kind's default turns was cut by the cap
   it was given (`stops.turns_extra`, `capped`): it says so and advises no split; `locks split` is for work that

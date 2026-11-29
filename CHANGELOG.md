@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A task whose last attempt ran out of turns when the attempts ceiling ended the run is a `turns` stop, not an `attempts` one: the reason says the caller's cap stopped it when its turns were below the kind's default, and the suggested resume carries `--max-turns` (the resume-turns rule) with no `--start` climb. A plain `locks resume` after it takes more turns and continues the session when one was kept, instead of reusing the starved `max_turns`.
+- Attempts are numbered by the store's number in every reason ("attempt 2 at ...", never the run's own count), "N attempts without a pass" counts the task's attempts ("1 attempt"), and a move the attempts ceiling prevents is no longer recorded as taken (no `moved` event, no "→ more_turns" in the report); the stop keeps it as `next_move`.
+
 ### Added
 
 - What a check proved is said (`check_proof`, on by default): a passing check is also run at the task's base (kept per repository, base and command for a day), and the verdict, report, ending, `locks show` and `locks stats` say `fixed` (failed at the base, passes now), `green` (passed before and after: no regression, no proof the change works) or `failing_at_base`. A check that still fails as it did at the base is no longer printed as a pass: the verdict line says the check FAILS and those failures predate the work (`passed` is false and `stood` true on the card; the task still ends `done`).

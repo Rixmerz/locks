@@ -548,7 +548,8 @@ def cmd_resume(args: argparse.Namespace) -> int:
                            _failure_of(a["failure"]), a["summary"] or "", tuple(denied.get(a["seq"], ())),
                            allow=tuple(granted.get(a["seq"], ())),
                            changed=tuple(json.loads(a["changed_paths"] or "[]")),
-                           evidence=(a["evidence"] or "")[-1500:], check_tail=tails.get(a["seq"], ""))
+                           evidence=(a["evidence"] or "")[-1500:], check_tail=tails.get(a["seq"], ""),
+                           number=int(a["seq"]))
                    for a in attempts]
         # A task the independent check stopped resumes with what it found: its first
         # check says for each whether it is fixed, instead of starting blind.

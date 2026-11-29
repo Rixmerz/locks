@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from locks import after, allow
-from locks.escalate import API_LIMITS, MAX_TURNS_CEILING
+from locks.escalate import API_LIMITS, MAX_TURNS_CEILING, turns_said
 from locks.matrix import DEFAULT_TURNS
 
 #: Who made the call, as the board says it. `you` is the only one a person did
@@ -223,16 +223,39 @@ def untried_rungs(ladder: Sequence[str], tried: Sequence[str]) -> tuple[list[str
     return left, next((label for label in ladder[highest + 1:] if label not in done), left[0])
 
 
-def attempts_reason(limit: int, task_id: int, ladder: Sequence[str],
-                    tried: Sequence[str]) -> tuple[str, dict[str, Any]]:
-    """The reason of a stop on the attempts ceiling and what it keeps: which rungs of the ladder were never tried
-    and the command that tries them, so a stop on a count is not read as a ladder that was climbed."""
+def attempts_said(count: int) -> str:
+    """"1 attempt without a pass", "2 attempts without a pass": the words of a stop on the attempts ceiling
+    (`recovered` reads them back by `ATTEMPTS_SAID`)."""
+    return f"{count} attempt{'' if count == 1 else 's'} without a pass"
+
+
+#: What `attempts_said` writes, for the stops older locks recorded as well (always "attempts").
+ATTEMPTS_SAID = re.compile(r"\d+ attempts? without a pass")
+
+
+def attempts_reason(count: int, task_id: int, ladder: Sequence[str], tried: Sequence[str],
+                    limit: int | None = None) -> tuple[str, dict[str, Any]]:
+    """The reason of a stop on the attempts ceiling and what it keeps: the attempts the task has had (`count`:
+    the task's, never only this run's), which rungs of the ladder were never tried and the command that
+    tries them, so a stop on a count is not read as a ladder that was climbed. `limit` is the run's ceiling,
+    said when it is not the count (a resume's run has its own)."""
     left, start = untried_rungs(ladder, tried)
-    said = f"{limit} attempts without a pass"
+    said = attempts_said(count) + (f" (this run's limit is {limit})" if limit is not None and limit != count else "")
     if start is None:
         return said + f"; every rung of its ladder ({' -> '.join(ladder)}) was tried", {}
     return (said + f"; its ladder ({' -> '.join(ladder)}) was not climbed: never tried {', '.join(left)}; "
             f"`locks resume {task_id} --start {start}` goes on from there"), {"untried": left, "start": start}
+
+
+def ceiling_turns_reason(ran: int, raised_to: int, limit: int, floor: int) -> str:
+    """The reason of a stop where the attempts ceiling ended a task whose last attempt ran out of turns: the raise
+    that attempt called for never ran. Said as a turns stop, never as a ladder not climbed: no cell above
+    would have more turns, and a climb at the same turns meets the same wall. `floor` is the turns that kind
+    of work starts with: below it, the caller's cap stopped the work, not the task's size."""
+    cap = (f": {ran} turns is a cap below the {floor} this kind of work starts with (set by the caller), so the "
+           "cap stopped it, not the task") if 0 < ran < min(floor, MAX_TURNS_CEILING) else ""
+    return (f"it ran out of turns {turns_said(ran)} and the limit of {limit} attempt{'' if limit == 1 else 's'} "
+            f"ended the run before its raise to {raised_to} turns could run{cap}")
 
 
 def turns_extra(ran: int, floor: int) -> dict[str, Any]:
@@ -414,7 +437,7 @@ def recovered(status: str, *, result: str = "", failure: str | None = None, move
             return made("spec", reason)
         return made("turns" if failure == "turns_exhausted" else "ladder", reason)
     if status == "failed":
-        return made("attempts" if "attempts without a pass" in result else "exhausted", reason)
+        return made("attempts" if ATTEMPTS_SAID.search(result) else "exhausted", reason)
     if status == "cancelled":
         return made("cancelled", result or "cancelled", by="unknown")
     if status == "interrupted":

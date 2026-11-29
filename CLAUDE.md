@@ -1712,6 +1712,10 @@ yields the default kind, not a guess.
   another task's. The resident reuse of the last worker of a role (v1.0) is removed, since two unrelated tasks
   shared a context and the later one inherited the earlier's beliefs about files that were never its own.
   `LOCKS_TRUNK_ARM=fork|fresh` forces the arm for one process (a benchmark's), and a forced step is left out of the trial.
+- A reading task (`READ_ONLY_KINDS`) reads one state: the base commit, in a worktree of its own (removed with its
+  branch when it ends), never the checkout, where other tasks' `locks/task-*` branches may be out. Its brief says
+  the commit it reads and that those branches are unmerged work, not the project's state (`READING_STATE`); with
+  `--no-isolate` it runs in the checkout and is told the same.
 - A worker's answer is refused for its form only by what its result contract
   told it (`launch.RESULT_INSTRUCTIONS`, `PARTS_INSTRUCTIONS`): a check the
   worker was never told of is a lost attempt, never a shape. Length is no form:

@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- A reading task (explore, review, plan, chat) reads one state: the base commit in a worktree of its own, not the checkout where other tasks' unmerged `locks/task-*` branches may be out (an explore reported two other tasks' branches as the project's state). Its brief says the commit and that those branches are unmerged work; run with `--no-isolate` it is told the same.
 - An out-of-turns summary no longer says "used all 2 turns" for a count that is not 2. The CLI counts the turn that hits `--max-turns` too (measured: cap 4 ends at `num_turns` 5, cap 2 at 3; the cap itself is passed as given), so the summary says what it counted beside what it allows.
 - A change that asks for its own test is the change, in any wording: "change total() ... add a regression test" was kind `test` because `change` was not a verb of change. `change`, `correct`, `repair`, `adjust`, `replace`, `patch` and their Spanish forms now are; "write tests for X" and "add tests covering Y" stay `test`.
 - A primer states only what is true on the base the worker starts from: what a task found on a branch not yet merged into that base (`cells.holds`) is no longer briefed to other tasks (a worker was told the Makefile existed when it was only on `locks/task-8`). It reaches them once the branch is part of their base's history.

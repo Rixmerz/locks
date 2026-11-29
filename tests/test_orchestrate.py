@@ -171,7 +171,7 @@ def test_a_wrong_approach_resets_the_worktree_and_changes_model(git_repo, store)
     assert seen[1] == ["app.py"]  # the second model started from the base commit
 
 
-def test_read_only_work_gets_no_edit_tools_and_no_worktree(git_repo, store):
+def test_read_only_work_gets_no_edit_tools_and_reads_the_base_in_a_worktree_of_its_own(git_repo, store):
     script = Script(ok("found it"))
     report = run("where is the router defined", git_repo, store, registry={}, launcher=script,
                  classifier=kind("explore"))
@@ -182,6 +182,17 @@ def test_read_only_work_gets_no_edit_tools_and_no_worktree(git_repo, store):
     assert report.branch is None and report.final_cell == "haiku/medium"
 
 
+    assert not spec.launch_dir.exists() and git(git_repo, "branch", "--list", "locks/*") == ""
+
+
+def test_read_only_work_in_the_checkout_is_told_which_state_it_reads(git_repo, store):
+    script = Script(ok("found it"))
+    run("where is the router defined", git_repo, store, Options(isolate=False), registry={}, launcher=script,
+        classifier=kind("explore"))
+    spec = script.specs[0]
+    assert spec.launch_dir == git_repo.resolve()
+    assert f"commit {git(git_repo, 'rev-parse', 'HEAD')[:12]}" in spec.prompt
+    assert "unmerged work, not the project's state" in spec.prompt
 def test_a_capability_joins_the_work_that_touches_its_files(git_repo, store, monkeypatch, on_path):
     on_path("m", "d")
     monkeypatch.setenv("LOCKS_UI_CHECK", "off")  # its UI changes would run the independent check too

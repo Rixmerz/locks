@@ -199,8 +199,8 @@ def test_a_held_plan_s_reason_reaches_a_fresh_brief_through_its_summary(git_repo
     monkeypatch.setenv("LOCKS_VERIFIER", "off")
     monkeypatch.setattr(critique, "arm_for", lambda store, repo, task_id: ("with", "with for the test"))
     script = Script(plan(), reader(LEFT_OPEN), plan(FIXED, session="plan-2"), reader())
-    report = run("Plan the export command", git_repo, store, Options(parts=True), registry={}, launcher=script,
-                 classifier=kind("plan"))
+    report = run("Plan the export command", git_repo, store, Options(parts=True, isolate=False), registry={},
+                 launcher=script, classifier=kind("plan"))
     assert report.status == "done"
     first, _, second, _ = script.specs
     assert second.resume_session == "" and second.cell == first.cell

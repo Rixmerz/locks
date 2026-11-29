@@ -140,6 +140,11 @@ KEEPS_WORK = frozenset({"done", "blocked", "needs_approval"})
 #: How many finished tasks of a kind it takes before history moves the start.
 MIN_REPO_SAMPLES = 3
 MIN_GLOBAL_SAMPLES = 5
+#: What a reading task is told of the one state it reads (`base`: the commit its tree is at).
+READING_STATE = ("You read the project as it is at commit {base}. Branches named `locks/task-*` hold other tasks' "
+                 "unmerged work, not the project's state: do not read them, and do not report what is on them as "
+                 "what the code does.")
+
 #: How many recent tasks of a kind here that outgrew their turns raise where the next one's start,
 #: and how many recent tasks are looked at.
 MIN_TURN_SAMPLES, TURN_HISTORY = 2, 10
@@ -1481,7 +1486,7 @@ def run(
         context = list(the_plan.context)
         # A reading step of a workflow reads the work of the steps before it: it gets
         # their commit too, in a worktree its tools cannot write to.
-        if options.isolate and (writes or options.base) and repo.toplevel(repo_dir) is not None:
+        if options.isolate and repo.toplevel(repo_dir) is not None:
             try:
                 # A task that never ran owns no branch yet: one of its name is another's.
                 never_ran = (len(store.events_of(task["id"], "planned")) <= 1 and not store.attempts(task["id"])
@@ -1542,6 +1547,11 @@ def run(
 
         # Strict, as the prompt hook: a task's text shares a word or two with
         # nearly every task in its repository, and a loose match puts unrelated
+        if (not writes or declared_read_only) and repo.toplevel(repo_dir) is not None \
+                and (seen_at := workspace.base if workspace else _head(repo_dir)):
+            # A reading task answers for one state of the code: said, since the branches of other tasks sit in
+            # the same repository and a worker that lists them reads their unmerged work as the project's.
+            context.append(READING_STATE.format(base=seen_at[:12]))
         # failures in front of the worker as if they were this problem's. Matched by
         # the work's own text (a step's goal, never its template) and kept to its
         # cell: the failures of its area, of its role, and the shared ones.

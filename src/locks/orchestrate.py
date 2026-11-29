@@ -2573,6 +2573,7 @@ def verdict_card(store: Store, task_id: int, report: Report, options: Options, v
     if verified is not None:
         data = verified["data"] or {}
         independent = {"ran": True, "passed": bool(data.get("passed")), "blocking": int(data.get("blocking") or 0),
+                       **({"undecided": str(data["undecided"])} if data.get("undecided") else {}),
                        # CORRECT lines of the request's flows it left unanswered: no one checked them.
                        **({"unchecked": list(data["tracer_unanswered"])} if data.get("tracer_unanswered") else {}),
                        # It reported no finding twice and read no code either time (`_reread`): it decided nothing.
@@ -3426,6 +3427,10 @@ def verify_cell(cell: Cell) -> Cell:
 #: worker that climbed to many turns does not hand it the same room, and a person's `--max-turns`
 #: caps the work, never the check that reads it (a cap of 2 or 4 ended every check undecided).
 VERIFIER_TURNS = 40
+#: A check that used all its turns without a verdict goes once more with this many (never above
+#: `MAX_TURNS_CEILING`): the one cause a second run can mend. Any other undecided check (it could not
+#: run, it read nothing twice) is not asked again: the same brief would end the same way.
+VERIFIER_RETRY_TURNS = 80
 #: The settings the independent check loads: the person's own, never the repository's.
 VERIFIER_SETTING_SOURCES = ("user",)
 #: Kinds whose change must make a failure go away: the check shows it at the base, and gone.
@@ -3633,6 +3638,7 @@ def _late_check(store: Store, task_id: int, *, text: str, kind: str, risk: risk_
             mark = time.monotonic()
             since = _stamp()
             verdict = launcher(check)
+            verdict, retried = _roomier(verdict, check, launcher)
             verdict, unread = _reread(verdict, check, launcher, store, task_id, deferred["nth"], since, _stamp())
             wall_s = time.monotonic() - mark
     except BaseException as exc:  # a detached check that stops on a signal still says so
@@ -3652,7 +3658,9 @@ def _late_check(store: Store, task_id: int, *, text: str, kind: str, risk: risk_
     # A late check cannot ask for a correction, and a finding blocks only when it is shown: a pass whose
     # findings were all read from the code stands, and they are kept as findings that go with it.
     blockers, carried = _carry(blockers) if verdict.passed else (blockers, [])
+    undecided = _undecided(verdict, blockers, retried)
     store.add_event(task_id, "verified", seq=deferred["nth"], late=True, cell=vcell.label, carried=len(carried),
+                    **({"undecided": undecided} if undecided else {}), **({"retried_turns": retried} if retried else {}),
                     **({"tracer_unanswered": unanswered} if unanswered else {}), **({"unread": True} if unread else {}),
                     worker=deferred["cell"].label, risk=risk.data(),
                     verdict=verdict.verdict, passed=not blockers and verdict.passed, findings=list(shown)[:20],
@@ -3662,6 +3670,10 @@ def _late_check(store: Store, task_id: int, *, text: str, kind: str, risk: risk_
                     duration_s=round(verdict.duration_s, 2), turns=verdict.turns)
     task = store.get_task(task_id) or {}
     store.update_task(task_id, cost_usd=(task.get("cost_usd") or 0) + verdict.cost_usd)
+    if undecided:
+        # The pass stands on locks' own check, and every view of the task says the check decided nothing.
+        say(f"locks: #{task_id} its late independent check could not decide ({undecided}); the pass stands on "
+            "locks' own check, unread by it")
     if carried:
         say(f"locks: #{task_id} its late independent check passed; {len(carried)} finding(s) read from the code "
             "and not shown by a probe go with the pass")
@@ -4035,6 +4047,7 @@ def _independent_check(result: launch.WorkerResult, *, text: str, kind: str, cel
         ran_from = _stamp()
         verdict, overlapped_s = launcher(check), 0.0
         ran_to = _stamp()
+    verdict, retried = _roomier(verdict, check, launcher)
     correct = dict(tracer_mod.criteria(workdir, text)[0]) if config.enabled("tracer", os.environ) else {}
     reasked: list[str] = []
     if correct and (missing := _correct_lines(verdict, correct)[1]):
@@ -4051,10 +4064,33 @@ def _independent_check(result: launch.WorkerResult, *, text: str, kind: str, cel
                    ledger=ledger, corrections=corrections, store=store, task_id=task_id, nth=nth, say=say,
                    outgrew=outgrew, rows=fixing, correct=correct,
                    recorded={**({"tracer_reasked": reasked} if reasked else {}), **({"unread": True} if unread else {}),
+                       **({"retried_turns": retried} if retried else {}),
                        "worker": cell.label, **({"read_at": read_at} if read_at else {}),
                        **({"delta": {"since": since[0], "files": list(since[1])[:50], "n": len(since[1])}}
                           if since is not None else {}),
                        **({"sampled": sampled} if sampled else {})})
+
+
+def _roomier(verdict: launch.WorkerResult, check: launch.LaunchSpec, launcher: Launcher
+             ) -> tuple[launch.WorkerResult, int]:
+    """An independent check that used all its turns before a verdict goes once more, with
+    `VERIFIER_RETRY_TURNS`, in a session of its own: out of turns is room, never a finding. Both costs are
+    kept; the second answer stands. The second value is the turns of the retry, 0 when there was none."""
+    if verdict.passed or verdict.failure is not Failure.TURNS_EXHAUSTED:
+        return verdict, 0
+    turns = min(VERIFIER_RETRY_TURNS, MAX_TURNS_CEILING)
+    again = launcher(dataclasses.replace(check, max_turns=turns, timeout_s=launch.timeout_for(turns)))
+    return _merged(verdict, again), turns
+
+
+def _undecided(verdict: launch.WorkerResult, blockers: Sequence[Any], retried: int = 0) -> str:
+    """Why an independent check decided nothing, in words, "" when it decided (a pass, or a blocker)."""
+    if verdict.passed or blockers:
+        return ""
+    why = clip(verdict.summary or "it gave no verdict", 200, one_line=True)
+    if verdict.failure is Failure.TURNS_EXHAUSTED:
+        why = f"it used all its turns without a verdict ({why})"
+    return why + (f"; asked again with {retried} turns" if retried else "")
 
 
 def _check_spec(*, text: str, kind: str, cell: Cell, spec: launch.LaunchSpec, workdir: Path, base: str | None,
@@ -4181,6 +4217,7 @@ def _judged(result: launch.WorkerResult, verdict: launch.WorkerResult, *, vcell:
     # Progress: the round before had problems and none of them is left.
     progress = corrections > 0 and not still
     blockers, carried = _carry(blockers) if progress else (blockers, [])
+    undecided = _undecided(verdict, blockers, int((recorded or {}).get("retried_turns") or 0))
     store.add_event(task_id, "verified", seq=nth, cell=vcell.label, risk=risk.data(), verdict=verdict.verdict,
                     passed=not blockers and decided, findings=list(shown)[:20], blocking=len(blockers),
                     blockers=list(blockers)[:20],
@@ -4188,10 +4225,11 @@ def _judged(result: launch.WorkerResult, verdict: launch.WorkerResult, *, vcell:
                     setting_sources=list(VERIFIER_SETTING_SOURCES), round=corrections, wall_s=round(wall_s, 2),
                     duration_s=round(verdict.duration_s, 2),
                     turns=verdict.turns, **({"verdicts": list(answered.values())} if rows else {}), **(recorded or {}),
+                    **({"undecided": undecided} if undecided else {}),
                     **({"tracer_unanswered": unanswered} if unanswered else {}),
                     **({"beside_check": True, "beside_check_s": round(overlapped_s, 2)} if beside else {}))
     if not decided:
-        say(f"locks: #{task_id} the independent check could not decide; the pass stands")
+        say(f"locks: #{task_id} the independent check could not decide ({undecided}); the pass stands on locks' own check")
         return dataclasses.replace(result, cost_usd=cost, evidence=result.evidence + "\n\n[independent check "
                                    f"inconclusive: {clip(verdict.summary, 300)}]"), None, ledger, corrections, ()
     if not blockers:

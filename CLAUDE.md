@@ -500,7 +500,8 @@ yields the default kind, not a guess.
   blocker; what is left at the cap stops the task as `review`, and so does a ladder that runs
   out (or the attempt limit) while only the verifier's blockers stand on work that
   passed its own check: kept on its branch, never `failed`. A verifier that
-  cannot decide keeps the pass and says so. It is told why it runs (the
+  cannot decide keeps the pass and says so everywhere (`verified.undecided`, the run output, `locks show`, the verdict card and
+  the ending's line); one that used all its turns goes once more with `VERIFIER_RETRY_TURNS`, no other cause is asked again. It is told why it runs (the
   risk's reasons) and, for a fix, to show the failure at the base and gone; it
   has its own turns (`VERIFIER_TURNS`), never the worker's raised ones and never a person's smaller `--max-turns`, and is
   never told to stash the work it checks. A resume after a `review` stop (a

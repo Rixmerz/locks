@@ -1251,6 +1251,51 @@ def test_a_late_check_that_passes_leaves_the_pass(git_repo, store, late):
     assert [e["kind"] for e in store.events(task_id=report.task_id)].count("finished") == 1
 
 
+def out_of_turns(cost=0.07):
+    return WorkerResult(False, Failure.TURNS_EXHAUSTED, "used all 40 turns without a verdict", cost_usd=cost)
+
+
+def test_a_late_check_out_of_turns_goes_once_more_and_its_second_answer_stands(git_repo, store, late):
+    script = Script(passing(), out_of_turns(), check("pass"), write="app.py")
+    report = run("fix the cart total", git_repo, store, Options(verify="true", max_turns=2), registry={},
+                 launcher=script, classifier=kind("implement"))
+    assert report.status == "done"
+    first, retry = script.specs[1], script.specs[2]
+    assert first.max_turns == orchestrate.VERIFIER_TURNS and retry.max_turns == orchestrate.VERIFIER_RETRY_TURNS
+    assert retry.resume_session == "" and not retry.persist_session
+    verified = store.last_event(report.task_id, "verified")["data"]
+    assert verified["passed"] and "undecided" not in verified and verified["retried_turns"] == 80
+    assert verified["cost_usd"] == pytest.approx(0.12)
+
+
+def test_a_late_check_that_stays_undecided_says_why_everywhere(git_repo, store, late, capsys):
+    script = Script(passing(), out_of_turns(), out_of_turns(0.1), write="app.py")
+    said: list[str] = []
+    report = run("fix the cart total", git_repo, store, Options(verify="true"), registry={}, launcher=script,
+                 classifier=kind("implement"), progress=said.append)
+    assert len(script.specs) == 3  # the worker, the check, one retry: never a third
+    assert report.status == "done" and store.get_task(report.task_id)["status"] == "done"
+    verified = store.last_event(report.task_id, "verified")["data"]
+    assert not verified["passed"] and verified["blocking"] == 0
+    assert "used all its turns without a verdict" in verified["undecided"] and "asked again with 80" in verified["undecided"]
+    assert verified["cost_usd"] == pytest.approx(0.17)  # both runs are paid and counted
+    assert any("could not decide" in line and "locks' own check" in line for line in said)
+    from locks import cli
+    lines = cli._check_lines(verified)
+    assert lines[0].startswith("independent check at sonnet/high: undecided: it used all its turns")
+    assert "the pass stands on locks' own check" in lines[0]
+
+
+def test_an_inline_check_out_of_turns_is_recorded_undecided_on_the_card(git_repo, store, verifier_on):
+    script = Script(passing(), out_of_turns(), out_of_turns(), write="app.py")
+    report = run("fix the cart total", git_repo, store, registry={}, launcher=script, classifier=kind("implement"))
+    assert report.status == "done"
+    card = store.last_event(report.task_id, "finished")["data"]["verdict"]["independent"]
+    assert card["ran"] and not card["passed"] and "used all its turns" in card["undecided"]
+    from locks import hooks
+    assert "independent check UNDECIDED" in hooks.verdict_summary({"independent": card})
+
+
 def test_work_something_waits_on_is_checked_before_its_ending(git_repo, store, late):
     script = Script(passing(), check("fail", [BUG]), passing("fixed"), check("pass"), write="app.py")
     task = store.create_task("fix the cart total", status="queued", source="locks")

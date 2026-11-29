@@ -1263,6 +1263,9 @@ def verdict_parts(verdict: Mapping | None, *, reading: bool = False, record: boo
     if ind.get("ran"):
         if ind.get("unread"):
             parts.append("independent check read nothing twice, the pass stands on locks' own check")
+        elif ind.get("undecided"):
+            parts.append("independent check UNDECIDED, the pass stands on locks' own check")
+            extra.append(f"  independent check: undecided, {ind['undecided']}")
         elif ind.get("passed"):
             parts.append("independent check passed")
         else:

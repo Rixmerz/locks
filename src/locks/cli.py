@@ -1932,8 +1932,11 @@ def _check_lines(check: dict) -> list[str]:
     # is left out, never another finding in a blocker's file (`findings.same` is that).
     others = [f for f in findings_mod.read({"findings": check.get("findings") or []}) if f not in blockers]
     verdict = "passed" if check.get("passed") else check.get("verdict") or "undecided"
+    if check.get("undecided"):
+        verdict = "undecided"
     lines = [f"independent check at {check.get('cell') or '?'}: {verdict}"
-             + (f", {len(blockers)} blocker(s)" if blockers else "")]
+             + (f", {len(blockers)} blocker(s)" if blockers else "")
+             + (f": {check['undecided']}; the pass stands on locks' own check" if check.get("undecided") else "")]
     for label, found in (("blocks", blockers), ("found", others)):
         # One line each: a proof is often a command's output, over several lines.
         lines += [clip(f"  {label}: {' '.join(findings_mod.text([f]).removeprefix('- ').split())}", 300) for f in found]

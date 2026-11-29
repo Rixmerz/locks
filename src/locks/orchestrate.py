@@ -402,6 +402,8 @@ class Report:
     alerts: list[str] = field(default_factory=list)
     #: locks' check failed only as it does at the base (`Baseline.found`): what it found, else None.
     preexisting: dict[str, Any] | None = None
+    #: The store's number of the run's first attempt: a resume's attempts go on from the task's last, not from 1.
+    first_attempt: int = 1
     #: Why the passing worker never ran its own check (out of turns, refused), when locks' passed in its place.
     unchecked: str = ""
 
@@ -447,7 +449,8 @@ class Report:
             lines.append(f"capabilities {', '.join(self.plan.capabilities)}")
         for i, (cell, move) in enumerate(zip(self.cells, [*self.moves, ""], strict=False), 1):
             model = self.served[i - 1] if i <= len(self.served) and self.served[i - 1] else ""
-            lines.append(f"attempt {i} {cell}" + (f" [{model}]" if model else "") + (f" → {move}" if move else ""))
+            lines.append(f"attempt {i + self.first_attempt - 1} {cell}" + (f" [{model}]" if model else "")
+                         + (f" → {move}" if move else ""))
             if i <= len(self.decisions):
                 d = self.decisions[i - 1]
                 lines += [f"    · {line}" for line in d.because[1:]]
@@ -1756,6 +1759,10 @@ def run(
         if workspace is not None and resumed:
             resume, fresh = _dead_session(store, task["id"], cell)
             interrupted = bool(resume)
+        if workspace is not None and not resume and not fresh and store.attempts(task["id"]):
+            # Out of turns on its last attempt: more turns go on in that session, not a fresh read of it all. Its
+            # worktree is the same folder even when nothing was kept (no change, no branch), so its session is there.
+            resume, fresh = _turns_session(store, task["id"], cell)
         # The commit's subject: the last line a worker proposed for the change.
         # In the checkout itself, one run at a time: the work and its check share the
         # person's files. A run in a worktree has its own.
@@ -1841,6 +1848,8 @@ def run(
             nth = store.next_attempt(task["id"])
             fork = bool(resume) and decision is not None and decision.move is Move.MORE_EFFORT
             # A later attempt also reads the notes anchored to the files the work changed so far, which
+            if not report.cells:
+                report.first_attempt = nth
             # the first brief could not name (`notes.anchored_to`).
             later = _later_notes(store, key, the_plan, [*changed, *(isolate.changed(workspace) if workspace
                                                                      else ())]) if attempts else []
@@ -1929,7 +1938,7 @@ def run(
                                else launch.CONTINUE_PROMPT),
                 resume_note=prompt if branch or host_branch
                 else "\n\n".join(resumed_with) if interrupted and decision is None
-                else continuation_note([*history, *attempts][-1]) if resume else "",
+                else continuation_note([*history, *attempts][-1]) if resume and (history or attempts) else "",
             )
             store.update_task(task["id"], current_cell=cell.label)
             say(f"locks: #{task['id']} attempt {nth} at {cell.label}")
@@ -2923,6 +2932,32 @@ def _continuation(decision: Decision, resume: str, fresh: str) -> dict[str, obje
     session it goes on in (a fork for more effort), and why one due starts fresh. The
     attempt's own `attempt_finished` says whether it did (`fresh`: the CLI refused it)."""
     out: dict[str, object] = {"continued": bool(resume)}
+def _turns_session(store: Store, task_id: int, cell: Cell,
+                   env: Mapping[str, str] | None = None) -> tuple[str, str]:
+    """The session a resume of a task whose last attempt ran out of turns goes on in, and why not when one was
+    due: the attempt's worker holds its brief and what it read, and more turns on the same cell are a
+    continuation (`_continues`), whoever asks for them. Only the same cell on the same model, its session kept
+    and its transcript still there; ("", "") for a task that did not stop on turns."""
+    from locks import usage
+
+    rows = store.attempts(task_id)
+    last = rows[-1] if rows else None
+    if last is None or last.get("failure") != Failure.TURNS_EXHAUSTED.value:
+        return "", ""
+    seq, session = last["seq"], str(last.get("session_id") or "")
+    if last.get("cell") != cell.label:
+        return "", f"attempt {seq} ran at {last.get('cell')}, this one runs at {cell.label}"
+    if not session:
+        return "", f"attempt {seq} kept no session to continue"
+    try:
+        found = usage.transcript_of(session, env)
+    except Exception:  # reading it never fails a run: it starts fresh
+        found = None
+    if found is None:
+        return "", f"attempt {seq}'s session {session} is no longer on this machine"
+    return session, ""
+
+
     if resume:
         out["forked_from" if decision.move is Move.MORE_EFFORT else "resumed"] = resume
     if fresh:

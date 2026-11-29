@@ -54,3 +54,70 @@ def test_a_primer_holds_only_what_is_true_on_the_base_it_starts_from(git_repo, s
     # and the old base still does not have it
     assert cells.primer(store, "r", role="implementer", areas=("code",), repo_dir=git_repo, base=base) \
         == ["app.py prints a greeting"]
+
+
+def _ran_out(session: str = "sess-t") -> WorkerResult:
+    from locks.escalate import Failure
+
+    return WorkerResult(False, Failure.TURNS_EXHAUSTED, "ran out of turns", cost_usd=0.1, session_id=session, turns=3)
+
+
+def _history(store: Store, task_id: int):
+    from locks.escalate import Attempt, Failure
+    from locks.matrix import Cell
+
+    return [Attempt(Cell.parse(a["cell"]), a["max_turns"], False, Failure.TURNS_EXHAUSTED, "ran out of turns")
+            for a in store.attempts(task_id)]
+
+
+def _stopped_on_turns(git_repo, store: Store, tmp_path, monkeypatch, *, transcript: bool = True,
+                      write: str | None = "routes.js"):
+    from locks.orchestrate import Options
+
+    first = run("create the routes", git_repo, store, Options(max_turns=1, max_attempts=2), registry={},
+                launcher=Script(_ran_out(), _ran_out(), write=write), classifier=kind("implement"))
+    if transcript:
+        config = tmp_path / "claude-config"
+        (config / "projects" / "wt").mkdir(parents=True)
+        (config / "projects" / "wt" / "sess-t.jsonl").write_text("{}\n")
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    return first
+
+
+@pytest.mark.usefixtures("no_verifier")
+@pytest.mark.parametrize("write", ["routes.js", None], ids=["work kept", "nothing changed, no branch kept"])
+def test_a_resume_after_a_turns_stop_continues_the_session_and_the_numbering(git_repo, store, tmp_path, monkeypatch,
+                                                                              write):
+    from locks import launch
+    from locks.matrix import Cell
+    from locks.orchestrate import Options
+
+    first = _stopped_on_turns(git_repo, store, tmp_path, monkeypatch, write=write)
+    assert first.stop.cause == "turns" and [a["seq"] for a in store.attempts(first.task_id)] == [1, 2]
+    lines: list[str] = []
+    script = Script(WorkerResult(True, None, "finished", evidence="1 passed", cost_usd=0.1))
+    report = run("create the routes", git_repo, store, Options(kind="implement", start=Cell("sonnet", "medium"),
+                                                               max_turns=80), registry={}, launcher=script,
+                 task_id=first.task_id, progress=lines.append, history=_history(store, first.task_id))
+    spec = script.specs[0]
+    assert report.status == "done" and spec.resume_session == "sess-t" and not spec.fork_session
+    assert spec.resume_prompt == launch.CONTINUE_PROMPT
+    started = store.last_event(first.task_id, "attempt_started")["data"]
+    assert started["seq"] == 3 and started["resumed"] == "sess-t" and "fresh" not in started
+    assert any("attempt 3 continues attempt 2's session (sess-t)" in line for line in lines)
+    assert "attempt 3 sonnet/medium" in report.text() and "attempt 1 " not in report.text()
+
+
+@pytest.mark.usefixtures("no_verifier")
+def test_a_resume_after_a_turns_stop_says_why_when_no_session_can_go_on(git_repo, store, tmp_path, monkeypatch):
+    from locks.matrix import Cell
+    from locks.orchestrate import Options
+
+    first = _stopped_on_turns(git_repo, store, tmp_path, monkeypatch, transcript=False)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "empty"))
+    script = Script(WorkerResult(True, None, "finished", evidence="1 passed", cost_usd=0.1))
+    run("create the routes", git_repo, store, Options(kind="implement", start=Cell("sonnet", "medium")),
+        registry={}, launcher=script, task_id=first.task_id)
+    assert script.specs[0].resume_session == ""
+    started = store.last_event(first.task_id, "attempt_started")["data"]
+    assert started["fresh"] == "attempt 2's session sess-t is no longer on this machine"

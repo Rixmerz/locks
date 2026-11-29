@@ -1716,6 +1716,9 @@ yields the default kind, not a guess.
   branch when it ends), never the checkout, where other tasks' `locks/task-*` branches may be out. Its brief says
   the commit it reads and that those branches are unmerged work, not the project's state (`READING_STATE`); with
   `--no-isolate` it runs in the checkout and is told the same.
+- A `locks resume` after a `turns` stop goes on in the last attempt's session when it kept one on the same cell
+  and its transcript is there (`orchestrate._turns_session`: `continued: true`); else the attempt says why it
+  starts fresh. Attempts are numbered as the store numbers them (`Report.first_attempt`).
 - A worker's answer is refused for its form only by what its result contract
   told it (`launch.RESULT_INSTRUCTIONS`, `PARTS_INSTRUCTIONS`): a check the
   worker was never told of is a lost attempt, never a shape. Length is no form:

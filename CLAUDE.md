@@ -1721,6 +1721,11 @@ yields the default kind, not a guess.
   starts fresh. Attempts are numbered as the store numbers them (`Report.first_attempt`).
 - A stop on the attempts ceiling names the rungs of its ladder never tried and the resume that tries them
   (`stops.attempts_reason`, `--start <rung>`).
+- The turns a resume suggests and takes are the next step of the raise (double what ran out) from what the stop kept, never below the kind's
+  default (`stops.resume_turns`). A stop whose last attempt ran below the kind's default turns was cut by the cap
+  it was given (`stops.turns_extra`, `capped`): it says so and advises no split; `locks split` is for work that
+  ran out at the ceiling or as several pieces. The CLI counts the turn that hits `--max-turns` as one more
+  (`--max-turns 4` ends at `num_turns` 5), so a summary names what it counted beside what it allows.
 - A worker's answer is refused for its form only by what its result contract
   told it (`launch.RESULT_INSTRUCTIONS`, `PARTS_INSTRUCTIONS`): a check the
   worker was never told of is a lost attempt, never a shape. Length is no form:

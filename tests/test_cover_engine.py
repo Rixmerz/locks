@@ -419,7 +419,7 @@ def test_dispatch_start_resume_without_a_store_keeps_no_log_offset(store, tmp_pa
     task = {"id": 5, "cwd": str(tmp_path)}
     assert dispatch._start_resume(task, stops.Stop("turns", "out of turns"), tmp_path, {},
                                   lambda argv, **kw: started.append(argv)) is True
-    assert started[0][3:] == ["resume", "5", "--unattended", "--max-turns", str(stops.RESUME_TURNS)]
+    assert started[0][3:] == ["resume", "5", "--unattended", "--max-turns", "80"]
     assert store.meta("log_from:5") is None
 
 

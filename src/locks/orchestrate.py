@@ -1547,14 +1547,14 @@ def run(
             context += handed_reads.pop("_text")
         handed_reads.pop("_text", None)
         launch_dir = options.launch_dir.resolve() if options.launch_dir else workdir
-
-        # Strict, as the prompt hook: a task's text shares a word or two with
-        # nearly every task in its repository, and a loose match puts unrelated
         if (not writes or declared_read_only) and repo.toplevel(repo_dir) is not None \
                 and (seen_at := workspace.base if workspace else _head(repo_dir)):
             # A reading task answers for one state of the code: said, since the branches of other tasks sit in
             # the same repository and a worker that lists them reads their unmerged work as the project's.
             context.append(READING_STATE.format(base=seen_at[:12]))
+
+        # Strict, as the prompt hook: a task's text shares a word or two with
+        # nearly every task in its repository, and a loose match puts unrelated
         # failures in front of the worker as if they were this problem's. Matched by
         # the work's own text (a step's goal, never its template) and kept to its
         # cell: the failures of its area, of its role, and the shared ones.
@@ -1848,10 +1848,10 @@ def run(
             # Numbered as the store numbers it: a resumed task's attempts go on from its last, and
             # from one whose worker died too (`Store.next_attempt`), so its calls stay its own.
             nth = store.next_attempt(task["id"])
-            fork = bool(resume) and decision is not None and decision.move is Move.MORE_EFFORT
-            # A later attempt also reads the notes anchored to the files the work changed so far, which
             if not report.cells:
                 report.first_attempt = nth
+            fork = bool(resume) and decision is not None and decision.move is Move.MORE_EFFORT
+            # A later attempt also reads the notes anchored to the files the work changed so far, which
             # the first brief could not name (`notes.anchored_to`).
             later = _later_notes(store, key, the_plan, [*changed, *(isolate.changed(workspace) if workspace
                                                                      else ())]) if attempts else []
@@ -2355,7 +2355,8 @@ def run(
                               several=_several(the_plan, options, task, attempts),
                               skips=_skips(store, key, the_plan.kind),
                               earlier=[dataclasses.replace(a, not_met=a.not_met or launch.unmet_ids(a.summary))
-                                       for a in history])
+                                       for a in history],
+                              turns_floor=turns_for(the_plan.kind))
             resume, fresh = _continues(decision, session)
             store.set_move(task["id"], seq, decision.move.value, decision.reason)
             to = decision.cell.label if decision.cell and decision.continues else None
@@ -2385,7 +2386,9 @@ def run(
                     account=clip(findings_mod.text(attempt.blockers) if decision.move is Move.REVIEW
                                  else result.summary, 2000),
                     extra=({"checked": report.checked} if decision.move is Move.DECIDE
-                           else _limit_extra(store, attempt) if _cause(decision, attempt) == "limit" else {})
+                           else _limit_extra(store, attempt) if _cause(decision, attempt) == "limit"
+                           else stops.turns_extra(attempt.max_turns, turns_for(the_plan.kind))
+                           if _cause(decision, attempt) == "turns" else {})
                     | ({"widen": widen} if _cause(decision, attempt) in ("spec", "decision")
                        and (widen := list(dict.fromkeys([
                            *(p for p in outside_tests if _existing(workdir, p)),
@@ -2929,11 +2932,6 @@ def _dead_session(store: Store, task_id: int, cell: Cell,
     return session, ""
 
 
-def _continuation(decision: Decision, resume: str, fresh: str) -> dict[str, object]:
-    """What a `moved` event says of the next attempt's session: continued or not, the
-    session it goes on in (a fork for more effort), and why one due starts fresh. The
-    attempt's own `attempt_finished` says whether it did (`fresh`: the CLI refused it)."""
-    out: dict[str, object] = {"continued": bool(resume)}
 def _turns_session(store: Store, task_id: int, cell: Cell,
                    env: Mapping[str, str] | None = None) -> tuple[str, str]:
     """The session a resume of a task whose last attempt ran out of turns goes on in, and why not when one was
@@ -2960,6 +2958,11 @@ def _turns_session(store: Store, task_id: int, cell: Cell,
     return session, ""
 
 
+def _continuation(decision: Decision, resume: str, fresh: str) -> dict[str, object]:
+    """What a `moved` event says of the next attempt's session: continued or not, the
+    session it goes on in (a fork for more effort), and why one due starts fresh. The
+    attempt's own `attempt_finished` says whether it did (`fresh`: the CLI refused it)."""
+    out: dict[str, object] = {"continued": bool(resume)}
     if resume:
         out["forked_from" if decision.move is Move.MORE_EFFORT else "resumed"] = resume
     if fresh:

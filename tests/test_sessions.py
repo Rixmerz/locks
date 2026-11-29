@@ -152,3 +152,15 @@ def test_a_resume_after_a_turns_stop_says_why_when_no_session_can_go_on(git_repo
     assert script.specs[0].resume_session == ""
     started = store.last_event(first.task_id, "attempt_started")["data"]
     assert started["fresh"] == "attempt 2's session sess-t is no longer on this machine"
+
+
+@pytest.mark.usefixtures("no_verifier")
+def test_a_turns_stop_a_callers_cap_caused_says_so_and_names_a_proportionate_resume(git_repo, store, tmp_path,
+                                                                                     monkeypatch):
+    from locks import stops
+
+    first = _stopped_on_turns(git_repo, store, tmp_path, monkeypatch)
+    assert first.stop.extra["capped"] and "split" not in first.stop.reason and "cap" in first.stop.reason
+    assert "does not fit" not in first.stop.reason
+    assert stops.next_step(first.task_id, first.stop) == f"locks resume {first.task_id} --max-turns 80"
+    assert "split" not in stops.what_to_do(first.stop)

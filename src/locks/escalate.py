@@ -408,14 +408,16 @@ def decide(
     several: str = "",
     skips: Mapping[tuple[str, str], Skip] | None = None,
     earlier: Sequence[Attempt] = (),
+    turns_floor: int = 0,
 ) -> Decision:
     """The move after the last attempt, with the evidence it rests on. `reading`
     is a task that only finds out: its answer is what it is for. `several` says why the
     plan sized it as several workers' work: out of turns, it is split, never given more.
     `skips` are the standards' skips here: a climb they name goes past its rung. `earlier` are
-    the attempts of the task's earlier runs, which `attempts` (this run's) does not hold."""
+    the attempts of the task's earlier runs, which `attempts` (this run's) does not hold. `turns_floor`
+    is the turns work of this kind starts with: an attempt that ran out below it ran on a cap, not the work's size."""
     decision = _decide(ladder, attempts, allow_approval=allow_approval, reading=reading, several=several,
-                       earlier=earlier)
+                       earlier=earlier, turns_floor=turns_floor)
     return _skipping(ladder, decision, attempts[-1].cell, skips or {}, allow_approval)
 
 
@@ -427,6 +429,7 @@ def _decide(
     reading: bool,
     several: str,
     earlier: Sequence[Attempt] = (),
+    turns_floor: int = 0,
 ) -> Decision:
     if not attempts:
         raise ValueError("decide() needs at least one attempt")
@@ -632,6 +635,15 @@ def _decide(
                             because=(seen, *([f"the raised attempt still moved the work: it changed "
                                               f"{len(last.changed)} file(s), so it is raised again"]
                                              if moving else []), rule))
+        if last.max_turns < min(turns_floor, MAX_TURNS_CEILING):
+            # Raised from a few turns and cut short by what the caller allowed (`--max-turns`, `--max-attempts`):
+            # an attempt that changed nothing in a handful of turns says nothing about the task's size.
+            return Decision(Move.REPLAN, reason=f"the turns it was allowed ran out {turns_said(last.max_turns)}: "
+                                                f"that is a cap below the {turns_floor} this kind of work starts "
+                                                "with, so the cap stopped it, not the task; resume it with more "
+                                                "turns",
+                            because=(seen, f"{last.max_turns} turns is less than the {turns_floor} this kind of work "
+                                           "gets, so changing nothing in them is no sign the task is too big"))
         if last.max_turns >= MAX_TURNS_CEILING:
             why = f"{last.max_turns} turns is the cap"
         else:

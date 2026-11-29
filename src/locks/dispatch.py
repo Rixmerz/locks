@@ -34,6 +34,7 @@ from typing import Any
 from locks import after, config, legacy
 from locks.classify import ask_haiku
 from locks.isolate import PATHLIKE
+from locks.matrix import turns_for
 from locks.store import Store, home
 from locks.text import fold
 
@@ -594,7 +595,8 @@ def _start_resume(task: Mapping[str, Any], stop: Any, root: Path, env: Mapping[s
 
     # Never fewer turns than the attempt that ran out had: the same room again is no more.
     more = (["--max-turns", str(stops.resume_turns(stops.last_turns(store, int(task["id"]), stop)
-                                                   if store is not None else stops.ran_turns(stop)))]
+                                                   if store is not None else stops.ran_turns(stop),
+                                                   stops.floor_of(stop) or turns_for(str(task.get("kind") or ""))))]
             if stop.cause == "turns" else [])
     try:
         (root / "work").mkdir(parents=True, exist_ok=True)

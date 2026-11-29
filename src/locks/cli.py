@@ -33,7 +33,7 @@ from locks import (
 from locks import findings as findings_mod
 from locks.classify import classify
 from locks.escalate import WORKER_GUARD, Attempt, Failure
-from locks.matrix import EFFORTS, KINDS, LADDERS, MODEL_ORDER, Cell
+from locks.matrix import EFFORTS, KINDS, LADDERS, MODEL_ORDER, Cell, turns_for
 from locks.store import FIX_OUTCOMES, Store, home
 from locks.text import clip, title_of
 
@@ -529,7 +529,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
             # A task that outgrew its turns is not wrong: it goes on with more, never fewer than
             # the attempt that ran out had.
             options.max_turns = args.max_turns or stops.resume_turns(
-                int(attempts[-1]["max_turns"] or 0) if attempts else None)
+                int(attempts[-1]["max_turns"] or 0) if attempts else None, turns_for(task["kind"] or ""))
         moved = store.last_event(args.id, "moved")
         waiting = moved["data"].get("next_cell") if moved and task["status"] == "needs_approval" else None
         if waiting and not options.allow_approval:
@@ -3315,7 +3315,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-isolate", action="store_true",
                    help="work in the checkout (a task started with --no-isolate already resumes there)")
     p.add_argument("--max-turns", type=int,
-                   help="turns per attempt; a task that outgrew its turns resumes with 120 by default")
+                   help="turns per attempt; a task that outgrew its turns resumes with the next step of its raise")
     p.add_argument("--no-model", action="store_true")
     p.add_argument("--detach", action="store_true", help="run it in the background; its ending reaches the session")
     p.add_argument("--pressed", action="store_true",

@@ -11,9 +11,11 @@ from locks import capabilities as caps
 
 @pytest.fixture(autouse=True)
 def stub_commands(tmp_path_factory, monkeypatch):
-    """The bare commands these tests register are on the PATH, as a real install's."""
+    """The bare commands these tests register, and the ones `caps.EXAMPLE` runs, are on the PATH, as a real
+    install's: a test never depends on what the machine running it has installed (`livespec`, `layout-inspector`)."""
     folder = tmp_path_factory.mktemp("stubs")
-    for name in ("x", "m", "d", "b", "layout-inspector", "npx"):
+    example = {entry["server"]["command"] for entry in caps.EXAMPLE.values()}
+    for name in ("x", "m", "d", "b", "layout-inspector", "npx", *example):
         (folder / name).write_text("#!/bin/sh\n")
         (folder / name).chmod(0o755)
     monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ.get('PATH', '')}")

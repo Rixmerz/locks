@@ -108,24 +108,89 @@ def ids(text: str) -> tuple[str, ...]:
     return tuple(f"S{i}" for i, _ in enumerate(items(text), 1))
 
 
-def brief(text: str) -> str:
-    """The criteria for the brief, or "" when the request lists none."""
+#: A header that opens a section of a dispatched task: `Observed:`, `Tasks:`, `Out of scope:`, `Check:`.
+_HEADER = re.compile(r"^[A-Z][^:\n]{0,30}:(?:\s|$)")
+_OBSERVED = re.compile(r"^\s*(?:[-*#]+\s*)?\**observed\**\s*:\**\s*(?P<rest>.*)$", re.IGNORECASE)
+#: What an observed line can point at: a command or snippet in backticks, a path or a file name (with its
+#: line), a quoted output, a line quoted whole (`>`) or a shell prompt.
+_SOURCE = re.compile(
+    r"`[^`\n]+`|(?:^|[\s(\[=])~?[\w.@-]*/[\w.@/-]+|"
+    r"\b[\w-]+\.(?:py|js|jsx|ts|tsx|mjs|md|json|ya?ml|toml|go|rs|rb|php|java|kt|cs|c|h|cpp|sh|txt|log|html|css|sql|"
+    r"cfg|ini|lock)\b|\"[^\"\n]{3,}\"|\u201c[^\u201d\n]{3,}\u201d|^\s*(?:>|\$ )")
+UNVERIFIED = "unverified note from the dispatcher"
+
+
+def observed(text: str) -> list[str]:
+    """The lines under the request's `Observed:` header, verbatim: its inline text, then each item or line
+    up to the next header or the end."""
+    lines: list[str] = []
+    inside = False
+    for line in text.splitlines():
+        if line.lstrip().startswith(">"):
+            continue
+        if (head := _OBSERVED.match(line)) is not None:
+            inside = True
+            if head.group("rest").strip():
+                lines.append(head.group("rest").strip())
+            continue
+        if not inside:
+            continue
+        if not line.strip():
+            continue
+        if not line[:1].isspace() and not _ITEM.match(line) and _HEADER.match(line):
+            inside = False
+            continue
+        item = _ITEM.match(line)
+        lines.append(item.group("text").strip() if item else line.strip())
+    return lines
+
+
+def unverified(text: str) -> list[str]:
+    """The `Observed:` lines that name no source (a path, a command in backticks, an output quote): kept as
+    the dispatcher wrote them, and marked in the brief, since nobody here saw what they say."""
+    return [line for line in observed(text) if not _SOURCE.search(line)]
+
+
+def unverified_section(text: str) -> str:
+    """The brief's marking of the `Observed:` lines with no source ("" when every one has one)."""
+    lines = unverified(text)
+    if not lines:
+        return ""
+    return (f"Marked as {UNVERIFIED}s: these lines of the request's `Observed:` name no file, command or output "
+            "as their source, so nobody saw what they say. They are a lead to check, never a finding, a cause "
+            "or a technique to follow:\n" + "\n".join(f"- {line}  [{UNVERIFIED}]" for line in lines))
+
+
+def sections(text: str) -> tuple[str, str, str]:
+    """The request's listed parts as brief sections: (what it gives as context, its criteria, what it puts
+    out of scope), each "" when the request lists none. A brief orders them as the person reads a task:
+    what was seen first, then what to meet, then what to leave alone."""
     found = items(text)
     outside = left_out(text)
     given = context(text)
-    parts = []
+    said = ""
+    if given:
+        said = ("What the request gives as context (evidence, reproduction, background), in its words: "
+                "use it, it is no criterion and `criteria` does not answer it:\n"
+                + "\n".join(f"- {item}" for item in given))
+    wanted = ""
     if found:
         lines = "\n".join(f"S{i}: {item}" for i, item in enumerate(found, 1))
-        parts.append("The request's criteria, in the person's words. Check each one; a pass says for every one "
-                     "whether it is met and what shows it, in `criteria`:\n" + lines)
+        wanted = ("The request's criteria, in the person's words. Check each one; a pass says for every one "
+                  "whether it is met and what shows it, in `criteria`. A number or state one asks for that the "
+                  "repository contradicts is reported as a mismatch, never met by adding work:\n" + lines)
+    left = ""
     if outside:
-        parts.append("Out of scope, as the request says: do not do these, and they are no criteria of yours:\n"
-                     + "\n".join(f"- {item}" for item in outside))
-    if given:
-        parts.append("What the request gives as context (evidence, reproduction, background), in its words: "
-                     "use it, it is no criterion and `criteria` does not answer it:\n"
-                     + "\n".join(f"- {item}" for item in given))
-    return "\n\n".join(parts)
+        left = ("Out of scope, as the request says: do not do these, and they are no criteria of yours:\n"
+                + "\n".join(f"- {item}" for item in outside))
+    return said, wanted, left
+
+
+def brief(text: str) -> str:
+    """The criteria, what is out of scope and the given context in one block ("" when the request lists
+    none): for a check, which reads them together. A worker's brief takes `sections` apart."""
+    said, wanted, left = sections(text)
+    return "\n\n".join(p for p in (wanted, left, said) if p)
 
 
 def read(block: Mapping[str, Any]) -> tuple[dict[str, Any], ...]:

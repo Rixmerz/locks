@@ -4235,6 +4235,10 @@ PLAN_CHANGE = ("the change the task names is for the work that follows you: plan
                "deliverable, never a `spec_bug`, and you make none of it here.")
 
 
+#: What a brief opens with, above the dispatched text, which follows it byte for byte.
+TASK_LABEL = "The task, exactly as dispatched:"
+
+
 def brief(
     text: str,
     kind: str,
@@ -4246,29 +4250,13 @@ def brief(
     context: Sequence[str] = (),
     surfaces: Sequence[str] = (),
 ) -> str:
-    parts = [f"Task ({kind}):\n{text}", f"Work in: {workdir}"]
-    if listed := criteria_mod.brief(text):
-        parts.append(listed)
-    if bounds := surfaces_mod.brief(surfaces):
-        parts.append(bounds)
+    # The order is fixed: the person's words as they wrote them, what was seen and what was tried, the
+    # criteria, what is out of scope, the check; locks' result contract follows it (`launch.instructions`).
+    said, wanted, left = criteria_mod.sections(text)
+    parts = [f"{TASK_LABEL}\n{text}", f"Task kind: {kind}. Work in: {workdir}"]
+    parts += [p for p in (said, criteria_mod.unverified_section(text)) if p]
     if context:
         parts.append("\n".join(context))
-    if not writes:
-        parts.append("This task is read-only: find out and report. Do not change files. The answer is the "
-                     "deliverable, whatever it says: when you checked what was asked, the verdict is `pass`, also "
-                     "when what you found is broken, missing or failing. Put the answer in `summary`, each finding "
-                     "in `findings` (where, what, how it is known, and its proof), and what shows them (file:line, "
-                     "a command and its output) in `evidence`. `code_bug` is never about the "
-                     "code you read: use `inconclusive` for something you could not check, and "
-                     + (PLAN_CHANGE if kind in PLANNING_KINDS else
-                        "`fail` with `spec_bug` when the task asks for a change, which you cannot make here."))
-    if verify:
-        parts.append(f"When you report a pass, it is checked by running: {verify}")
-        if writes and (near := ci.related(verify, workdir)):
-            files = "<the test files of what you changed>" if near[0] == "pytest" else "<the files you changed>"
-            parts.append(f"While you work, run only the tests near your change ({near[1].format(files=files)}): "
-                         f"the full `{verify}` is slow, and locks runs it when you are done. Do not run it yourself "
-                         "before you report: locks runs it as soon as you do, and hands you its failures to fix.")
     if dead_ends:
         lines = ["Fixes already tried against similar problems, here or in another repository. "
                  "Do not repeat one without saying why it would work this time:"]
@@ -4291,6 +4279,23 @@ def brief(
         if failed := failed_output(attempts[-1]):
             lines.append("  " + failed)
         parts.append("\n".join(lines))
+    parts += [p for p in (wanted, left, surfaces_mod.brief(surfaces)) if p]
+    if not writes:
+        parts.append("This task is read-only: find out and report. Do not change files. The answer is the "
+                     "deliverable, whatever it says: when you checked what was asked, the verdict is `pass`, also "
+                     "when what you found is broken, missing or failing. Put the answer in `summary`, each finding "
+                     "in `findings` (where, what, how it is known, and its proof), and what shows them (file:line, "
+                     "a command and its output) in `evidence`. `code_bug` is never about the "
+                     "code you read: use `inconclusive` for something you could not check, and "
+                     + (PLAN_CHANGE if kind in PLANNING_KINDS else
+                        "`fail` with `spec_bug` when the task asks for a change, which you cannot make here."))
+    if verify:
+        parts.append(f"When you report a pass, it is checked by running: {verify}")
+        if writes and (near := ci.related(verify, workdir)):
+            files = "<the test files of what you changed>" if near[0] == "pytest" else "<the files you changed>"
+            parts.append(f"While you work, run only the tests near your change ({near[1].format(files=files)}): "
+                         f"the full `{verify}` is slow, and locks runs it when you are done. Do not run it yourself "
+                         "before you report: locks runs it as soon as you do, and hands you its failures to fix.")
     return "\n\n".join(parts)
 
 

@@ -1719,6 +1719,8 @@ yields the default kind, not a guess.
 - A `locks resume` after a `turns` stop goes on in the last attempt's session when it kept one on the same cell
   and its transcript is there (`orchestrate._turns_session`: `continued: true`); else the attempt says why it
   starts fresh. Attempts are numbered as the store numbers them (`Report.first_attempt`).
+- A stop on the attempts ceiling names the rungs of its ladder never tried and the resume that tries them
+  (`stops.attempts_reason`, `--start <rung>`).
 - A worker's answer is refused for its form only by what its result contract
   told it (`launch.RESULT_INSTRUCTIONS`, `PARTS_INSTRUCTIONS`): a check the
   worker was never told of is a lost attempt, never a shape. Length is no form:

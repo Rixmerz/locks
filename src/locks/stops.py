@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -211,6 +212,29 @@ def ran_turns(stop: Stop) -> int | None:
     found = _TURNS_SAID.search(stop.reason)
     return int(found.group(1)) if found else None
 
+def untried_rungs(ladder: Sequence[str], tried: Sequence[str]) -> tuple[list[str], str | None]:
+    """The rungs of a ladder (cell labels, lowest first) no attempt ran at, and the one a resume should start at:
+    the first untried above the highest that was tried, else the first untried; None when every rung was tried."""
+    done = set(tried)
+    left = [label for label in ladder if label not in done]
+    if not left:
+        return [], None
+    highest = max((i for i, label in enumerate(ladder) if label in done), default=-1)
+    return left, next((label for label in ladder[highest + 1:] if label not in done), left[0])
+
+
+def attempts_reason(limit: int, task_id: int, ladder: Sequence[str],
+                    tried: Sequence[str]) -> tuple[str, dict[str, Any]]:
+    """The reason of a stop on the attempts ceiling and what it keeps: which rungs of the ladder were never tried
+    and the command that tries them, so a stop on a count is not read as a ladder that was climbed."""
+    left, start = untried_rungs(ladder, tried)
+    said = f"{limit} attempts without a pass"
+    if start is None:
+        return said + f"; every rung of its ladder ({' -> '.join(ladder)}) was tried", {}
+    return (said + f"; its ladder ({' -> '.join(ladder)}) was not climbed: never tried {', '.join(left)}; "
+            f"`locks resume {task_id} --start {start}` goes on from there"), {"untried": left, "start": start}
+
+
 
 def last_turns(store: Any, task_id: int, stop: Stop) -> int | None:
     """The turns the task's last attempt had, else what its stop says: where a resume starts."""
@@ -265,6 +289,8 @@ def for_person(stop: Stop | None, *, tried: int = 0, limit: int | None = None) -
     return stop.cause in PERSON_ONLY or (limit is not None and tried >= limit)
 
 
+    if stop.cause == "attempts" and stop.extra.get("start"):
+        return f"{base} --start {stop.extra['start']}"
 def waits_on(store: Any, task: dict[str, Any]) -> str:
     """"person" or "orchestrator": who a task that stopped waits on."""
     attempts = store.attempts(task["id"])

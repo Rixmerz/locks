@@ -56,6 +56,37 @@ def test_a_primer_holds_only_what_is_true_on_the_base_it_starts_from(git_repo, s
         == ["app.py prints a greeting"]
 
 
+@pytest.mark.usefixtures("no_verifier")
+def test_a_stop_on_the_attempts_ceiling_names_the_rungs_never_tried_and_the_command(git_repo, store: Store):
+    from locks import stops
+    from locks.escalate import Failure
+    from locks.orchestrate import Options
+
+    from .test_orchestrate import bad
+
+    script = Script(bad(Failure.CODE_BUG), bad(Failure.CODE_BUG))
+    report = run("add b", git_repo, store, Options(max_attempts=2), registry={}, launcher=script,
+                 classifier=kind("implement"))
+    assert report.stop.cause == "attempts"
+    reason = report.stop.reason
+    assert reason.startswith("2 attempts without a pass; its ladder (sonnet/medium -> sonnet/high")
+    assert "never tried sonnet/xhigh, opus/high" in reason
+    assert f"`locks resume {report.task_id} --start sonnet/xhigh`" in reason
+    assert stops.next_step(report.task_id, report.stop) == f"locks resume {report.task_id} --start sonnet/xhigh"
+
+
+def test_untried_rungs_start_above_the_highest_tried_and_none_is_said_when_all_ran():
+    from locks import stops
+
+    ladder = ["a/1", "a/2", "b/1"]
+    assert stops.untried_rungs(ladder, ["a/1"]) == (["a/2", "b/1"], "a/2")
+    assert stops.untried_rungs(ladder, ["a/2"]) == (["a/1", "b/1"], "b/1")
+    assert stops.untried_rungs(ladder, ["b/1"]) == (["a/1", "a/2"], "a/1")
+    assert stops.untried_rungs(ladder, ladder) == ([], None)
+    why, kept = stops.attempts_reason(3, 9, ladder, ladder)
+    assert "every rung of its ladder" in why and kept == {}
+
+
 def _ran_out(session: str = "sess-t") -> WorkerResult:
     from locks.escalate import Failure
 

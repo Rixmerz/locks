@@ -1830,8 +1830,10 @@ def run(
                         attempt=len(attempts), account=findings_mod.text(attempts[-1].blockers)[:2000])
                     report.status, report.summary = "blocked", report.stop.reason
                 else:
-                    report.stop = stops.Stop("attempts", f"{options.max_attempts} attempts without a pass",
-                                             attempt=len(attempts))
+                    why, kept = stops.attempts_reason(
+                        options.max_attempts, task["id"], [c.label for c in the_plan.ladder],
+                        [a.cell.label for a in [*history, *attempts]])
+                    report.stop = stops.Stop("attempts", why, attempt=len(attempts), extra=kept)
                     report.status, report.summary = "failed", report.stop.reason
                 break
             _check_cancel(store, task["id"])

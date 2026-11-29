@@ -579,3 +579,16 @@ def test_a_build_folder_the_task_names_or_that_was_never_committed_is_kept(tmp_p
     assert (repo / "_fresh" / "app.js").read_text() == "build 2\n"
     assert (repo / "dist" / "out.js").exists()
     assert isolate.built_dirs(["src/build.py", "packages/web/dist/a.js"]) == ["packages/web/dist"]
+
+
+def test_a_tool_directory_a_worker_committed_itself_is_taken_off_the_kept_branch(git_repo, tmp_path):
+    ws = isolate.prepare(git_repo, 17, tmp_path / "home")
+    (ws.path / ".mcp-docs").mkdir()
+    (ws.path / ".mcp-docs" / "docs.db").write_text("index")
+    (ws.path / "fix.py").write_text("x = 1\n")
+    git(ws.path, "add", "-A")
+    git(ws.path, "-c", "user.name=w", "-c", "user.email=w@x", "commit", "-qm", "the worker's own commit")
+    assert ".mcp-docs/docs.db" in git(ws.path, "show", "--name-only", "--format=", "HEAD")
+    assert isolate.changed(ws) == ("fix.py",)
+    assert isolate.finish(ws, keep=True, message="m") == "locks/task-17"
+    assert git(git_repo, "diff", "--name-only", ws.base, "locks/task-17").split() == ["fix.py"]

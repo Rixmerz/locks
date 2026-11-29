@@ -916,6 +916,18 @@ def has_changes(ws: Workspace) -> bool:
     return bool(changed(ws))
 
 
+def _drop_committed_artifacts(ws: Workspace) -> bool:
+    """Take a tool's artifacts a worker committed itself off the branch, as the base has them (gone, when the
+    base has none): the staging above only keeps them out of what locks commits. True when something is staged."""
+    committed = _git(ws.path, "diff", "--name-only", "-z", ws.base, "HEAD", check=False, strip=False).split("\0")
+    for path in sorted(p for p in committed if p and is_artifact(p)):
+        if _run_git(["cat-file", "-e", f"{ws.base}:{path}"], ws.path).returncode == 0:
+            _git(ws.path, "checkout", ws.base, "--", path, check=False)
+        else:
+            _git(ws.path, "rm", "-q", "-f", "--cached", "--ignore-unmatch", "--", path, check=False)
+    return bool(_git(ws.path, "diff", "--cached", "--name-only", check=False))
+
+
 def finish(ws: Workspace, *, keep: bool, message: str) -> str | None:
     """Commit and keep the branch when `keep`, else drop both. Returns the branch kept."""
     kept_branch = None
@@ -939,6 +951,8 @@ def finish(ws: Workspace, *, keep: bool, message: str) -> str | None:
         elif _unverified(_git(ws.path, "log", "-1", "--format=%B")) and not _unverified(message):
             # Work kept unverified has passed since, unchanged: the branch says so.
             _commit(ws, message, "--allow-empty")
+        if _drop_committed_artifacts(ws):
+            _commit(ws, message)
         kept_branch = ws.branch
     _git(ws.repo_dir, "worktree", "remove", "--force", str(ws.path), check=False)
     _clear(ws.path)

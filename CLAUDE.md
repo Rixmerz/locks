@@ -936,8 +936,8 @@ yields the default kind, not a guess.
   (`commit`), else the task's title, never a task number; the task and an
   unverified state are trailers (`Locks-Task`, `Locks-Verified: no`).
 - Files a worker's tools write for themselves (`isolate.ARTIFACT_DIRS`, a dev-server
-  plugin's `.fresh-dev/` among them) are
-  never a changed file and never committed (one a repository tracks stays as HEAD has it, never deleted
+  plugin's `.fresh-dev/` and livespec's `.mcp-docs/` among them: the one named list to extend) are
+  never a changed file and never committed, nor left on a branch by a worker's own commit (`_drop_committed_artifacts`; one a repository tracks stays as HEAD has it, never deleted
   or rewritten in a commit), and a branch holding only them is
   never a review.
 - A worker that stopped before its own check (refused, or out of turns) is

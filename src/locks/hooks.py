@@ -979,7 +979,10 @@ def endings(store: Store, session_id: str, *, claim: str | None = None) -> tuple
     grouped = len(ended) >= ENDINGS_GROUPED
     if grouped:
         passed = sum(1 for t in ended if t["status"] == "done")
-        lines.append(f"{len(ended)} ended: {passed} passed, {len(ended) - passed} stopped; each pass in one line "
+        failing_n = sum(1 for t in ended if t["status"] == "done" and t["finished_data"].get("check_state"))
+        lines.append(f"{len(ended)} ended: {passed - failing_n} passed, "
+                     + (f"{failing_n} done with the check still failing as at the base, " if failing_n else "")
+                     + f"{len(ended) - passed} stopped; each pass in one line "
                      "(`locks show N` has its verdict in full).")
     # The verdict record's line (`verdict_parts`) is said once a session's day: by the first pass of this
     # notice that prints a verdict in full, decided then (`record`), so a grouped notice uses none of it.
@@ -992,7 +995,9 @@ def endings(store: Store, session_id: str, *, claim: str | None = None) -> tuple
         decided = bool(stop) and stop["cause"] == "decision"
         reading = _reading(t)
         # Work done that waits on one decision is no failure, and its header never reads as one.
-        lines.append(f"#{t['id']} [{'work done, one decision open' if decided else t['status']}] {t['title']}")
+        failing = str(data.get("check_state") or "") if t["status"] == "done" else ""
+        word = "work done, one decision open" if decided else stops.status_word(t["status"], failing)
+        lines.append(f"#{t['id']} [{word}] {t['title']}")
         # A security problem the worker named goes first, on a line of its own, secrets masked.
         lines += [f"  ⚠ security: {alert}" for alert in data.get("alerts") or ()]
         if data.get("rebuilt"):  # a committed build folder its check rebuilt: the branch holds the source alone
@@ -1010,7 +1015,7 @@ def endings(store: Store, session_id: str, *, claim: str | None = None) -> tuple
         if t["status"] == "done" and grouped:
             branch = data.get("branch")
             said = verdict_summary(data.get("verdict"), reading=reading)
-            lines.append(f"  passed at {data.get('final_cell') or t['final_cell']}"
+            lines.append(f"  {'done at' if failing else 'passed at'} {data.get('final_cell') or t['final_cell']}"
                          + (f" on {branch}" if branch else "") + f"; {said}"
                          + (f"; changed {total} file(s)" if total else ""))
             continue
@@ -1030,7 +1035,7 @@ def endings(store: Store, session_id: str, *, claim: str | None = None) -> tuple
                 record = not _heard_today(store, str(session_id), "record", claimed)
             summary, extra = verdict_parts(data.get("verdict"), reading=reading, record=record, compact=True)
             record = False  # the rest of this notice's passes do not repeat it
-            lines.append(f"  passed at {data.get('final_cell') or t['final_cell']}{where}"
+            lines.append(f"  {'done at' if failing else 'passed at'} {data.get('final_cell') or t['final_cell']}{where}"
                          + (f"; {summary}" if summary else ""))
             if t.get("result"):
                 answer = str(t["result"])

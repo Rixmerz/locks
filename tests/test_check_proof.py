@@ -308,3 +308,47 @@ def test_every_setting_the_plugin_offers_is_a_known_one_and_the_new_ones_are_swi
     # settings that find a check or run it at the base are off until a test asks.
     assert {"LOCKS_DETECT_CHECK", "LOCKS_CHECK_PROOF"} <= set(SWITCHES) and "LOCKS_PROJECT_ALLOW" not in SWITCHES
     assert "LOCKS_RESIDENT" not in SWITCHES and "resident" not in config.DEFAULTS
+
+
+# --- a pass that is no pass of the check has its own word everywhere ----------------------------------
+
+
+def test_done_with_the_check_still_failing_is_worded_apart_in_every_place_it_is_said(git_repo, store, proof):
+    command = "echo 'FAIL legacy/old.test.js'; exit 1"
+    report = run("add the export button", git_repo, store, Options(verify=command), registry={},
+                 launcher=Script(ok(), write="f.py"), classifier=kind("implement"), session_id="s-1")
+    words = "done, check still failing as at the base"
+    assert report.status == "done" and report.check_state == "failing_at_base"
+    # the run output: the headline and the cell line never say "passed" beside the failing check
+    head = report.text().splitlines()
+    assert head[0] == f"task #{report.task_id}: {words}"
+    assert not any(line.startswith("passed at") for line in head) and any(line.startswith("done at") for line in head)
+    # the machine-readable field, beside the unchanged stored status
+    ended = store.final_event(report.task_id)["data"]
+    assert ended["check_state"] == "failing_at_base" and ended["status"] == "done"
+    assert store.get_task(report.task_id)["status"] == "done"
+    # `locks show`, `locks stats`, the ending notice
+    assert _show(store, report.task_id).splitlines()[0].startswith(f"#{report.task_id} [{words}]")
+    stats = analysis.text(analysis.compute(store, days=1))
+    assert "1 of them done with the check still failing as at the base" in stats
+    notice, _ = hooks.endings(store, "s-1")
+    assert notice and f"[{words}]" in notice and "done at" in notice and "passed at" not in notice
+    # a run exits 0 as for any done task: the work stands and the failures predate it
+    assert cli._exit(report) == 0
+
+
+def test_a_pass_that_is_proved_keeps_the_word_passed_and_no_check_state(git_repo, store, proof):
+    report = run("fix the greeting", git_repo, store, Options(verify="grep -q attempt app.py"), registry={},
+                 launcher=Script(ok(), write="app.py"), classifier=kind("implement"), session_id="s-2")
+    assert report.check_state == "" and report.text().splitlines()[0] == f"task #{report.task_id}: done"
+    assert "check_state" not in store.final_event(report.task_id)["data"]
+    assert "passed at" in report.text()
+
+
+def test_the_failures_that_predate_the_work_are_counted_in_agreement():
+    from locks.reporting import preexisting_line
+
+    one = preexisting_line({"n": 1, "fixed": 1, "command": "t"})
+    many = preexisting_line({"n": 3, "fixed": 1, "command": "t"})
+    assert "its 1 failure here was there before this work" in one
+    assert "its 3 failures here were all there before this work" in many

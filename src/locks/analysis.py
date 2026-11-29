@@ -384,6 +384,8 @@ def _summary(found: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "verifier_cost_usd": round(sum(r["verifier_cost_usd"] for r in found), 2),
         "unchecked": sum(r["unchecked"] for r in passed),
         "proofs": dict(Counter(r["proof"] for r in passed if r["proof"])),
+        # Passes whose check still fails as at the base (`stops.CHECK_STILL`): done, never a passing check.
+        "check_still_failing": sum(r["proof"] == "failing_at_base" for r in passed),
         "cache_read_share": _share(sum(r["cache_read_tokens"] for r in found),
                                    sum(r["measured_input_tokens"] for r in found)),
         "refused_rate": round(sum(r["refused"] > 0 for r in found) / len(found), 3) if found else None,
@@ -1065,7 +1067,7 @@ def _check_lines(s: Mapping[str, Any]) -> list[str]:
                      "(no check was given or found)")
     if s.get("proofs"):
         names = {"fixed": "fixed (failed at the base, pass now)", "green": "green before and after",
-                 "failing_at_base": "still failing as at the base"}
+                 "failing_at_base": "done with the check still failing as at the base (not a passing check)"}
         lines.append("checks proved: " + ", ".join(f"{n} {names.get(k, k)}" for k, n in sorted(s["proofs"].items())))
     return lines
 
@@ -1081,7 +1083,9 @@ def text(report: Mapping[str, Any]) -> str:
         lines += self_check_lines(report.get("self_checks") or {})
     else:
         lines += [
-            f"runs {s['runs']} ({s['tasks']} tasks)  passed {s['passed']} ({_rate(s['pass_rate'])})  first try "
+            f"runs {s['runs']} ({s['tasks']} tasks)  passed {s['passed']} ({_rate(s['pass_rate'])})"
+            + (f", {s['check_still_failing']} of them done with the check still failing as at the base"
+               if s.get("check_still_failing") else "") + "  first try "
             f"{_rate(s['first_try_rate'])}  climbed {_rate(s['climbed_rate'])}  verified {_rate(s['verified_rate'])}",
             f"time p50 {_seconds(s['wall_p50_s'])}  p90 {_seconds(s['wall_p90_s'])}  queue p50 "
             f"{_seconds(s['queued_p50_s'])}  {s['hours']}h in all, {s['minutes_per_pass'] or '—'} min per pass",

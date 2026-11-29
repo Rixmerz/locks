@@ -291,6 +291,17 @@ class Report:
     #: Why the passing worker never ran its own check (out of turns, refused), when locks' passed in its place.
     unchecked: str = ""
 
+    @property
+    def check_state(self) -> str:
+        """`failing_at_base` for a task that ended `done` while locks' check still fails as it did at the base
+        (the work stands, the failures predate it, and no check passed), else "": the machine-readable half of
+        `status_word`, kept on the `finished` event and every JSON that carries a task's ending."""
+        return PROOF_STILL if self.status == "done" and self.proof == PROOF_STILL else ""
+
+    def status_word(self) -> str:
+        """The status as a headline says it: "done", or `stops.STILL_FAILING_STATUS` when the check still fails."""
+        return stops.status_word(self.status, self.check_state)
+
     def checked_text(self) -> str:
         """What checked the work, said as it is: "unverified" only when no check locks ran passed."""
         if self.checked == "locks":
@@ -315,7 +326,7 @@ class Report:
         if len(ordered) > len(shown):
             start += f"\n  · {len(ordered) - len(shown)} more reason(s): `locks show {self.task_id}` has them"
         lines = [
-            f"task #{self.task_id}: {self.status}" if self.task_id else f"plan: {self.status}",
+            f"task #{self.task_id}: {self.status_word()}" if self.task_id else f"plan: {self.status}",
             f"kind {self.plan.kind} ({self.plan.classification.source}: {self.plan.classification.reason})",
             f"ladder {' → '.join(c.label for c in self.plan.ladder)}",
             start,
@@ -346,7 +357,8 @@ class Report:
                 lines += [f"    · {line}" for line in d.because[1:]]
                 lines += [f"    · skipped {line}" for line in d.skipped]
         if self.final_cell:
-            lines.append(f"passed at {self.final_cell}")
+            lines.append(f"{'done at' if self.check_state else 'passed at'} {self.final_cell}"
+                         + (", its check still failing as at the base" if self.check_state else ""))
         if self.cost_usd:
             lines.append(f"cost ${self.cost_usd:.2f}")
         if self.task_id and self.plan.kind not in READ_ONLY_KINDS:
@@ -553,6 +565,8 @@ def preexisting_line(found: Mapping[str, Any] | None) -> str:
         return ""
     fixed, n, command = int(found.get("fixed") or 0), int(found.get("n") or 0), found.get("command")
     failures = f"{n} failure{'' if n == 1 else 's'}"
+    # "its 1 failure here was there", "its 3 failures here were all there": the verb agrees with the count.
+    were = "was" if n == 1 else "were all"
     # The work stood, and the check did not pass: said so, never as a passing check.
     verdict = "; the check still FAILS, so it is not a pass of the check"
     if known := found.get("known_at"):
@@ -562,7 +576,7 @@ def preexisting_line(found: Mapping[str, Any] | None) -> str:
     if not fixed:
         return (f"`{command}` fails at the base too, with the same {failures}: they were there before this work, "
                 "not caused by it" + verdict)
-    return (f"`{command}` fails at the base too: its {failures} here were all there before this work, not caused "
+    return (f"`{command}` fails at the base too: its {failures} here {were} there before this work, not caused "
             f"by it, and {fixed} more that failed at the base pass now" + verdict)
 
 

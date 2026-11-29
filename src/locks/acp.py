@@ -257,7 +257,9 @@ def ending_text(task_id: int, ended: dict[str, Any]) -> str:
     status = str(ended.get("status") or "")
     branch = ended.get("branch")
     if status == "done":
-        head = f"locks: task #{task_id} passed" + (f" at {ended['final_cell']}" if ended.get("final_cell") else "")
+        # A done task whose check still fails as at the base never "passed": its status word says so.
+        word = "passed" if not ended.get("check_state") else stops.status_word(status, str(ended["check_state"]))
+        head = f"locks: task #{task_id} {word}" + (f" at {ended['final_cell']}" if ended.get("final_cell") else "")
         lines = [head + (f" after {ended['attempts']} attempts" if int(ended.get("attempts") or 1) > 1 else "") + ".",
                  *(f"  {line}" for line in verdict_text(ended.get("verdict")))]
         if branch:

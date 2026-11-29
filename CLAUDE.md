@@ -431,7 +431,10 @@ yields the default kind, not a guess.
   `locks show` and `locks stats` say one of three things: `fixed` (it failed at the base and passes now), `green`
   (it passed before and after: no regression, and no proof the change works) or `failing_at_base` (it still fails,
   only as at the base: `passed` is false and `stood` true on the card, and the line says the check FAILS and those
-  failures predate the work, never wording that reads as a passing check; the task may still end `done`). A base
+  failures predate the work, never wording that reads as a passing check; the task may still end `done`, and then
+  its status is said as "done, check still failing as at the base" in the run output, `locks show`, `locks stats` and
+  the ending notice (`stops.status_word`; the stored status stays `done`, `finished.check_state` is
+  `failing_at_base`, and the run exits 0 as for any done task: the work stands and the failures predate it). A base
   that cannot tell claims no state. A tier the heuristic alone raised (the request's words, a path's area; every
   reason not `Risk.firm`) is answered by `fixed` and the independent check does not run (`needs_verifier`'s `proven`,
   the card's `independent.proven`); uncovered code, an unreadable or broad change, rendered UI, an unlinked spec, a

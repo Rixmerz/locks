@@ -91,7 +91,9 @@ def _kind(value: str) -> str:
 
 
 #: A run's exit: 0 passed, 1 stopped short of it, 2 a usage error, 3 refused because only a
-#: person can clear what stopped it, 4 the work is done and kept but one point needs a decision.
+#: person can clear what stopped it, 4 the work is done and kept but one point needs a decision. A task that is
+#: "done, check still failing as at the base" (`reporting.STILL_FAILING_STATUS`) exits 0 like any done task: its work
+#: stands and the failures predate it; a script tells it apart by `finished.check_state` (`locks show --json`).
 EXIT_DECISION = 4
 #: `locks run` and `queue add` exit with it when a request is several tasks: nothing was started.
 EXIT_SPLIT = 5
@@ -1442,7 +1444,9 @@ def cmd_show(args: argparse.Namespace) -> int:
 
             print(json.dumps(api.task_detail(store, args.id), ensure_ascii=False, default=str))
             return 0
-        print(f"#{task['id']} [{task['status']}] {task['title']}")
+        shown = (store.final_event(args.id) or {}).get("data") or {}
+        word = stops.status_word(task["status"], str(shown.get("check_state") or ""))
+        print(f"#{task['id']} [{word}] {task['title']}")
         print(f"repo {task['repo']}  kind {task['kind']} ({task['class_source']}: {task['class_reason']})")
         spent = usage.so_far(store, task)
         # A running attempt's cost is read live (`usage.so_far`), never shown as $0.00.

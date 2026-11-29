@@ -2024,6 +2024,8 @@ def run(
                         **({"ledger": settled.data()} if settled else {}),
                         **({"verdict": verdict_card(store, task["id"], report, options, verifying)}
                            if status == "done" else {}),
+                        # Done with locks' check still failing as at the base: apart from a done that passed.
+                        **({"check_state": report.check_state} if report.check_state else {}),
                         **({"parts": list(report.parts), "contract": report.contract}
                            if status == "done" and report.parts else {}))
         store.add_message(task["id"], "worker", report.text())

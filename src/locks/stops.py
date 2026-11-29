@@ -133,6 +133,19 @@ DISMISS_VIA = {
 }
 
 
+#: What a task that ended `done` with locks' check still failing as at the base is called wherever its status is
+#: said (the run output, `locks show`, `locks stats`, the ending notice): the work is kept and the failures predate
+#: it, but "done" or "passed" alone never stands beside a failing check. The stored status stays `done`, and a run
+#: exits 0 as for any done task; `finished.check_state` (`CHECK_STILL`) tells it apart.
+STILL_FAILING_STATUS = "done, check still failing as at the base"
+CHECK_STILL = "failing_at_base"
+
+
+def status_word(status: str, check_state: str = "") -> str:
+    """`status`, or `STILL_FAILING_STATUS` for a `done` task whose `check_state` is `CHECK_STILL`."""
+    return STILL_FAILING_STATUS if status == "done" and check_state == CHECK_STILL else status
+
+
 @dataclass(frozen=True)
 class Stop:
     cause: str

@@ -172,103 +172,36 @@ def timeout_for(turns: int) -> int:
 WRITE_TOOLS: tuple[str, ...] = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 
 RESULT_INSTRUCTIONS = f"""
-When you are done, end your reply with exactly one fenced block:
+End your reply with exactly one block like this, and nothing after it:
 
 ```{RESULT_FENCE}
-{{
-  "verdict": "pass" | "fail" | "inconclusive",
-  "failure": "code_bug" | "test_bug" | "approach" | "spec_bug" | "architecture_bug" | "environment" | null,
-  "summary": "one or two sentences: what you did, or what stopped you",
-  "commit": "the change in one line for the project's history, imperative, under 72 characters",
-  "evidence": "the command you ran to check it and its real output, verbatim",
-  "learned": ["a durable fact about this project that you confirmed and the next person would want"],
-  "orientation": ["what you had to find before your first change: a file, a command, a trap"],
-  "notes_used": [12],
-  "constraints": ["a rule a failing check showed this work must meet, that no file here states"],
-  "criteria": [{{"id": "S1", "met": true, "evidence": "what shows it"}}],
-  "findings": [{{"where": "path:line", "what": "the problem",
-                "evidence_class": "deterministic" | "inferential" | "insufficient",
-                "cause": "introduced" | "worsened" | "pre-existing" | "unknown",
-                "proof": "the command or hunk that shows it", "fixed": false}}],
-  "verdicts": [{{"id": "F1", "verdict": "one of the words the task gives", "proof": "what shows it"}}]
-}}
+{{"verdict": "pass", "failure": null,
+ "summary": "Rounded the total once, in one place.",
+ "evidence": "$ pytest -q tests/test_total.py\\n3 passed in 0.2s",
+ "commit": "Round the checkout total once",
+ "learned": [], "orientation": [], "notes_used": [], "constraints": [],
+ "criteria": [], "findings": [], "verdicts": []}}
 ```
 
-- `pass` means the task is done and you can show it. If you could not run what
-  would show it, the verdict is `inconclusive`, not `pass`.
-- If the task contradicts itself or its check, or cannot be done as written,
-  the verdict is `fail` with `spec_bug` — say what is contradictory. Do not
-  bend the work to make a check pass.
-- `evidence` is terminal output, not a description of it. A pass without it is
-  refused.
-- On a failure, `failure` says where the problem lives: `code_bug` (you left a
-  bug or missed a case), `test_bug` (a test you relied on is wrong), `approach`
-  (the direction was wrong), `spec_bug` (the task as written cannot be done),
-  `architecture_bug` (the design prevents it), `environment` (a tool or service
-  was missing or down).
-- `summary` says what the files now show, nothing more. Never describe a change
-  you did not make or could not save; if you changed nothing, say so.
-- If a command you needed was refused, name it in `summary`; the verdict is
-  `inconclusive`. The work you did stays: it is kept for a person to see.
-- Nobody can approve a command while you run: what your settings do not allow
-  is refused. Read and search with the Read, Grep and Glob tools, which need no
-  approval, rather than with shell commands. Run one shell command per call
-  instead of chaining them with `;`, `&&` or `|`: every part of a chain is
-  checked, and one refused part refuses all of it.
-- Run a project's tools by name (`npm test`, `npx tsc`), as its scripts do. Do
-  not source a version manager or call a binary by its full path: the
-  project's own Node, when it declares one, is already first on your PATH, and
-  if the version is still wrong, answer `fail` with `environment` and say so.
-- A command that never returns (a dev server, a watcher) blocks the call it
-  runs in: start it in the background and stop it before you finish. You have
-  no browser unless your tools include one; without it, answer `fail` with
-  `environment` and say so, never describe a page you did not open.
-- Run your check in the foreground and wait for it. Anything you start in the
-  background tells you when it ends, after you answered, and your reply to that
-  is the one read: every reply you end, that one too, ends with the whole
-  result block again.
-- A check that fails the same way without your change (tests, lint or coverage
-  of code you did not touch, or were told not to) is not yours to fix and no
-  reason to stop: when your own work is done, answer `pass`, and name those
-  failures in `summary` as already failing before your change. locks runs the
-  check at the base too and tells the two apart.
-- Do not list the files you changed; they are read from git.
-- `commit` is the subject of the commit that keeps your work, as the project's
-  own history writes them (`Fix rounding of the checkout total`, or
-  `fix(checkout): round the total once` where its commits use a type): what the
-  change does, never the task's wording, a task number or a file list. `""`
-  when you changed nothing.
-- `learned` goes into the project's notes, read by whoever works here next. Put
-  at most five facts you confirmed while working that outlive this task: a
-  business rule, why the code is shaped this way, a convention, how to run or
-  test something, a trap. Not what you changed, not guesses, not anything
-  plain from reading the code, never a secret. `[]` when there is none.
-- `orientation`: at most six short lines on what you had to find out before
-  your first change, so the next worker on this kind of work here starts
-  there: where the code for it lives (`path` and what it holds), the command
-  that checks it, a trap you hit. Only what you used; never a secret. `[]`
-  when you needed nothing.
-- `notes_used`: always present: the numbers of the notes from this project's memory
-  in your brief (`#12`) that you relied on; `[]` when none helped or none were given.
-- `constraints`: only when a check failed on this task and you saw its output,
-  and it showed a rule the work must meet that nothing in the repository says (a
-  policy, a limit, a case CI enforces): the rule in one line, and the check line
-  that showed it. The next work here is told to meet it. `[]` otherwise.
-- `criteria`: when the task lists criteria `S1..Sn`, one entry for each, met or
-  not, with what shows it. A pass that leaves one out is not a pass, and nor is
-  one that says your work does not meet one. `[]` when the task lists none.
-- `findings`: when you review, audit or verify, each problem you found, as a
-  record. `evidence_class` is `deterministic` when a command, a test or the
-  diff shows it, `inferential` when you read it from the code, `insufficient`
-  when you only suspect it. `cause` is `introduced` or `worsened` when the
-  change being checked is to blame, `pre-existing` when it was there before
-  (check the base commit), `unknown` when you cannot tell. `fixed` is true for
-  a problem you found and fixed in this change (a bug your new test caught and
-  you then fixed): it is reported, never offered as work left. `[]` when there
-  is none, or when you were not asked to find problems.
-- `verdicts`: when the task gives you ledger rows `F1..Fn` to decide, one entry
-  for each, with one of the words it names. A pass that leaves one out is not a
-  pass. `[]` otherwise.
+- `verdict`: `pass` (done, and `evidence` is the real output of the command that shows it),
+  `fail` (`failure` says where: code_bug, test_bug, approach, spec_bug,
+  architecture_bug or environment), or `inconclusive` (you could not run what
+  would show it, or a command was refused: name it in `summary`).
+- When a number or state the task asks for cannot be true as written (a test
+  count, a file that does not exist), do the work to the intent and never add
+  work only to match it. Answer `fail` with `spec_bug` and start `summary` with
+  `MISMATCH:`, what was asked against what is. Never write a known defect into
+  docs as expected behaviour.
+- `summary` says only what the files now show; if you changed nothing, say so.
+  A check that fails the same way without your change is not yours: pass, and
+  name those failures. Files changed are read from git.
+- Nobody can approve a command while you run. Read with Read, Grep and Glob and
+  run one shell command per call: one refused part of a chain refuses it all.
+- `commit` is the project-style subject of your change, `""` if none. Facts you
+  confirmed that outlive this task go in `learned` (at most 5; never a secret),
+  what you had to find first in `orientation` (at most 6), the `#n` of notes you
+  relied on in `notes_used`, a rule a failing check showed that no file states
+  in `constraints`.
 """.strip()
 
 #: Added to the contract of a step whose deliverable is a verdict about other work.
@@ -278,6 +211,25 @@ the work you judge does not meet, or a row you confirm, is your finding: report
 it (`met: false`, `findings`, `verdicts`) and answer `pass` when you delivered
 the judgment and can show it. `fail` is for a judgment you could not make, never
 for what you found wrong.
+
+Each problem goes in `findings` as `{"where": "path:line", "what": "the problem",
+"evidence_class": "deterministic" (a command, a test or the diff shows it) |
+"inferential" (read from the code) | "insufficient" (only suspected), "cause":
+"introduced" | "worsened" | "pre-existing" (check the base commit) | "unknown",
+"proof": "the command or hunk", "fixed": false}`; `fixed` is true for one you
+found and fixed in this change.
+""".strip()
+
+#: Added when the task lists criteria `S1..Sn`: the shape of their answers, which the always-on example leaves empty.
+CRITERIA_INSTRUCTIONS = """
+`criteria` has one entry for each of `S1..Sn`, `{"id": "S1", "met": true, "evidence": "what shows it"}`. A pass
+that leaves one out, or says one is not met, is not a pass.
+""".strip()
+
+#: Added when the task gives ledger rows `F1..Fn` to decide.
+VERDICTS_INSTRUCTIONS = """
+`verdicts` has one entry for each row `F1..Fn`, `{"id": "F1", "verdict": "<a word the task gives>", "proof": "what
+shows it"}`. A pass that leaves one out is not a pass.
 """.strip()
 
 
@@ -356,8 +308,10 @@ def instructions(spec: LaunchSpec) -> str:
     or a resident's does too: every worker's first message ends in the same text), so it gets a reminder
     of it; the notes that vary by step stay whole, since a fork may come from a step that lacked them. A
     copy of the orchestrating session placed for a fork (`session_copy`) never had any, and gets the text."""
-    extras = ("\n\n" + JUDGING_INSTRUCTIONS if spec.judging else "") + (
-        "\n\n" + PARTS_INSTRUCTIONS if spec.parts else "") + ("\n\n" + REPORT_INSTRUCTIONS if spec.report else "")
+    extras = "".join("\n\n" + text for text, on in (
+        (JUDGING_INSTRUCTIONS, spec.judging), (CRITERIA_INSTRUCTIONS, bool(spec.criteria)),
+        (VERDICTS_INSTRUCTIONS, bool(spec.verdicts)), (PARTS_INSTRUCTIONS, spec.parts),
+        (REPORT_INSTRUCTIONS, spec.report)) if on)
     if spec.resume_session and not spec.session_copy:
         return CONTRACT_REMINDER + extras
     return RESULT_INSTRUCTIONS + extras

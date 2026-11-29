@@ -1394,7 +1394,9 @@ See [`src/locks/skills/README.md`](src/locks/skills/README.md) and
   pre-existing problem is reported and never blocks.
 - **Risk.** Every task gets a tier (passive, medium, high) from its words, its
   kind and the files it changed: data, security, money, contracts, delivery,
-  or code changed with no test beside it. Only ever raised.
+  or code changed that no test of the repository covers (a test file
+  that imports it or is named for it, found in the repository, not only among
+  the changed files). Only ever raised.
 - **Independent verifier.** A high-risk pass, or a medium one a cheap cell
   made, is re-checked by another cell that sees the request and the diff, not
   the worker's summary, at high effort on the work's model. It measures what

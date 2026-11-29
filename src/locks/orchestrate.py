@@ -3745,12 +3745,13 @@ def _links(plan: Plan, changed: Sequence[str], workdir: Path | None, base: str |
 def _risk_of_change(plan: Plan, changed: Sequence[str] | None, workdir: Path | None, base: str | None) -> None:
     """The tier raised by what an attempt changed (`risk_mod.of_change`), and to high when it wrote a spec
     that no code links: the report calls that a blocker, and only the independent check can block."""
-    risk_mod.of_change(plan.risk, changed)
+    risk_mod.of_change(plan.risk, changed, workdir)
     if changed and config.enabled("ui_check", os.environ) and any(caps.renders(p) for p in changed):
         # Compiling and passing its tests says nothing of how it looks: only the independent check renders it.
-        plan.risk.raise_to("high", "it changes rendered UI: the independent check renders and measures it")
+        plan.risk.raise_to("high", "it changes rendered UI: the independent check renders and measures it",
+                           firm=True)
     if changed and any(r.new for r in _unlinked(plan, changed, workdir, base)):
-        plan.risk.raise_to("high", "it wrote a spec that no code names in an `@spec:` comment")
+        plan.risk.raise_to("high", "it wrote a spec that no code names in an `@spec:` comment", firm=True)
 
 
 def _fixing(options: Options) -> list[str]:

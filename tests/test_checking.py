@@ -517,6 +517,58 @@ def test_no_check_for_a_change_without_risk_or_a_reading_task(git_repo, store, v
     assert len(script.specs) == 2 and script.specs[1].cell == Cell("sonnet", "high")  # a cheap cell's pass
 
 
+def _lay(root, files):
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+
+
+def test_code_a_test_of_the_repository_imports_is_not_untested_in_a_python_layout(git_repo):
+    """#field: `calc/pricing.py` changed with `tests/test_total.py` and `tests/test_discount.py` importing it,
+    and the change was read as "no test beside it", high, and paid a late check."""
+    _lay(git_repo, {"calc/__init__.py": "", "calc/pricing.py": "def price(): ...\n", "calc/shipping.py": "",
+                    "tests/test_total.py": "from calc.pricing import price\n",
+                    "tests/test_discount.py": "from calc import pricing\n",
+                    "tests/test_other.py": "import json\n"})
+    covered = risk.of_change(risk.of_request("fix the price", "implement"), ["calc/pricing.py"], git_repo)
+    assert covered.tier == "medium" and not covered.firm
+    assert "tests already in the repository cover (tests/test_discount.py)" in covered.reasons[-1]
+    bare = risk.of_change(risk.of_request("fix the price", "implement"), ["calc/pricing.py", "calc/shipping.py"],
+                          git_repo)
+    assert bare.tier == "high" and "calc/shipping.py) that no test in the repository references" in bare.reasons[-1]
+    assert bare.firm == [bare.reasons[-1]]
+    # A test named for the module covers it with no import in sight; one that names another module does not.
+    _lay(git_repo, {"calc/tax.py": "", "tests/test_tax.py": "assert True\n"})
+    assert risk.covering(git_repo, ["calc/tax.py", "calc/shipping.py"]) == {"calc/tax.py": "tests/test_tax.py"}
+    # No root, no search: a test must be among the changed files, as before.
+    assert risk.of_change(risk.of_request("fix", "implement"), ["calc/pricing.py"]).tier == "high"
+
+
+def test_code_a_test_of_the_repository_imports_is_not_untested_in_a_javascript_layout(git_repo):
+    _lay(git_repo, {"web/src/cart.ts": "", "web/src/cart.test.ts": "import { total } from './cart'\n",
+                    "web/src/money.ts": "", "web/__tests__/money-format.js": "const m = require('../src/money')\n",
+                    "web/src/index.ts": "", "web/src/lonely.ts": "", "web/src/other.test.ts": "import './cart.css'\n"})
+    assert risk.of_change(risk.Risk("medium"), ["web/src/cart.ts", "web/src/money.ts"], git_repo).tier == "medium"
+    lonely = risk.of_change(risk.Risk("medium"), ["web/src/lonely.ts"], git_repo)
+    assert lonely.tier == "high" and "web/src/lonely.ts" in lonely.reasons[-1]
+    # A name common to many files (`index`) is found only with its folder.
+    assert risk.covering(git_repo, ["web/src/index.ts"]) == {}
+
+
+def test_a_change_the_orchestrator_reads_uses_the_work_s_own_directory_for_its_tests(git_repo, monkeypatch):
+    from locks.orchestrate import _risk_of_change
+    monkeypatch.setattr(orchestrate, "_unlinked", lambda *a: [])
+
+    class Plan:
+        risk = risk.Risk("medium")
+
+    _lay(git_repo, {"calc/pricing.py": "", "tests/test_total.py": "from calc.pricing import price\n"})
+    _risk_of_change(Plan, ["calc/pricing.py"], git_repo, None)
+    assert Plan.risk.tier == "medium" and not Plan.risk.firm
+
+
 def test_the_verifier_cell_and_brief():
     assert verify_cell(Cell("haiku", "low")) == Cell("sonnet", "high")
     assert verify_cell(Cell("opus", "medium")) == Cell("opus", "high")

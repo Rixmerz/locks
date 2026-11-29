@@ -30,10 +30,12 @@ checked again by an independent verifier before it counts.
 from __future__ import annotations
 
 import fnmatch
+import os
 import re
+import subprocess
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 TIERS = ("passive", "medium", "high")
 
@@ -225,12 +227,19 @@ _CODE = frozenset({".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", "
 class Risk:
     tier: str = "passive"
     reasons: list[str] = field(default_factory=list)
+    #: The reasons no passing check can answer (`firm`): change nothing could catch, a rendering only
+    #: the independent check does, a kind that asks for it. The rest are the request's and the paths'
+    #: words, a heuristic; a check that failed before the work and passes after it answers those
+    #: (`needs_verifier`). Kept in the process only: what the events keep is the tier and the reasons.
+    firm: list[str] = field(default_factory=list)
 
-    def raise_to(self, tier: str, reason: str) -> None:
+    def raise_to(self, tier: str, reason: str, *, firm: bool = False) -> None:
         if TIERS.index(tier) > TIERS.index(self.tier):
             self.tier = tier
         if reason not in self.reasons:
             self.reasons.append(reason)
+        if firm and reason not in self.firm:
+            self.firm.append(reason)
 
     def data(self) -> dict[str, object]:
         return {"tier": self.tier, "reasons": list(self.reasons)}
@@ -240,7 +249,7 @@ def of_request(text: str, kind: str) -> Risk:
     """Where a task's risk starts, from its words and its kind."""
     risk = Risk("passive" if kind in _PASSIVE_KINDS else "medium")
     if kind in _HIGH_KINDS:
-        risk.raise_to("high", f"a {kind} task")
+        risk.raise_to("high", f"a {kind} task", firm=True)
     read = _masked(text)
     for area, pattern in _TEXT:
         found = next((m for m in pattern.finditer(read) if not _not_meant(area, read, m)), None)
@@ -272,10 +281,120 @@ _matches = path_matches
 WIDE_FILES = 40
 
 
-def of_change(risk: Risk, changed: Sequence[str] | None) -> Risk:
-    """The tier raised by what an attempt changed. None means it could not be read."""
+#: Files a test search reads, and how much of each: the search is bounded, a big repository is read in part
+#: and a code file it did not find a test for is read as untested (fail toward checking).
+TESTS_READ = 3000
+TEST_BYTES = 200_000
+#: Folders no test lives in.
+_SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", "target", ".tox",
+                        ".mypy_cache", ".pytest_cache", "vendor", ".next"})
+#: The stems of a file too common to name a module on their own (`index`, `utils`): found only with their folder.
+_GENERIC = frozenset({"index", "main", "app", "utils", "util", "init", "__init__", "mod", "lib", "common", "helpers",
+                      "types", "config", "setup", "base", "core", "api", "models", "views", "test", "tests"})
+_TEST_AFFIX = re.compile(r"^(?:test_|tests_)|(?:_test|_tests|\.test|\.spec|_spec)$")
+_CODE_EXT = r"(?:\.(?:js|jsx|ts|tsx|mjs|cjs|vue|svelte|py|rb|php|go|rs))?"
+
+
+def _test_listing(root: Path) -> list[str]:
+    """The test files of the repository `root` is in, as POSIX paths from its top: git's own list (tracked and
+    not ignored), else a walk."""
+    try:
+        done = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others",
+                               "--exclude-standard", "--full-name"],
+                              capture_output=True, text=True, timeout=20, check=False)
+        found = [p for p in done.stdout.split("\0") if p] if done.returncode == 0 else []
+    except (OSError, subprocess.SubprocessError):
+        found = []
+    if not found:
+        for folder, dirs, names in os.walk(root):
+            dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+            found += [(Path(folder) / n).relative_to(root).as_posix() for n in names]
+    return [p for p in found if _TEST.search(p) and PurePosixPath(p).suffix.lower() in _CODE]
+
+
+def _top(root: Path) -> Path:
+    try:
+        done = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"], capture_output=True,
+                              text=True, timeout=20, check=False)
+        return Path(done.stdout.strip()) if done.returncode == 0 and done.stdout.strip() else root
+    except (OSError, subprocess.SubprocessError):
+        return root
+
+
+def _unit(path: str) -> tuple[str, str, str]:
+    """(the name a test says it by, its folder's name, the path without its extension): `calc/pricing.py` is
+    ("pricing", "calc", "calc/pricing"); a package's entry file (`index.ts`, `__init__.py`, `mod.rs`) is its
+    folder's."""
+    p = PurePosixPath(path)
+    stem = p.stem
+    if stem in ("index", "__init__", "mod") and p.parent.name:
+        return p.parent.name, p.parent.parent.name, p.parent.as_posix()
+    return stem, p.parent.name, p.with_suffix("").as_posix()
+
+
+def _references(code: str) -> re.Pattern[str]:
+    """What in a test's text names the code file `code`: its path or dotted module (its folders from any
+    depth), an import line that names it, a quoted module specifier that ends in it. A name common to many
+    files (`utils`, `index`) counts only beside its folder."""
+    name, folder, bare = _unit(code)
+    parts = bare.split("/")
+    tails = ["/".join(parts[i:]) for i in range(len(parts)) if len(parts) - i >= 2]
+    slashed = [re.escape(t) for t in tails]
+    dotted = [re.escape(t.replace("/", ".")) for t in tails]
+    n, f = re.escape(name), re.escape(folder)
+    pieces = [rf"(?<![\w./-])(?:{'|'.join(slashed)})\b" if slashed else "",
+              rf"(?<![\w])(?:{'|'.join(dotted)})\b" if dotted else ""]
+    if name in _GENERIC:
+        if folder:
+            pieces.append(rf"^\s*from\s+[\w.]*\b{f}\s+import\s+[^\n]*\b{n}\b")
+    else:
+        pieces += [rf"^\s*(?:from|import|use|using|require|include|#include)\b[^\n]*\b{n}\b",
+                   rf"""['"](?:[^'"\n]*/)?{n}{_CODE_EXT}['"]"""]
+    found = [p for p in pieces if p]
+    return re.compile("|".join(found) if found else r"(?!)", re.M)
+
+
+def covering(root: Path, code: Sequence[str]) -> dict[str, str]:
+    """Each code file with the first test of the repository that covers it: a test file named for it
+    (`test_pricing.py`, `pricing_test.go`, `pricing.test.ts`, `pricing.spec.ts`) or whose text imports or
+    names its path or module. A file with none is left out. Read from `root`'s checkout, at most
+    `TESTS_READ` test files of `TEST_BYTES` each."""
+    top = _top(root)
+    tests = sorted(_test_listing(root))[:TESTS_READ]
+    names: dict[str, str] = {}
+    for t in tests:
+        names.setdefault(_TEST_AFFIX.sub("", PurePosixPath(t).stem.lower()), t)
+    texts: dict[str, str] = {}
+
+    def text_of(t: str) -> str:
+        if t not in texts:
+            try:
+                with open(top / t, encoding="utf-8", errors="replace") as fh:
+                    texts[t] = fh.read(TEST_BYTES)
+            except OSError:
+                texts[t] = ""
+        return texts[t]
+
+    found: dict[str, str] = {}
+    for c in code:
+        name = _unit(c)[0].lower()
+        if name not in _GENERIC and name in names:
+            found[c] = names[name]
+            continue
+        seen = _references(c)
+        hit = next((t for t in tests if seen.search(text_of(t))), None)
+        if hit is not None:
+            found[c] = hit
+    return found
+
+
+def of_change(risk: Risk, changed: Sequence[str] | None, root: Path | None = None) -> Risk:
+    """The tier raised by what an attempt changed. None means it could not be read. Code changed with no
+    test changed beside it is high only when no test of the repository covers it (`covering`, read from
+    `root`); a change every file of which a test already references is medium. With no `root` a test must
+    be among the changed files."""
     if changed is None:
-        risk.raise_to("high", "what changed could not be read")
+        risk.raise_to("high", "what changed could not be read", firm=True)
         return risk
     for area, patterns in _PATHS:
         hit = next((p for p in changed if _matches(p, patterns)), None)
@@ -284,12 +403,22 @@ def of_change(risk: Risk, changed: Sequence[str] | None) -> Risk:
     code = [p for p in changed if PurePosixPath(p).suffix.lower() in _CODE and not _TEST.search(p)]
     tests = [p for p in changed if _TEST.search(p)]
     if code and not tests:
-        risk.raise_to("high", f"it changed code ({code[0]}{' and more' if len(code) > 1 else ''}) "
-                              "and no test beside it")
+        covered = covering(root, code) if root is not None else {}
+        bare = [p for p in code if p not in covered]
+        if root is None:
+            risk.raise_to("high", f"it changed code ({code[0]}{' and more' if len(code) > 1 else ''}) "
+                                  "and no test beside it", firm=True)
+        elif bare:
+            risk.raise_to("high", f"it changed code ({bare[0]}{' and more' if len(bare) > 1 else ''}) that no "
+                                  "test in the repository references", firm=True)
+        else:
+            by = sorted(set(covered.values()))
+            risk.raise_to("medium", f"it changed code that tests already in the repository cover "
+                                    f"({', '.join(by[:3])}{' and more' if len(by) > 3 else ''})")
     elif code:
         risk.raise_to("medium", "it changed code and its tests")
     if len(code) >= WIDE_FILES:
-        risk.raise_to("high", f"it changed {len(code)} files of code, a broad change")
+        risk.raise_to("high", f"it changed {len(code)} files of code, a broad change", firm=True)
     if changed and all(PurePosixPath(p).suffix.lower() in _DOCS for p in changed):
         risk.reasons.append("it changed documentation only")
     return risk

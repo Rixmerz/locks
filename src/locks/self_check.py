@@ -118,7 +118,7 @@ def run(store: Store, cwd: Path, request: str, *, verify: str | None = None, bas
         found = (classifier or (lambda t: classify.classify(t)))(request)
         kind = found.kind
     risk = risk_mod.of_request(request, kind)
-    risk_mod.of_change(risk, changed)
+    risk_mod.of_change(risk, changed, top)
     key = repo.key(top)
     options = {OPTION: True, "base": based, "commit": commit, **({"verify": verify} if verify else {})}
     task = store.create_task(request, status="running", source="check", author="orchestrator", repo=key,

@@ -965,8 +965,6 @@ def run(
                  history=history, notes_ask=notes_ask, progress=progress, known_findings=known_findings)
     if isinstance(s, Report):
         return s  # a dry run: the plan and nothing else
-    repo_dir, store, the_plan, task, key, report = s.repo_dir, s.store, s.the_plan, s.task, s.key, s.report
-    say, history, attempts, changed, timing = s.say, s.history, s.attempts, s.changed, s.timing
     try:
         _announce(s)
         _make_worktree(s)
@@ -982,221 +980,12 @@ def run(
             _own_check(s, t)
             _owed(s, t)
             _independent(s, t)
-            changed.update(t.result.changed_paths)
-            # What checked the work this attempt left: locks' check, or only the worker's own.
-            report.check, report.detected = s.options.verify or "", s.options.detected
-            report.checked = ("locks" if (t.result.passed and s.options.verify) or t.stands == "locks" else
-                              "worker" if (t.result.passed and t.result.evidence.strip()) or t.stands == "worker" else "")  # noqa: E501
-            report.cells.append(s.cell.label)
-            report.served.append(t.result.served_model)
-            report.cost_usd += t.result.cost_usd
-            # The worker's tool calls reach the store only once the hooks' log is read into it: once
-            # here, before anything of this attempt is read from it (its livespec calls, each
-            # capability's, whether any call was logged, how it worked). A load that fails leaves the
-            # record as it was; it never fails the run.
-            with contextlib.suppress(Exception):
-                habits.load_events(store)
-            # Under the number its worker ran as (and its tool calls are logged under), not the next free
-            # row: after an attempt that died the two differ.
-            t.seq = store.add_attempt(
-                task["id"], seq=t.nth, cell=s.cell.label, max_turns=s.turns, passed=int(t.result.passed),
-                failure=t.result.failure.value if t.result.failure else None, summary=t.result.summary,
-                evidence=kept_evidence(t.result.evidence), cost_usd=t.result.cost_usd,
-                input_tokens=t.result.input_tokens, output_tokens=t.result.output_tokens, turns=t.result.turns,
-                duration_s=t.result.duration_s, changed_paths=t.result.changed_paths,
-                served_model=t.result.served_model or None,
-                capabilities=t.selection.names, session_id=s.session.id or None,
-            )
-            store.add_event(task["id"], "attempt_finished", seq=t.seq, cell=s.cell.label, passed=t.result.passed,
-                            failure=t.result.failure.value if t.result.failure else None, cost_usd=t.result.cost_usd,
-                            turns=t.result.turns, summary=t.result.summary[:500], denied=list(t.result.denied),
-                            allow=list(t.result.allow), served_model=t.result.served_model,
-                            permission_mode=t.result.permission_mode,
-                            **({"project_allowed": list(s.project_allowed)} if s.project_allowed else {}),
-                            # Whether it went on in an earlier attempt's session; `fresh` says why one due did not.
-                            continued=bool(t.spec.resume_session) and not t.result.fresh,
-                            **({"fresh": t.result.fresh} if t.result.fresh else {}),
-                            changed=list(t.result.changed_paths)[:50],
-                            # Whether it used the code index it was handed, and which calls (`locks stats`).
-                            **({"livespec_calls": used} if (used := _livespec_calls(
-                                store, task["id"], t.nth, t.selection.names)) is not None else {}),
-                            # Every capability it was handed, and the calls of its tools (`evidence.calls`).
-                            **({"capability_calls": evidence_mod.calls(store, task["id"], t.nth, t.selection.names)}
-                               if t.selection.names else {}),
-                            # Whether its tool calls reached the log at all: a worker whose hooks did not
-                            # run (no plugin where it ran) logs none, and its zeros are not zeros.
-                            tools_logged=bool(store.tool_counts(task["id"], t.nth, "")),
-                            # How its worker worked, from its own tool calls (`locks.behavior`): observed.
-                            **({"behavior": shown} if (shown := behavior.of_attempt(store, task["id"], t.nth)) else {}),
-                            # What locks' check said where it failed: shown by `locks show`, the board and
-                            # the ending, and handed to the next attempt's brief.
-                            **({"check_tail": t.result.check_tail} if t.result.check_tail else {}),
-                            # The notes of its brief the worker says it relied on: observed, never a verdict;
-                            # a number its brief never carried is left out.
-                            # Kept as `[]` when it said none helped, and `notes_unsaid` when its block left the
-                            # field out: a brief with notes whose worker said nothing is not "used none".
-                            **({"notes_used": [n for n in t.result.notes_used if n in t.briefed_notes]}
-                               if t.briefed_notes and t.result.notes_said else {}),
-                            **({"notes_unsaid": True} if t.briefed_notes and not t.result.notes_said
-                               and not t.result.shape else {}),
-                            wall_s=round(t.worker_s, 2), duration_s=round(t.result.duration_s, 2),
-                            check_s=round(t.check_s, 2), verifier_s=round(t.verifier_s, 2),
-                            input_tokens=t.result.input_tokens, output_tokens=t.result.output_tokens,
-                            cache_read_tokens=t.result.cache_read_tokens, cache_write_tokens=t.result.cache_write_tokens,  # noqa: E501
-                            # The attempt's cost holds its independent check's and its plan's blind
-                            # reader's (`locks.critique`); each is kept apart here.
-                            worker_cost_usd=round(t.worker_cost - (t.critic_cost or 0.0), 4),
-                            verifier_cost_usd=round(t.result.cost_usd - t.worker_cost, 4),
-                            **({"critique_cost_usd": round(t.critic_cost, 4)} if t.critic_cost is not None else {}),
-                            # What the dispatcher's level reads (`locks.capacity`): the API, or the machine, said no.
-                            **({"limited": t.result.limited, "retry_after_s": t.result.retry_after_s}
-                               if t.result.limited else {}),
-                            **({"starved": t.result.starved} if t.result.starved else {}),
-                            **({"refused_but_written": list(t.result.overcome)} if t.result.overcome else {}))
-            t.attempt = Attempt(s.cell, s.turns, t.result.passed, t.result.failure, t.result.summary, t.result.denied,
-                                allow=t.result.allow, changed=t.result.changed_paths, evidence=t.result.evidence[-1500:],  # noqa: E501
-                                check_tail=t.result.check_tail,
-                                transient=t.result.transient, findings=t.result.findings, network=t.result.network,
-                                load=t.result.load, failing=t.result.failing, base_unknown=t.result.base_unknown,
-                                shape=t.result.shape, limited=t.result.limited, retry_after_s=t.result.retry_after_s,
-                                blockers=t.open_blockers, stands=(bool(t.stands) or t.widened) and t.result.failure in REPLAN,  # noqa: E501
-                                outside=t.outside_tests, not_met=t.result.not_met, number=t.nth)
-            attempts.append(t.attempt)
-            if t.raced is not None and not t.raced_first:
-                # The start's try went on: the rung's, stopped or failed, is recorded after it.
-                store.set_move(task["id"], t.seq, "race", f"raced {t.raced.other_cell.label} beside it")
-                _record_raced(store, task["id"], t.raced, s.turns, t.selection.names, report, first=False, ran_as=t.nth + 1)  # noqa: E501
-                if not t.result.passed:
-                    # Kept in the history before the start's, which goes on: the move is read from
-                    # the last attempt, and the rung's (only the environment stopped it) is not it.
-                    attempts.insert(len(attempts) - 1, _raced_attempt(t.raced, s.turns))
-            s.subject = t.result.commit or s.subject
-            if t.result.report is not None:
-                store.add_event(task["id"], "report", seq=t.seq, passed=t.result.passed, report=t.result.report)
-            say(f"locks: #{task['id']} attempt {t.seq} " + ("passed" if t.result.passed else
-                f"ended {(t.result.failure or Failure.INCONCLUSIVE).value}: {clip(t.result.summary, 160)}"))
-            if t.review_stop is not None:
-                report.stop = t.review_stop
-                report.status, report.summary = "blocked", t.review_stop.reason
+            _record(s, t)
+            if _conclude(s, t):
                 break
-            if t.result.passed:
-                report.status, report.final_cell, report.summary = "done", s.cell.label, t.result.summary
-                if t.result.denied:
-                    # A refusal that changed nothing: the work passed its check, so it is said, not a stop.
-                    report.warnings.append(refusal_warning(t.result.denied, t.result.allow))
-                report.learned, report.parts, report.contract = t.result.learned, t.result.parts, t.result.contract
-                report.criteria = t.result.criteria
-                if t.result.constraints:
-                    # A constraint is kept only when a check failed on this task before it passed: a
-                    # rule nothing showed is a fact, kept as one.
-                    if any(not a.passed or a.blockers for a in [*history, *attempts[:-1]]):
-                        report.constraints = t.result.constraints
-                    else:
-                        report.learned = (*report.learned, *t.result.constraints)
-                for adapter, status in the_plan.active:
-                    report.impact += adapter.assess(t.result.changed_paths, repo_dir, status)
-                # What git says the work changed, as the independent check is given it: a result's own
-                # list is the worker's launch's and may hold less.
-                wrote = list(isolate.changed(s.workspace)) if s.workspace else sorted({*changed, *t.result.changed_paths})  # noqa: E501
-                report.impact += _links(the_plan, wrote, s.workdir, s.base_commit)
-                if any(not a.passed and not a.raced for a in attempts) or store.task_has_failed_fix(task["id"]):
-                    # A pass after failures, in this run or an earlier one (a resume that started
-                    # fresh passes on its first attempt here): the problem they opened is solved. A race's
-                    # other try is no failure of the work: a pass beside it opens no problem (`doctor`:
-                    # `problem-opened-by-a-race`).
-                    _remember(store, task, key, t.attempt, "worked", t.result, kind=the_plan.kind,
-                              role=s.role_name)
-                _solve_matched(store, task, key, s.cell, t.result)
-                if t.result.orientation:
-                    cells.record_orientation(store, task["id"], t.result.orientation, role=s.role_name,
-                                             areas=cells.of_paths(t.result.changed_paths) or s.reach)
+            if _move(s, t):
                 break
-            if t.result.failure in _MEMORABLE and t.result.summary:
-                _remember(store, task, key, t.attempt, "failed", t.result, kind=the_plan.kind,
-                          role=s.role_name)
-            reading = not s.writes or (s.declared_read_only and not any(a.changed for a in attempts))
-            s.decision = decide(the_plan.ladder, attempts, allow_approval=s.options.allow_approval, reading=reading,
-                                several=_several(the_plan, s.options, task, attempts),
-                                skips=_skips(store, key, the_plan.kind),
-                                earlier=[dataclasses.replace(a, not_met=a.not_met or launch.unmet_ids(a.summary))
-                                         for a in history],
-                                turns_floor=turns_for(the_plan.kind))
-            s.resume, s.fresh = _continues(s.decision, s.session)
-            if s.decision.continues and not waited(t.attempt) \
-                    and sum(not waited(a) for a in attempts) >= s.options.max_attempts:
-                # The ceiling ends the run before the move could run: it was never taken, so no `moved`
-                # event, no move on the attempt and no line in the report claim it; the stop says what
-                # would have come next (`next_move`).
-                report.stop = _ceiling_stop(store, task["id"], s.options, the_plan, attempts, history, s.decision, t.seq)  # noqa: E501
-                report.status = {"review": "blocked", "turns": "replan"}.get(report.stop.cause, "failed")
-                report.summary = report.stop.reason
-                break
-            store.set_move(task["id"], t.seq, s.decision.move.value, s.decision.reason)
-            to = s.decision.cell.label if s.decision.cell and s.decision.continues else None
-            report.moves.append(f"{s.decision.move.value}" + (f" to {to}" if to else "") + f": {s.decision.reason}")
-            report.decisions.append(s.decision)
-            store.add_event(task["id"], "moved", seq=t.seq, move=s.decision.move.value, reason=s.decision.reason,
-                            next_cell=s.decision.cell.label if s.decision.cell else None,
-                            from_cell=s.cell.label, to_cell=to, axis=s.decision.axis,
-                            trigger=(t.result.failure or Failure.INCONCLUSIVE).value,
-                            because=list(s.decision.because), skipped=list(s.decision.skipped),
-                            **({"standard": s.decision.standard} if s.decision.standard else {}),
-                            turns_from=s.turns, turns_to=s.decision.max_turns if s.decision.continues else None,
-                            spent_usd=round(report.cost_usd, 4),
-                            **(_continuation(s.decision, s.resume, s.fresh) if s.decision.continues else {}),
-                            **({"wait_s": s.decision.wait_s, "network": t.attempt.network} if t.attempt.network else {}),  # noqa: E501
-                            **({"wait_s": s.decision.wait_s, "load": t.attempt.load} if t.attempt.load else {}))
-            if not s.decision.continues:
-                # The worker's own account goes with the reason: "the task is
-                # wrong" is only actionable next to what it found wrong.
-                report.status = _FINAL_STATUS[s.decision.move]
-                report.summary = f"{s.decision.reason}. The last worker's own account: {t.result.summary}" if (
-                    t.result.summary) else s.decision.reason
-                report.stop = stops.Stop(
-                    _cause(s.decision, t.attempt), s.decision.reason, denied=t.attempt.denied, allow=t.attempt.allow,
-                    attempt=t.seq,
-                    next_cell=s.decision.cell.label if s.decision.cell else None,
-                    account=clip(findings_mod.text(t.attempt.blockers) if s.decision.move is Move.REVIEW
-                                 else t.result.summary, 2000),
-                    extra=({"checked": report.checked} if s.decision.move is Move.DECIDE
-                           else _limit_extra(store, t.attempt) if _cause(s.decision, t.attempt) == "limit"
-                           else stops.turns_extra(t.attempt.max_turns, turns_for(the_plan.kind))
-                           if _cause(s.decision, t.attempt) == "turns" else {})
-                    | ({"widen": widen} if _cause(s.decision, t.attempt) in ("spec", "decision")
-                       and (widen := list(dict.fromkeys([
-                           *(p for p in t.outside_tests if _existing(s.workdir, p)),
-                           *_widen(store, task["id"], s.options.surfaces, t.result, s.workdir)]))[:WIDEN_MAX]) else {}))
-                break
-            if s.decision.move is Move.NEXT_MODEL and s.workspace is not None and carries_work(t.attempt):
-                # Work locks' own check failed on is work, not a lost bet: the next model starts on it
-                # instead of rebuilding it from the base (issue #124). A wrong approach, a repeated
-                # answer or an independent check's blockers still start fresh.
-                s.aside.append(f"Attempt {t.seq} ({s.cell.label}) left its changes in this worktree and locks' check "
-                               "failed on them. Start from them: fix what the check shows, and undo only what is "
-                               "wrong; do not rebuild what is right.")
-                store.add_event(task["id"], "work_carried", seq=t.seq, to=s.decision.cell.label if s.decision.cell else "")  # noqa: E501
-            elif s.decision.move is Move.NEXT_MODEL and s.workspace is not None:
-                # A new model starts from the base, not the bet that lost; what the
-                # last one did is kept on a ref, and the brief says both.
-                ref = isolate.set_aside(s.workspace, t.seq)
-                isolate.reset(s.workspace)
-                if s.joined and s.joined["merged"]:
-                    # The base is where the parts began: the ones that joined cleanly are joined again.
-                    isolate.join(s.workspace, s.joined["merged"], message=_join_message(task["id"], s.options))
-                if ref:
-                    s.aside.append(f"Before this attempt the worktree was reset to the base commit {s.workspace.base[:12]}"  # noqa: E501
-                                   f": attempt {t.seq}'s changes ({s.cell.label}) are not in it. They are kept: "
-                                   f"`git diff {s.workspace.base[:12]} {ref}` shows them. Take what is right from them, "  # noqa: E501
-                                   "not their approach. This reset is locks' own move to a new model, not a "
-                                   "problem with the task: never report it as a spec or architecture point.")
-            if s.decision.wait_s:
-                mark = time.monotonic()
-                _pause(store, task["id"], s.decision.wait_s, say,
-                       f"the network dropped ({t.attempt.network}); trying {s.decision.cell.label} again"
-                       if t.attempt.network else
-                       f"the check's tests timed out under load ({t.attempt.load}); trying {s.decision.cell.label} again")  # noqa: E501
-                timing["wait_s"] += time.monotonic() - mark
-            s.cell, s.turns = s.decision.cell, s.decision.max_turns
+            _next_try(s, t)
     except Cancelled:
         s.report.stop = _cancelled(s.store, s.task["id"], len(s.attempts) or None)
         s.report.status, s.report.summary = "cancelled", s.report.stop.reason
@@ -2172,6 +1961,250 @@ def _independent(s: _Run, t: _Try) -> None:
         store.add_event(task["id"], "ledger_decided", seq=t.nth, **s.settled.data())
         if s.settled.stop:
             t.review_stop = stops.Stop("review", s.settled.stop, attempt=t.nth, account=clip(t.result.summary, 2000))
+
+
+def _record(s: _Run, t: _Try) -> None:
+    """Keep the attempt: its row, its events, and its place in the history."""
+    store, task, report, say, attempts, changed = s.store, s.task, s.report, s.say, s.attempts, s.changed
+    options, project_allowed, cell, turns, session = s.options, s.project_allowed, s.cell, s.turns, s.session
+    changed.update(t.result.changed_paths)
+    # What checked the work this attempt left: locks' check, or only the worker's own.
+    report.check, report.detected = options.verify or "", options.detected
+    report.checked = ("locks" if (t.result.passed and options.verify) or t.stands == "locks" else
+                      "worker" if (t.result.passed and t.result.evidence.strip()) or t.stands == "worker" else "")
+    report.cells.append(cell.label)
+    report.served.append(t.result.served_model)
+    report.cost_usd += t.result.cost_usd
+    # The worker's tool calls reach the store only once the hooks' log is read into it: once
+    # here, before anything of this attempt is read from it (its livespec calls, each
+    # capability's, whether any call was logged, how it worked). A load that fails leaves the
+    # record as it was; it never fails the run.
+    with contextlib.suppress(Exception):
+        habits.load_events(store)
+    # Under the number its worker ran as (and its tool calls are logged under), not the next free
+    # row: after an attempt that died the two differ.
+    t.seq = store.add_attempt(
+        task["id"], seq=t.nth, cell=cell.label, max_turns=turns, passed=int(t.result.passed),
+        failure=t.result.failure.value if t.result.failure else None, summary=t.result.summary,
+        evidence=kept_evidence(t.result.evidence), cost_usd=t.result.cost_usd,
+        input_tokens=t.result.input_tokens, output_tokens=t.result.output_tokens, turns=t.result.turns,
+        duration_s=t.result.duration_s, changed_paths=t.result.changed_paths,
+        served_model=t.result.served_model or None,
+        capabilities=t.selection.names, session_id=session.id or None,
+    )
+    store.add_event(task["id"], "attempt_finished", seq=t.seq, cell=cell.label, passed=t.result.passed,
+                    failure=t.result.failure.value if t.result.failure else None, cost_usd=t.result.cost_usd,
+                    turns=t.result.turns, summary=t.result.summary[:500], denied=list(t.result.denied),
+                    allow=list(t.result.allow), served_model=t.result.served_model,
+                    permission_mode=t.result.permission_mode,
+                    **({"project_allowed": list(project_allowed)} if project_allowed else {}),
+                    # Whether it went on in an earlier attempt's session; `fresh` says why one due did not.
+                    continued=bool(t.spec.resume_session) and not t.result.fresh,
+                    **({"fresh": t.result.fresh} if t.result.fresh else {}),
+                    changed=list(t.result.changed_paths)[:50],
+                    # Whether it used the code index it was handed, and which calls (`locks stats`).
+                    **({"livespec_calls": used} if (used := _livespec_calls(
+                        store, task["id"], t.nth, t.selection.names)) is not None else {}),
+                    # Every capability it was handed, and the calls of its tools (`evidence.calls`).
+                    **({"capability_calls": evidence_mod.calls(store, task["id"], t.nth, t.selection.names)}
+                       if t.selection.names else {}),
+                    # Whether its tool calls reached the log at all: a worker whose hooks did not
+                    # run (no plugin where it ran) logs none, and its zeros are not zeros.
+                    tools_logged=bool(store.tool_counts(task["id"], t.nth, "")),
+                    # How its worker worked, from its own tool calls (`locks.behavior`): observed.
+                    **({"behavior": shown} if (shown := behavior.of_attempt(store, task["id"], t.nth)) else {}),
+                    # What locks' check said where it failed: shown by `locks show`, the board and
+                    # the ending, and handed to the next attempt's brief.
+                    **({"check_tail": t.result.check_tail} if t.result.check_tail else {}),
+                    # The notes of its brief the worker says it relied on: observed, never a verdict;
+                    # a number its brief never carried is left out.
+                    # Kept as `[]` when it said none helped, and `notes_unsaid` when its block left the
+                    # field out: a brief with notes whose worker said nothing is not "used none".
+                    **({"notes_used": [n for n in t.result.notes_used if n in t.briefed_notes]}
+                       if t.briefed_notes and t.result.notes_said else {}),
+                    **({"notes_unsaid": True} if t.briefed_notes and not t.result.notes_said
+                       and not t.result.shape else {}),
+                    wall_s=round(t.worker_s, 2), duration_s=round(t.result.duration_s, 2),
+                    check_s=round(t.check_s, 2), verifier_s=round(t.verifier_s, 2),
+                    input_tokens=t.result.input_tokens, output_tokens=t.result.output_tokens,
+                    cache_read_tokens=t.result.cache_read_tokens, cache_write_tokens=t.result.cache_write_tokens,
+                    # The attempt's cost holds its independent check's and its plan's blind
+                    # reader's (`locks.critique`); each is kept apart here.
+                    worker_cost_usd=round(t.worker_cost - (t.critic_cost or 0.0), 4),
+                    verifier_cost_usd=round(t.result.cost_usd - t.worker_cost, 4),
+                    **({"critique_cost_usd": round(t.critic_cost, 4)} if t.critic_cost is not None else {}),
+                    # What the dispatcher's level reads (`locks.capacity`): the API, or the machine, said no.
+                    **({"limited": t.result.limited, "retry_after_s": t.result.retry_after_s}
+                       if t.result.limited else {}),
+                    **({"starved": t.result.starved} if t.result.starved else {}),
+                    **({"refused_but_written": list(t.result.overcome)} if t.result.overcome else {}))
+    t.attempt = Attempt(cell, turns, t.result.passed, t.result.failure, t.result.summary, t.result.denied,
+                        allow=t.result.allow, changed=t.result.changed_paths, evidence=t.result.evidence[-1500:],
+                        check_tail=t.result.check_tail,
+                        transient=t.result.transient, findings=t.result.findings, network=t.result.network,
+                        load=t.result.load, failing=t.result.failing, base_unknown=t.result.base_unknown,
+                        shape=t.result.shape, limited=t.result.limited, retry_after_s=t.result.retry_after_s,
+                        blockers=t.open_blockers, stands=(bool(t.stands) or t.widened) and t.result.failure in REPLAN,
+                        outside=t.outside_tests, not_met=t.result.not_met, number=t.nth)
+    attempts.append(t.attempt)
+    if t.raced is not None and not t.raced_first:
+        # The start's try went on: the rung's, stopped or failed, is recorded after it.
+        store.set_move(task["id"], t.seq, "race", f"raced {t.raced.other_cell.label} beside it")
+        _record_raced(store, task["id"], t.raced, turns, t.selection.names, report, first=False, ran_as=t.nth + 1)
+        if not t.result.passed:
+            # Kept in the history before the start's, which goes on: the move is read from
+            # the last attempt, and the rung's (only the environment stopped it) is not it.
+            attempts.insert(len(attempts) - 1, _raced_attempt(t.raced, turns))
+    s.subject = t.result.commit or s.subject
+    if t.result.report is not None:
+        store.add_event(task["id"], "report", seq=t.seq, passed=t.result.passed, report=t.result.report)
+    say(f"locks: #{task['id']} attempt {t.seq} " + ("passed" if t.result.passed else
+        f"ended {(t.result.failure or Failure.INCONCLUSIVE).value}: {clip(t.result.summary, 160)}"))
+
+
+def _conclude(s: _Run, t: _Try) -> bool:
+    """End the run on a stop the check set or on a pass. True when the run is over."""
+    repo_dir, store, the_plan, task, key, report = s.repo_dir, s.store, s.the_plan, s.task, s.key, s.report
+    history, attempts, changed, workspace, workdir = s.history, s.attempts, s.changed, s.workspace, s.workdir
+    reach, role_name, base_commit, cell = s.reach, s.role_name, s.base_commit, s.cell
+    if t.review_stop is not None:
+        report.stop = t.review_stop
+        report.status, report.summary = "blocked", t.review_stop.reason
+        return True
+    if t.result.passed:
+        report.status, report.final_cell, report.summary = "done", cell.label, t.result.summary
+        if t.result.denied:
+            # A refusal that changed nothing: the work passed its check, so it is said, not a stop.
+            report.warnings.append(refusal_warning(t.result.denied, t.result.allow))
+        report.learned, report.parts, report.contract = t.result.learned, t.result.parts, t.result.contract
+        report.criteria = t.result.criteria
+        if t.result.constraints:
+            # A constraint is kept only when a check failed on this task before it passed: a
+            # rule nothing showed is a fact, kept as one.
+            if any(not a.passed or a.blockers for a in [*history, *attempts[:-1]]):
+                report.constraints = t.result.constraints
+            else:
+                report.learned = (*report.learned, *t.result.constraints)
+        for adapter, status in the_plan.active:
+            report.impact += adapter.assess(t.result.changed_paths, repo_dir, status)
+        # What git says the work changed, as the independent check is given it: a result's own
+        # list is the worker's launch's and may hold less.
+        wrote = list(isolate.changed(workspace)) if workspace else sorted({*changed, *t.result.changed_paths})
+        report.impact += _links(the_plan, wrote, workdir, base_commit)
+        if any(not a.passed and not a.raced for a in attempts) or store.task_has_failed_fix(task["id"]):
+            # A pass after failures, in this run or an earlier one (a resume that started
+            # fresh passes on its first attempt here): the problem they opened is solved. A race's
+            # other try is no failure of the work: a pass beside it opens no problem (`doctor`:
+            # `problem-opened-by-a-race`).
+            _remember(store, task, key, t.attempt, "worked", t.result, kind=the_plan.kind,
+                      role=role_name)
+        _solve_matched(store, task, key, cell, t.result)
+        if t.result.orientation:
+            cells.record_orientation(store, task["id"], t.result.orientation, role=role_name,
+                                     areas=cells.of_paths(t.result.changed_paths) or reach)
+        return True
+    return False
+
+
+def _move(s: _Run, t: _Try) -> bool:
+    """After a failure: remember it, decide the next move (`decide`) and end the run when there is none.
+    True when the run is over."""
+    store, the_plan, task, key, report, history = s.store, s.the_plan, s.task, s.key, s.report, s.history
+    attempts, options, writes, declared_read_only = s.attempts, s.options, s.writes, s.declared_read_only
+    workdir, role_name, cell, turns, session = s.workdir, s.role_name, s.cell, s.turns, s.session
+    if t.result.failure in _MEMORABLE and t.result.summary:
+        _remember(store, task, key, t.attempt, "failed", t.result, kind=the_plan.kind,
+                  role=role_name)
+    reading = not writes or (declared_read_only and not any(a.changed for a in attempts))
+    s.decision = decide(the_plan.ladder, attempts, allow_approval=options.allow_approval, reading=reading,
+                        several=_several(the_plan, options, task, attempts),
+                        skips=_skips(store, key, the_plan.kind),
+                        earlier=[dataclasses.replace(a, not_met=a.not_met or launch.unmet_ids(a.summary))
+                                 for a in history],
+                        turns_floor=turns_for(the_plan.kind))
+    s.resume, s.fresh = _continues(s.decision, session)
+    if s.decision.continues and not waited(t.attempt) \
+            and sum(not waited(a) for a in attempts) >= options.max_attempts:
+        # The ceiling ends the run before the move could run: it was never taken, so no `moved`
+        # event, no move on the attempt and no line in the report claim it; the stop says what
+        # would have come next (`next_move`).
+        report.stop = _ceiling_stop(store, task["id"], options, the_plan, attempts, history, s.decision, t.seq)
+        report.status = {"review": "blocked", "turns": "replan"}.get(report.stop.cause, "failed")
+        report.summary = report.stop.reason
+        return True
+    store.set_move(task["id"], t.seq, s.decision.move.value, s.decision.reason)
+    to = s.decision.cell.label if s.decision.cell and s.decision.continues else None
+    report.moves.append(f"{s.decision.move.value}" + (f" to {to}" if to else "") + f": {s.decision.reason}")
+    report.decisions.append(s.decision)
+    store.add_event(task["id"], "moved", seq=t.seq, move=s.decision.move.value, reason=s.decision.reason,
+                    next_cell=s.decision.cell.label if s.decision.cell else None,
+                    from_cell=cell.label, to_cell=to, axis=s.decision.axis,
+                    trigger=(t.result.failure or Failure.INCONCLUSIVE).value,
+                    because=list(s.decision.because), skipped=list(s.decision.skipped),
+                    **({"standard": s.decision.standard} if s.decision.standard else {}),
+                    turns_from=turns, turns_to=s.decision.max_turns if s.decision.continues else None,
+                    spent_usd=round(report.cost_usd, 4),
+                    **(_continuation(s.decision, s.resume, s.fresh) if s.decision.continues else {}),
+                    **({"wait_s": s.decision.wait_s, "network": t.attempt.network} if t.attempt.network else {}),
+                    **({"wait_s": s.decision.wait_s, "load": t.attempt.load} if t.attempt.load else {}))
+    if not s.decision.continues:
+        # The worker's own account goes with the reason: "the task is
+        # wrong" is only actionable next to what it found wrong.
+        report.status = _FINAL_STATUS[s.decision.move]
+        report.summary = f"{s.decision.reason}. The last worker's own account: {t.result.summary}" if (
+            t.result.summary) else s.decision.reason
+        report.stop = stops.Stop(
+            _cause(s.decision, t.attempt), s.decision.reason, denied=t.attempt.denied, allow=t.attempt.allow,
+            attempt=t.seq,
+            next_cell=s.decision.cell.label if s.decision.cell else None,
+            account=clip(findings_mod.text(t.attempt.blockers) if s.decision.move is Move.REVIEW
+                         else t.result.summary, 2000),
+            extra=({"checked": report.checked} if s.decision.move is Move.DECIDE
+                   else _limit_extra(store, t.attempt) if _cause(s.decision, t.attempt) == "limit"
+                   else stops.turns_extra(t.attempt.max_turns, turns_for(the_plan.kind))
+                   if _cause(s.decision, t.attempt) == "turns" else {})
+            | ({"widen": widen} if _cause(s.decision, t.attempt) in ("spec", "decision")
+               and (widen := list(dict.fromkeys([
+                   *(p for p in t.outside_tests if _existing(workdir, p)),
+                   *_widen(store, task["id"], options.surfaces, t.result, workdir)]))[:WIDEN_MAX]) else {}))
+        return True
+    return False
+
+
+def _next_try(s: _Run, t: _Try) -> None:
+    """Prepare the next attempt after a move that goes on: what carries over or is set aside, the wait, the cell."""
+    store, task, say, timing, options, workspace = s.store, s.task, s.say, s.timing, s.options, s.workspace
+    decision, aside, joined = s.decision, s.aside, s.joined
+    if decision.move is Move.NEXT_MODEL and workspace is not None and carries_work(t.attempt):
+        # Work locks' own check failed on is work, not a lost bet: the next model starts on it
+        # instead of rebuilding it from the base (issue #124). A wrong approach, a repeated
+        # answer or an independent check's blockers still start fresh.
+        aside.append(f"Attempt {t.seq} ({s.cell.label}) left its changes in this worktree and locks' check "
+                     "failed on them. Start from them: fix what the check shows, and undo only what is "
+                     "wrong; do not rebuild what is right.")
+        store.add_event(task["id"], "work_carried", seq=t.seq, to=decision.cell.label if decision.cell else "")
+    elif decision.move is Move.NEXT_MODEL and workspace is not None:
+        # A new model starts from the base, not the bet that lost; what the
+        # last one did is kept on a ref, and the brief says both.
+        ref = isolate.set_aside(workspace, t.seq)
+        isolate.reset(workspace)
+        if joined and joined["merged"]:
+            # The base is where the parts began: the ones that joined cleanly are joined again.
+            isolate.join(workspace, joined["merged"], message=_join_message(task["id"], options))
+        if ref:
+            aside.append(f"Before this attempt the worktree was reset to the base commit {workspace.base[:12]}"
+                         f": attempt {t.seq}'s changes ({s.cell.label}) are not in it. They are kept: "
+                         f"`git diff {workspace.base[:12]} {ref}` shows them. Take what is right from them, "
+                         "not their approach. This reset is locks' own move to a new model, not a "
+                         "problem with the task: never report it as a spec or architecture point.")
+    if decision.wait_s:
+        mark = time.monotonic()
+        _pause(store, task["id"], decision.wait_s, say,
+               f"the network dropped ({t.attempt.network}); trying {decision.cell.label} again"
+               if t.attempt.network else
+               f"the check's tests timed out under load ({t.attempt.load}); trying {decision.cell.label} again")
+        timing["wait_s"] += time.monotonic() - mark
+    s.cell, s.turns = decision.cell, decision.max_turns
 
 
 def _close(s: _Run) -> None:

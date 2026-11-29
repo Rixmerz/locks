@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from locks import ci, doctor, hooks, isolate, launch, orchestrate, stops
+from locks import checking, ci, doctor, hooks, isolate, launch, orchestrate, stops
 from locks.launch import WorkerResult, check_failures
 from locks.orchestrate import Options, run
 from locks.store import Store
@@ -594,7 +594,7 @@ def test_the_base_run_is_given_the_time_sized_from_the_work_s_run(git_repo, stor
         given.append(timeout)
         return 0, "1 passed"
 
-    monkeypatch.setattr(orchestrate, "_run_check", fake)
+    monkeypatch.setattr(checking, "_run_check", fake)
     baseline = orchestrate.Baseline(store, 1, git_repo, git(git_repo, "rev-parse", "HEAD"), tmp_path / "home")
     baseline.check_s = 840.0
     baseline.at_base("pytest")
@@ -605,7 +605,7 @@ def test_the_base_run_is_given_the_time_sized_from_the_work_s_run(git_repo, stor
 def test_a_base_run_slower_than_the_work_s_still_tells_what_failed_there(git_repo, store, monkeypatch):
     # The base took longer than the fixed limit the work's own run fits in: it used to time out,
     # and the failure was read as the work's.
-    monkeypatch.setattr(orchestrate, "VERIFY_TIMEOUT_S", 0.8)
+    monkeypatch.setattr(checking, "VERIFY_TIMEOUT_S", 0.8)
     check = "if [ -f f.py ]; then sleep 0.2; else sleep 1.6; fi; echo 'FAIL legacy/old.test.js'; exit 1"
     report = run("add the export button", git_repo, store, Options(verify=check, max_attempts=1), registry={},
                  launcher=Script(ok(), write="f.py"), classifier=kind("implement"))
@@ -614,9 +614,9 @@ def test_a_base_run_slower_than_the_work_s_still_tells_what_failed_there(git_rep
 
 
 def test_a_base_run_that_timed_out_is_not_kept_for_the_next_try(git_repo, store, tmp_path, monkeypatch):
-    monkeypatch.setattr(orchestrate, "VERIFY_TIMEOUT_S", 0.5)
-    monkeypatch.setattr(orchestrate, "BASE_TIMEOUT_FACTOR", 1)
-    monkeypatch.setattr(orchestrate, "BASE_TIMEOUT_MARGIN_S", 0)
+    monkeypatch.setattr(checking, "VERIFY_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(checking, "BASE_TIMEOUT_FACTOR", 1)
+    monkeypatch.setattr(checking, "BASE_TIMEOUT_MARGIN_S", 0)
     counter = tmp_path / "runs.txt"
     check = f"echo x >> {counter}; if [ $(wc -l < {counter}) -le 1 ]; then sleep 1.5; fi; " \
             "echo 'FAIL old.test.js'; exit 1"

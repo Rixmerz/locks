@@ -2062,11 +2062,11 @@ def test_tests_that_keep_timing_out_under_load_stop_with_the_work_kept_and_no_at
 
 def test_a_whole_check_that_timed_out_after_a_claimed_pass_is_the_load_and_never_climbs(
         git_repo, store, monkeypatch):
-    from locks import orchestrate
+    from locks import checking, orchestrate
     from locks.escalate import LOAD_WAITS
 
     monkeypatch.setattr(orchestrate, "_sleep", lambda s: None)
-    monkeypatch.setattr(orchestrate, "_run_check", lambda command, workdir, timeout=None: (None, ""))
+    monkeypatch.setattr(checking, "_run_check", lambda command, workdir, timeout=None: (None, ""))
     alone = orchestrate._verified(ok(), "npm test", git_repo)
     assert alone.failure is Failure.ENVIRONMENT and alone.starved == "load" and alone.load
     assert "timed out after the claimed pass" in alone.summary

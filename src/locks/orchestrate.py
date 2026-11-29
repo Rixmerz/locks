@@ -63,6 +63,7 @@ from locks import findings as findings_mod
 from locks import ledger as ledger_mod
 from locks import method as method_mod
 from locks import methods as methods_mod
+from locks import outside as outside_mod
 from locks import planning as planning_mod
 from locks import predict as predict_mod
 from locks import read_handoff as read_handoff_mod
@@ -1654,6 +1655,9 @@ def _start(s: _Run, t: _Try) -> None:
         say(f"locks: #{task['id']} attempt {t.nth} starts fresh: {fresh}")
     mark = time.monotonic()
     t.raced, t.raced_first = None, False
+    # Where the main checkout stands before the worker starts, to say after it whether it wrote there.
+    outside_before = outside_mod.stand(workspace)
+    outside_since = datetime.now(UTC).isoformat(timespec="seconds")
     if s.racing and the_plan.race is not None and workspace is not None:
         s.racing = False
         store.add_event(task["id"], "attempt_started", seq=t.nth + 1, cell=the_plan.race.label, race_of=t.nth,
@@ -1677,10 +1681,28 @@ def _start(s: _Run, t: _Try) -> None:
         t.result = launcher(t.spec)
     if t.result.fresh:
         say(f"locks: #{task['id']} attempt {t.nth} started fresh: {t.result.fresh}")
+    if workspace is not None:
+        _outside_write(s, t, outside_before, outside_since)
     keep_session_cost(store, t.result)
     s.session = WorkerSession(t.result.session_id if t.spec.persist_session else "", t.spec.model_id or s.cell.model,
                               s.cell, t.nth)
     t.worker_s = time.monotonic() - mark
+
+
+def _outside_write(s: _Run, t: _Try, before: Mapping[str, Any] | None, since: str) -> None:
+    """Say what an attempt wrote outside its worktree (`locks.outside`): a warning on the report and an
+    `outside_write` event naming the paths. Detection after the fact, never a stop and never a block;
+    it never fails the run."""
+    try:
+        found = outside_mod.find(s.workspace, before, "" if t.raced is not None else t.result.session_id, since)
+        if not (found["checkout"] or found["tools"]):
+            return
+        line = outside_mod.warning(t.nth, found, s.workspace.repo_dir)
+        s.store.add_event(s.task["id"], "outside_write", seq=t.nth, **outside_mod.data(found))
+        s.report.warnings.append(line)
+        s.say(f"locks: #{s.task['id']} ⚠ {line}")
+    except Exception as exc:  # a detection that cannot read says so in the trace and goes on
+        s.store.add_event(s.task["id"], "outside_write_error", seq=t.nth, error=str(exc)[:300])
 
 
 def _own_check(s: _Run, t: _Try) -> None:

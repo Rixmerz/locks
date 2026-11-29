@@ -675,7 +675,15 @@ and ends, on stderr; the report comes on stdout when the task stops. A
 livespec index that is missing or stale is built or refreshed before the worker
 starts, for up to `livespec_wait` seconds; the plan says when it was not ready
 in time. `locks run` writes in a git worktree on `locks/task-<id>`; nothing reaches
-your checkout until you merge that branch. A task that passed leaves it to
+your checkout until you merge that branch. That is where the worker is
+pointed, not a sandbox: in auto mode it can write wherever you can. After each
+attempt locks looks, cheaply, for writes outside the worktree and warns when
+it finds one (`outside_write` event, a `⚠` line in the report and `locks
+show`): files of your main checkout that changed since before the launch
+(or commits on its branch), and paths outside the worktree named in the
+worker's Write/Edit calls. This is detection, not prevention: it does not stop
+or undo anything, it does not see a path a shell command wrote, and it cannot
+tell your own edits to the checkout from the worker's. A task that passed leaves it to
 review; one that stopped for a person (blocked, waiting on approval) leaves it
 too, committed as unverified, and `locks resume <id>` continues on it; one that
 failed or must be replanned leaves nothing. The commit reads as the change

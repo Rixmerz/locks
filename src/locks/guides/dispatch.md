@@ -65,6 +65,13 @@ again in a model call of its own, a few seconds before the worker starts. Left
 out, locks classifies it. A task that must change nothing says
 "read-only" in its text: that is enough, whatever kind it gets.
 
+A worktree is where the worker is pointed, not a sandbox. After each attempt
+locks warns ("wrote outside its worktree", an `outside_write` event) when your
+main checkout changed since before the launch, or the worker's Write/Edit calls
+named paths outside the worktree. It detects; it does not prevent or undo, does
+not see what a shell command wrote, and cannot tell your own edits from the
+worker's: read the named paths before you merge.
+
 A passing task may end with "its independent check is still running": that check
 reads the kept branch after the ending, in another process, and a problem it
 shows reopens the task. `locks verdict N --wait` (the command the ending names)

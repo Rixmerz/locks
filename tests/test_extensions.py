@@ -360,7 +360,8 @@ NAMING_ALLOWED = {
     "config.py": "settings' descriptions",
     "manifests.py": "a neighbour's own manifest, by its plugin name",
     "mcp_guard.py": "the guard's policy for rastro, locks' code by rule",
-    "orchestrate.py": "the plan's install line when nothing measures a UI change",
+    "orchestrate.py": "the notes a run says once, by the neighbour that wrote them",
+    "needs.py": "the plan's install line when nothing measures a UI change, and the browser-handed servers",
     "tracer.py": "which TRACER floor a measuring tool checks",
 }
 

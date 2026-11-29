@@ -45,7 +45,8 @@ that run in rounds), `notes` (and compacting), `memory`, `relay`, `models`.
 
    ```bash
    locks run - --verify "<the command the repository's CI runs: npm test, not ng test>" <<'EOF'
-   Observed: <what was seen, and where the log or the reproduction is>
+   Request: "<the person's own words, quoted, nothing of yours added>"
+   Observed: <only what you read or ran: one line each, ending in its source, a file path or the command in backticks>
    Tasks:
    - <one change, with a measurable acceptance a stranger can check>
    Out of scope: <what it must not touch>
@@ -53,9 +54,10 @@ that run in rounds), `notes` (and compacting), `memory`, `relay`, `models`.
    EOF
    ```
 
-   Headers like these make it a task a stranger could do: locks reads a list
-   under `Observed:` or `Steps to reproduce:` as evidence, never as criteria
-   to meet; the items under `Tasks:` are the criteria.
+   `Request:` is the person's words, `Observed:` only what you saw. A cause or a
+   technique goes in neither unless the person said it: your guess steers the
+   worker. An `Observed:` line with no source reaches it marked "unverified note
+   from the dispatcher". Lists under `Observed:` are evidence; `Tasks:` items are criteria.
 
    The task goes in on stdin (`-`) through a **quoted** heredoc (`<<'EOF'`),
    never as a double-quoted argument: the shell runs backticks and `$(…)` in
@@ -68,10 +70,10 @@ that run in rounds), `notes` (and compacting), `memory`, `relay`, `models`.
    the plan warns when it does. A worker's own claim of success is not
    evidence. Write the task in full: the worker gets the person's words, none
    of your reasoning. Run it in the background (the Bash tool's, never `&`,
-   whose child dies with the shell) and read `task #N started` before saying it runs; never pipe it through `tail`
-   or `grep`. Queue what can wait (`locks queue add`, or `--detach`). When the
-   `mcp__locks__*` tools are in your list, use `queue`, `tasks`, `resume`,
-   `recall` and `note` instead. If `locks` is not found, call
+   whose child dies with the shell) and read `task #N started` before saying
+   it runs; never pipe it through `tail` or `grep`. Queue what can wait (`locks
+   queue add`, or `--detach`). When the `mcp__locks__*` tools are in your list,
+   use `queue`, `tasks`, `resume`, `recall` and `note` instead. If `locks` is not found, call
    `${CLAUDE_PLUGIN_ROOT}/bin/locks`; never do the work by hand because the
    command did not resolve. `--kind` takes only locks' kinds: `explore`,
    `review-routine`, `review-critical`, `plan`, `docs`, `test`, `ui`,

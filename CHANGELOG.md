@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The result contract a worker is given shrank from about 6,600 to under 2,000 characters (`launch.RESULT_INSTRUCTIONS`): the block's exact shape with one filled example, the verdict words and the few rules that change behaviour. What only some tasks need (`criteria`, `verdicts`, the shape of `findings`) is added only to them (`CRITERIA_INSTRUCTIONS`, `VERDICTS_INSTRUCTIONS`, `JUDGING_INSTRUCTIONS`); the rest is cut. A number or state a task asks for that the repository contradicts is reported (`fail`, `spec_bug`, `MISMATCH:` first in `summary`) with the work done to its intent, never padded to match; a known defect is never written into docs as expected behaviour.
+- A worker's brief has a fixed order: the task exactly as dispatched (byte for byte), then what was seen and tried, the criteria, what is out of scope, the check; the contract follows it.
+- A dispatched task's `Observed:` lines that name no source (a path, a command in backticks, a quoted output) are kept and marked in the brief as an "unverified note from the dispatcher"; the dispatch guidance separates `Request:` (the person's words) from `Observed:` and says a cause or a technique goes in neither unless the person said it.
+
 ### Fixed
 
 - A resume after a `turns` stop starts with at least the turns of the attempt that ran out (`stops.resume_turns`, never above `escalate.MAX_TURNS_CEILING`), whether the suggested line, a person's `locks resume N` or the automatic resume: it was a fixed 120, less room than an attempt raised to 160 or 200 had. A stop whose attempt already ran at the ceiling no longer offers more turns: it offers `locks split N` and says why.

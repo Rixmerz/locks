@@ -86,8 +86,8 @@ def how_to_run(workdir: Path, rules: Sequence[str]) -> list[str]:
                      "`nvm use` or `bash -c '…'`: they are refused, and a refused command stops the task.")
     allowed = [r for r in rules if r.startswith("Bash(")]
     if allowed:
-        lines.append("Shell commands your settings let through without asking, in these forms only, one per "
-                     "call: " + ", ".join(dict.fromkeys(allowed[:20])))
+        lines.append("Pre-approved shell commands, in addition to your normal tools and not a limit on them "
+                     "(use them in these forms, one per call): " + ", ".join(dict.fromkeys(allowed[:20])))
     return lines
 
 

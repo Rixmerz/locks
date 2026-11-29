@@ -1942,8 +1942,12 @@ def test_the_brief_says_which_node_is_on_path_and_which_commands_pass(git_repo, 
         launcher=script, classifier=kind("implement"))
     prompt = script.specs[0].prompt
     assert "Node 22.23.2 (what .nvmrc asks for) is already first on your PATH" in prompt
-    assert "Never `source ~/.nvm/nvm.sh`" in prompt and "in these forms only, one per call: Bash(npm test:*)" in prompt
-    assert "mcp__x" not in prompt.split("in these forms only")[1].splitlines()[0]
+    assert "Never `source ~/.nvm/nvm.sh`" in prompt and "one per call): Bash(npm test:*)" in prompt
+    assert "mcp__x" not in prompt.split("one per call)")[1].splitlines()[0]
+    # the rules read as additions to the normal tools, never as the only ones permitted
+    line = next(ln for ln in prompt.splitlines() if "Bash(npm test:*)" in ln)
+    assert "in addition to your normal tools" in line and "not a limit" in line
+    assert "only" not in line.lower() and len(line) < 200
     monkeypatch.setattr(runtime, "node_bin", lambda workdir, env=None: None)
     assert orchestrate.how_to_run(git_repo, ()) == []
 

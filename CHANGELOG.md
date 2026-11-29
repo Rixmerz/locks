@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- The worker's brief no longer reads the project's pre-approved shell rules as a closed list ("in these forms only" made a worker limit itself to `make`/`pytest`): it says they are pre-approved in addition to its normal tools, not a limit on them. (The plan/stderr line `allowed for this project:` is printed by `orchestrate.py` and keeps its wording.)
 - Files that exist only because locks' own check ran (created by it, untracked before it and tracked nowhere: a coverage report, a log, a build's output) are no longer committed with the work: they are removed from the worktree and said ("made by the check itself, not committed"; a `check_made` event). A tracked file the check rewrote is still committed as the check's output.
 - The plan's "allowed for this project" line now lists the rules the launch applies, the detected check's included, as stderr and `project_allowed` do. `locks spend` leaves out a section with no row.
 - The independent check is proportionate. A change that is documentation only (prose files, or only comments and docstrings in code: the Python AST without docstrings is unchanged, or a comments-only diff in other languages) is passive with one reason and gets none; a docstring-only change is no longer "code that tests cover". On a cheap cell a medium change is read only when it is code and locks' check did not prove the fix, and it is never started beside locks' check; the line that runs or skips the check, and the verdict, name the rule.

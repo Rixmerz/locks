@@ -1322,7 +1322,7 @@ def _a_plan(store, repo, text="fix the parser"):
 
 
 def test_orchestrate_ahead_starts_nothing_for_no_change_or_a_pass_let_through(git_repo, store, monkeypatch, tmp_path):
-    from locks import isolate, orchestrate, trust
+    from locks import isolate, orchestrate, trust, verifying
     from locks.launch import LaunchSpec
     from locks.matrix import Cell
     from locks.orchestrate import Options
@@ -1340,7 +1340,7 @@ def test_orchestrate_ahead_starts_nothing_for_no_change_or_a_pass_let_through(gi
     assert orchestrate._ahead(t.ok(), **common) is None
     (ws.path / "app.py").write_text("print('fixed')\n")
     task = store.create_task("fix", status="running", source="locks", repo="r")
-    monkeypatch.setattr(orchestrate, "_sampling", lambda *a, **kw: trust.Sampling(False))
+    monkeypatch.setattr(verifying, "_sampling", lambda *a, **kw: trust.Sampling(False))
     # its cell's record lets this pass through unchecked: nothing runs beside the check
     assert orchestrate._ahead(t.ok(), store=store, task=task, **common) is None
 

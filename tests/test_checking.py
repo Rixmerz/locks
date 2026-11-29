@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from locks import criteria, findings, flow, isolate, launch, orchestrate, risk
+from locks import criteria, findings, flow, isolate, launch, orchestrate, risk, verifying
 from locks.escalate import Attempt, Failure, Move, decide
 from locks.launch import LaunchSpec, WorkerResult
 from locks.matrix import LADDERS, Cell
@@ -559,7 +559,7 @@ def test_code_a_test_of_the_repository_imports_is_not_untested_in_a_javascript_l
 
 def test_a_change_the_orchestrator_reads_uses_the_work_s_own_directory_for_its_tests(git_repo, monkeypatch):
     from locks.orchestrate import _risk_of_change
-    monkeypatch.setattr(orchestrate, "_unlinked", lambda *a: [])
+    monkeypatch.setattr(verifying, "_unlinked", lambda *a: [])
 
     class Plan:
         risk = risk.Risk("medium")

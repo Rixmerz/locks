@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from locks import evidence, orchestrate, risk
+from locks import evidence, orchestrate, risk, verifying
 
 
 class _Plan:
@@ -13,7 +13,7 @@ class _Plan:
 
 
 def test_a_change_that_renders_ui_is_high_only_with_the_setting(monkeypatch, tmp_path: Path):
-    monkeypatch.setattr(orchestrate, "_unlinked", lambda *a: [])
+    monkeypatch.setattr(verifying, "_unlinked", lambda *a: [])
     plan = _Plan()
     monkeypatch.setenv("LOCKS_UI_CHECK", "off")
     orchestrate._risk_of_change(plan, ["src/components/Card.tsx"], tmp_path, None)

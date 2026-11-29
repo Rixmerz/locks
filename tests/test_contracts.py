@@ -184,7 +184,7 @@ def test_the_rows_a_fix_s_check_answers_are_in_the_words_its_re_check_reads():
     re-check from them only when every row reads `fixed` (`workflows._ledger`)."""
     from locks import ledger
 
-    orchestrate_src = (SRC / "orchestrate.py").read_text()
+    orchestrate_src = (SRC / "verifying.py").read_text()
     workflows_src = (SRC / "workflows.py").read_text()
     assert ledger.WORDS["recheck"][0] == "fixed" and 'ledger_mod.WORDS["recheck"]' in orchestrate_src
     assert '"verdicts": list(answered.values())' in orchestrate_src

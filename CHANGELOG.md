@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-29
+
 ### Fixed
 
 - `locks cells` showed a kind's pooled any-size start as its start without the floor it serves: it now says "serves sizes up to N" (`standards.pooled_floor`), and the JSON carries `serves_up_to`.

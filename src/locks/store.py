@@ -1038,6 +1038,18 @@ class Store:
             [_days_ago(days), *params]).fetchall()
         return [dict(r) for r in rows]
 
+    def late_check_spend(self, *, days: int = 7, repo: str | None = None) -> list[dict]:
+        """What the independent checks run after an ending cost, by the check's cell: they are events of the
+        task (`verified` with `late`), never an attempt's row, and `worker_spend` alone never saw them."""
+        scope, params = ("AND t.repo = ?", [repo]) if repo is not None else ("", [])
+        rows = self._conn.execute(
+            "SELECT json_extract(e.data, '$.cell') AS cell, count(*) AS checks, "  # noqa: S608
+            "round(sum(coalesce(json_extract(e.data, '$.cost_usd'), 0)), 4) AS usd "
+            "FROM events e JOIN tasks t ON t.id = e.task_id "
+            "WHERE e.kind = 'verified' AND json_extract(e.data, '$.late') = 1 AND e.ts >= ? "
+            f"{scope} GROUP BY cell ORDER BY usd DESC", [_days_ago(days), *params]).fetchall()
+        return [{**dict(r), "cell": r["cell"] or "—"} for r in rows]
+
     def spend_by_day(self, *, days: int = 14) -> list[dict]:
         """Per day: session usage per model family and worker dollars."""
         sessions = self._conn.execute(
@@ -1047,7 +1059,12 @@ class Store:
         workers = self._conn.execute(
             "SELECT substr(created_at, 1, 10) AS day, round(sum(cost_usd), 4) AS usd, count(*) AS attempts "
             "FROM attempts WHERE created_at >= ? GROUP BY day ORDER BY day", (_days_ago(days),)).fetchall()
-        return [{"kind": "session", **dict(r)} for r in sessions] + [{"kind": "worker", **dict(r)} for r in workers]
+        late = self._conn.execute(
+            "SELECT substr(ts, 1, 10) AS day, round(sum(coalesce(json_extract(data, '$.cost_usd'), 0)), 4) AS usd, "
+            "0 AS attempts FROM events WHERE kind = 'verified' AND json_extract(data, '$.late') = 1 AND ts >= ? "
+            "GROUP BY day ORDER BY day", (_days_ago(days),)).fetchall()
+        return ([{"kind": "session", **dict(r)} for r in sessions] + [{"kind": "worker", **dict(r)} for r in workers]
+                + [{"kind": "worker", **dict(r)} for r in late])
 
     def routing_stats(self, since: str = "") -> list[dict]:
         """Per kind of task: how many ran, where they started and passed, how often

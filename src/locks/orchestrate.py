@@ -3660,7 +3660,8 @@ def _late_check(store: Store, task_id: int, *, text: str, kind: str, risk: risk_
     blockers, carried = _carry(blockers) if verdict.passed else (blockers, [])
     undecided = _undecided(verdict, blockers, retried)
     store.add_event(task_id, "verified", seq=deferred["nth"], late=True, cell=vcell.label, carried=len(carried),
-                    **({"undecided": undecided} if undecided else {}), **({"retried_turns": retried} if retried else {}),
+                    **({"undecided": undecided} if undecided else {}),
+                    **({"retried_turns": retried} if retried else {}),
                     **({"tracer_unanswered": unanswered} if unanswered else {}), **({"unread": True} if unread else {}),
                     worker=deferred["cell"].label, risk=risk.data(),
                     verdict=verdict.verdict, passed=not blockers and verdict.passed, findings=list(shown)[:20],
@@ -4229,7 +4230,8 @@ def _judged(result: launch.WorkerResult, verdict: launch.WorkerResult, *, vcell:
                     **({"tracer_unanswered": unanswered} if unanswered else {}),
                     **({"beside_check": True, "beside_check_s": round(overlapped_s, 2)} if beside else {}))
     if not decided:
-        say(f"locks: #{task_id} the independent check could not decide ({undecided}); the pass stands on locks' own check")
+        say(f"locks: #{task_id} the independent check could not decide ({undecided}); "
+            "the pass stands on locks' own check")
         return dataclasses.replace(result, cost_usd=cost, evidence=result.evidence + "\n\n[independent check "
                                    f"inconclusive: {clip(verdict.summary, 300)}]"), None, ledger, corrections, ()
     if not blockers:

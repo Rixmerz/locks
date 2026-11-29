@@ -96,8 +96,19 @@ def runs(tasks: Sequence[Mapping[str, Any]], events: Sequence[Mapping[str, Any]]
     out = []
     for task in tasks:
         current: dict[str, Any] | None = None
+        last: dict[str, Any] | None = None
         for event in by_task.get(int(task["id"]), ()):
             kind, data = event["kind"], event["data"] or {}
+            if kind == "verified" and data.get("late") and current is None and last is not None:
+                # The check run after the ending (`late_verifier`) comes after the run's own `finished`: its
+                # cost is the run's, and so is the check it made.
+                paid = _number(data.get("cost_usd")) or 0
+                last["cost_usd"] = round(last["cost_usd"] + paid, 4)
+                last["verifier_cost_usd"] = round(last["verifier_cost_usd"] + paid, 4)
+                last["late_check_usd"] = round(last["late_check_usd"] + paid, 4)
+                last["verified"] += 1
+                last["verifier_blocked"] += 0 if data.get("passed") else 1
+                continue
             if kind == "planned":
                 current = _start(task, event)
                 continue
@@ -134,7 +145,8 @@ def runs(tasks: Sequence[Mapping[str, Any]], events: Sequence[Mapping[str, Any]]
             elif kind == "moved":
                 current["moves"].append(data.get("move"))
             elif kind == "finished":
-                out.append(_end(current, event))
+                last = _end(current, event)
+                out.append(last)
                 current = None
     return out
 
@@ -155,7 +167,8 @@ def _start(task: Mapping[str, Any], event: Mapping[str, Any]) -> dict[str, Any]:
         "_open_suspended": None, "_open_attempt": None, "_open_turns": None,
         "attempts": 0, "first_try": None, "verified": 0, "verifier_blocked": 0, "moves": [], "cells": [],
         "cost_usd": 0.0, "turns": 0, "input_tokens": 0, "output_tokens": 0, "refused": 0,
-        "cache_read_tokens": 0, "measured_input_tokens": 0, "verifier_cost_usd": 0.0, "tokens": 0,
+        "cache_read_tokens": 0, "measured_input_tokens": 0, "verifier_cost_usd": 0.0,
+        "late_check_usd": 0.0, "tokens": 0,
         "livespec_handed": False, "livespec_calls": 0, "livespec_tools": {}, "lost_usd": 0.0,
         "calls": 0, "failed_calls": 0, "check_runs": 0, "fix_cycles": 0, "calls_before_edit": None,
         "session_context": None, "session_chars": 0, "brief_chars": None,

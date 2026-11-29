@@ -1277,7 +1277,8 @@ def test_a_late_check_that_stays_undecided_says_why_everywhere(git_repo, store, 
     assert report.status == "done" and store.get_task(report.task_id)["status"] == "done"
     verified = store.last_event(report.task_id, "verified")["data"]
     assert not verified["passed"] and verified["blocking"] == 0
-    assert "used all its turns without a verdict" in verified["undecided"] and "asked again with 80" in verified["undecided"]
+    assert "used all its turns without a verdict" in verified["undecided"]
+    assert "asked again with 80" in verified["undecided"]
     assert verified["cost_usd"] == pytest.approx(0.17)  # both runs are paid and counted
     assert any("could not decide" in line and "locks' own check" in line for line in said)
     from locks import cli
@@ -1294,6 +1295,29 @@ def test_an_inline_check_out_of_turns_is_recorded_undecided_on_the_card(git_repo
     assert card["ran"] and not card["passed"] and "used all its turns" in card["undecided"]
     from locks import hooks
     assert "independent check UNDECIDED" in hooks.verdict_summary({"independent": card})
+
+
+def test_the_cost_of_a_late_check_is_in_spend_and_stats(git_repo, store, late, capsys):
+    """A check run after the ending is an event of its task, no attempt's row: `locks spend` summed the
+    attempts alone and `locks stats` the run's own `finished`, so every late check was paid and never shown."""
+    from locks import analysis, usage
+    script = Script(passing(), check("pass"), write="app.py")
+    report = run("fix the cart total", git_repo, store, Options(verify="true"), registry={}, launcher=script,
+                 classifier=kind("implement"))
+    assert store.last_event(report.task_id, "verified")["data"]["late"]
+    spent = usage.spend(store, days=1)
+    assert [r["usd"] for r in spent["workers"]] == [pytest.approx(0.1)]
+    assert [(r["cell"], r["checks"], r["usd"]) for r in spent["late_checks"]] == [("sonnet/high", 1, 0.05)]
+    assert spent["total_usd"] == pytest.approx(0.15)
+    stats = analysis.compute(store, days=1)["summary"]
+    assert stats["cost_usd"] == pytest.approx(0.15) and stats["verifier_cost_usd"] == pytest.approx(0.05)
+    assert "independent checks $0.05" in analysis.text(analysis.compute(store, days=1))
+    from locks import cli
+    assert cli.main(["spend", "--days", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "$0.15 at API rates" in out and "run after an ending" in out and "1 checks  $0.05" in out
+    assert store.get_task(report.task_id)["cost_usd"] == pytest.approx(0.15)
+    assert any(r["usd"] == pytest.approx(0.05) for r in store.spend_by_day(days=1) if r["kind"] == "worker")
 
 
 def test_work_something_waits_on_is_checked_before_its_ending(git_repo, store, late):

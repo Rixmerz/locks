@@ -1742,6 +1742,10 @@ def cmd_spend(args: argparse.Namespace) -> int:
     for row in report["workers"]:
         print(f"  {row['cell']:<14} {row['attempts']:>3} attempts  {row['passed'] or 0:>3} passed  "
               f"${row['usd'] or 0:.2f}")
+    if report["late_checks"]:
+        print("independent checks run after an ending (counted in the total, no attempt's):")
+        for row in report["late_checks"]:
+            print(f"  {row['cell']:<14} {row['checks']:>3} checks  ${row['usd'] or 0:.2f}")
     return 0
 
 

@@ -275,9 +275,13 @@ def spend(store: Store, *, days: int = 7, repo: str | None = None) -> dict[str, 
                                    row["cache_read"], row["cache_write"]), 4)
         row["family"] = family(row["model"])
     workers = store.worker_spend(days=days, repo=repo)
+    # The independent checks run after an ending are no attempt's: counted apart, in the same total.
+    late = store.late_check_spend(days=days, repo=repo)
     return {
         "days": days,
         "sessions": sessions,
         "workers": workers,
-        "total_usd": round(sum(r["usd"] for r in sessions) + sum(w["usd"] for w in workers), 4),
+        "late_checks": late,
+        "total_usd": round(sum(r["usd"] for r in sessions) + sum(w["usd"] or 0 for w in workers)
+                           + sum(c["usd"] or 0 for c in late), 4),
     }

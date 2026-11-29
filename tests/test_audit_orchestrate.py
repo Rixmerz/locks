@@ -171,7 +171,8 @@ def test_a_point_on_work_that_changed_files_and_names_what_its_surfaces_kept_out
         f"locks resume {report.task_id} --surface tests/test_learning.py")
 
 
-def test_a_spec_bug_with_nothing_to_widen_by_is_still_a_wrong_task(git_repo, store):
+def test_a_spec_bug_with_nothing_to_widen_by_is_still_a_wrong_task(git_repo, store, monkeypatch):
+    monkeypatch.setenv("LOCKS_DETECT_CHECK", "off")  # the repository's own tests are no check of this one
     repo = _repo_with_tests(git_repo)
     # It changed a file, but names no surface that kept it from anything.
     wrong = _spec_bug("the request contradicts tests/test_learning.py")

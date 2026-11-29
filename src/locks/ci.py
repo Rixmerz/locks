@@ -593,6 +593,68 @@ def bypassed(command: str, where: Path | None) -> str | None:
     return None
 
 
+#: What `npm init` writes as a test script: it exits 1 and tests nothing.
+_NO_TEST = re.compile(r"no test specified", re.IGNORECASE)
+#: A Makefile's `test` target.
+_MAKE_TEST = re.compile(r"^test\s*:", re.MULTILINE)
+
+
+def _text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _uses_pytest(place: Path) -> str | None:
+    """Why `place` runs pytest, from its manifests, or None: a pytest config, a pytest dependency, or tests
+    written for it (`conftest.py`, `test_*.py` under `tests/` or `test/`)."""
+    if (place / "pytest.ini").is_file():
+        return "pytest.ini"
+    pyproject = _text(place / "pyproject.toml")
+    if re.search(r"^\[tool\.pytest", pyproject, re.MULTILINE):
+        return "pyproject.toml [tool.pytest]"
+    if "[tool:pytest]" in _text(place / "setup.cfg"):
+        return "setup.cfg [tool:pytest]"
+    if re.search(r"^\[pytest\]", _text(place / "tox.ini"), re.MULTILINE):
+        return "tox.ini [pytest]"
+    if re.search(r"\bpytest\b", pyproject) or re.search(r"^pytest\b", _text(place / "requirements-dev.txt"),
+                                                         re.MULTILINE):
+        return "pytest in its dependencies"
+    if (place / "conftest.py").is_file() or any(
+            next(iter((place / d).glob("test_*.py")), None) or next(iter((place / d).glob("*_test.py")), None)
+            for d in ("tests", "test") if (place / d).is_dir()):
+        return "pytest-style tests"
+    return None
+
+
+def detect(where: Path) -> tuple[str, str] | None:
+    """The command that runs a project's tests and where it was read from, when its manifests say one:
+    `npm test` (or its package manager's) when package.json has a test script that tests something,
+    `deno task test`, pytest (a config, a dependency or tests written for it), `go test ./...` (go.mod),
+    `cargo test` (Cargo.toml), `make test` (a Makefile target). The first of these in that order; None when
+    no manifest names one. Read only, no model, never runs the command."""
+    for place in _places(where):
+        test = _package_scripts(place).get("test")
+        if test and not _NO_TEST.search(test):
+            lock = next((cmd for name, cmd in (("pnpm-lock.yaml", "pnpm test"), ("yarn.lock", "yarn test"),
+                                               ("bun.lock", "bun run test"), ("bun.lockb", "bun run test"))
+                         if (place / name).is_file()), "npm test")
+            return lock, "package.json's test script"
+        if _deno_tasks(place).get("test"):
+            return "deno task test", "deno.json's test task"
+        if (why := _uses_pytest(place)) is not None:
+            python = ".venv/bin/python" if (place / ".venv" / "bin" / "python").is_file() else "python3"
+            return f"{python} -m pytest -q", why
+        if (place / "go.mod").is_file():
+            return "go test ./...", "go.mod"
+        if (place / "Cargo.toml").is_file():
+            return "cargo test", "Cargo.toml"
+        if _MAKE_TEST.search(_text(place / "Makefile")) or _MAKE_TEST.search(_text(place / "makefile")):
+            return "make test", "the Makefile's test target"
+    return None
+
+
 #: How a runner the check uses runs only the tests near some files: `{files}` is where they go.
 _RELATED = (
     ("vitest", "npx vitest related --run {files}"),

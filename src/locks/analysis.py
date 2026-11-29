@@ -168,7 +168,7 @@ def _start(task: Mapping[str, Any], event: Mapping[str, Any]) -> dict[str, Any]:
         "attempts": 0, "first_try": None, "verified": 0, "verifier_blocked": 0, "moves": [], "cells": [],
         "cost_usd": 0.0, "turns": 0, "input_tokens": 0, "output_tokens": 0, "refused": 0,
         "cache_read_tokens": 0, "measured_input_tokens": 0, "verifier_cost_usd": 0.0,
-        "late_check_usd": 0.0, "tokens": 0,
+        "late_check_usd": 0.0, "unchecked": False, "proof": None, "tokens": 0,
         "livespec_handed": False, "livespec_calls": 0, "livespec_tools": {}, "lost_usd": 0.0,
         "calls": 0, "failed_calls": 0, "check_runs": 0, "fix_cycles": 0, "calls_before_edit": None,
         "session_context": None, "session_chars": 0, "brief_chars": None,
@@ -241,6 +241,10 @@ def _end(run: dict[str, Any], event: Mapping[str, Any]) -> dict[str, Any]:
     run["status"] = data.get("status")
     run["stop"] = data["stop"].get("cause") if isinstance(data.get("stop"), dict) else None
     run["final_cell"] = data.get("final_cell")
+    # A pass nothing checked but the worker's word (no check given or found), and what a check proved.
+    card = data.get("verdict") if isinstance(data.get("verdict"), Mapping) else {}
+    run["unchecked"] = bool(card.get("no_check"))
+    run["proof"] = (card.get("check") or {}).get("proof") if isinstance(card.get("check"), Mapping) else None
     run["wall_s"] = _number(data.get("wall_s")) or _between(run["started_at"], run["ended_at"])
     # The run's own account of its cost wins: it holds the classification and the checks.
     run["cost_usd"] = round(_number(data.get("cost_usd")) or run["cost_usd"], 4)
@@ -378,6 +382,8 @@ def _summary(found: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         "hours": round(hours, 2), "minutes_per_pass": round(hours * 60 / len(passed), 1) if passed else None,
         "verified_rate": round(sum(r["verified"] > 0 for r in found) / len(found), 3) if found else None,
         "verifier_cost_usd": round(sum(r["verifier_cost_usd"] for r in found), 2),
+        "unchecked": sum(r["unchecked"] for r in passed),
+        "proofs": dict(Counter(r["proof"] for r in passed if r["proof"])),
         "cache_read_share": _share(sum(r["cache_read_tokens"] for r in found),
                                    sum(r["measured_input_tokens"] for r in found)),
         "refused_rate": round(sum(r["refused"] > 0 for r in found) / len(found), 3) if found else None,
@@ -1053,6 +1059,20 @@ def _usd(value: float | None) -> str:
     return "—" if value is None else f"${value:.2f}"
 
 
+def _check_lines(s: Mapping[str, Any]) -> list[str]:
+    """What the passes were held to: how many rest on the worker's word alone (no check given or found),
+    and what the checks that ran proved, said only when there is something to say."""
+    lines = []
+    if s.get("unchecked"):
+        lines.append(f"unchecked: {s['unchecked']} of {s['passed']} pass(es) rest on the worker's word only "
+                     "(no check was given or found)")
+    if s.get("proofs"):
+        names = {"fixed": "fixed (failed at the base, pass now)", "green": "green before and after",
+                 "failing_at_base": "still failing as at the base"}
+        lines.append("checks proved: " + ", ".join(f"{n} {names.get(k, k)}" for k, n in sorted(s["proofs"].items())))
+    return lines
+
+
 def text(report: Mapping[str, Any]) -> str:
     s = report["summary"]
     scope = report["repo"] or "every repository"
@@ -1070,6 +1090,7 @@ def text(report: Mapping[str, Any]) -> str:
             f"{_seconds(s['queued_p50_s'])}  {s['hours']}h in all, {s['minutes_per_pass'] or '—'} min per pass",
             f"cost {_usd(s['cost_usd'])}  per pass {_usd(s['cost_per_pass_usd'])}  p50 {_usd(s['cost_p50_usd'])}"
             f"  independent checks {_usd(s['verifier_cost_usd'])}  cache read {_rate(s['cache_read_share'])}",
+            *_check_lines(s),
             "",
         ]
         ph = report["phases"]

@@ -1397,8 +1397,16 @@ See [`src/locks/skills/README.md`](src/locks/skills/README.md) and
   or code changed that no test of the repository covers (a test file
   that imports it or is named for it, found in the repository, not only among
   the changed files). Only ever raised.
+- **What the check proved.** locks' own check (`--verify`, or the project's
+  test command when none is given and its manifests name one) is also run at
+  the commit the work started from, and the verdict says which it was: `fixed`
+  (it failed there and passes now), `green` (it passed before and after: no
+  regression, no proof the change works) or still failing as at the base (not
+  a passing check; those failures predate the work). With no check at all the
+  pass is marked "unchecked: the worker's word only".
 - **Independent verifier.** A high-risk pass, or a medium one a cheap cell
-  made, is re-checked by another cell that sees the request and the diff, not
+  made (not one only the request's words or paths made high, once the check
+  proved the fix), is re-checked by another cell that sees the request and the diff, not
   the worker's summary, at high effort on the work's model. It measures what
   it reports (layout-inspector, when the work had it), never judges taste. A
   blocker that persists, or progress (every earlier blocker fixed and a new one

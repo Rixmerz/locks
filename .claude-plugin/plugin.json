@@ -177,6 +177,18 @@
       "description": "The local web board (`/locks:ui`). It costs no token either way: off, nothing of it starts, and `locks tasks`, `locks stats` and `locks show N` say the same in the terminal.",
       "default": true
     },
+    "detect_check": {
+      "type": "boolean",
+      "title": "Find the check when none is given",
+      "description": "A writing task sent with no --verify is checked by the project's own test command, read from its manifests (npm test, pytest, go test ./..., cargo test, make test) and named in the report as detected. When none is found the task ends marked \"unchecked: the worker's word only\". Off: no check unless one is given.",
+      "default": true
+    },
+    "check_proof": {
+      "type": "boolean",
+      "title": "Say what a passing check proved",
+      "description": "A passing check is also run at the commit the work started from, so the verdict says whether it failed there and passes now (the change fixed it) or was green before and after (no regression, nothing more). A pass the risk heuristic alone would have sent to the independent check again is not sent once the check proved the fix. Costs one run of the check per base commit and day. Off: a pass is just passed.",
+      "default": true
+    },
     "ui_check": {
       "type": "boolean",
       "title": "Check rendered UI rendered",

@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- What a check proved is said (`check_proof`, on by default): a passing check is also run at the task's base (kept per repository, base and command for a day), and the verdict, report, ending, `locks show` and `locks stats` say `fixed` (failed at the base, passes now), `green` (passed before and after: no regression, no proof the change works) or `failing_at_base`. A check that still fails as it did at the base is no longer printed as a pass: the verdict line says the check FAILS and those failures predate the work (`passed` is false and `stood` true on the card; the task still ends `done`).
+- A task sent with no `--verify` finds the project's check (`detect_check`, on by default; `ci.detect`: package.json's test script with its package manager, `deno task test`, pytest, `go test ./...`, `cargo test`, `make test`), names it as detected in the plan, the report and the verdict, and drops it with a said reason when `preflight` says it cannot start here. With none found the pass is marked "unchecked: the worker's word only" in the run output, `locks show`, the ending and `locks stats` ("unchecked: N of M passes").
+
+### Changed
+
+- The independent check is no longer run for a tier the heuristic alone raised (the request's words or a path's area) once locks' check proved the fix (`fixed`). It stays for changed code no test covers, an unreadable or broad change, rendered UI, an unlinked spec, a kind that asks for it, a task with no check and a check that only stayed green.
+
 ### Fixed
 
 - "Changed code with no test beside it" is checked for real (`risk.covering`): a changed source file counts as tested when a test file of the repository imports it or names its path or is named for it (`test_x.py`, `x_test.go`, `x.test.ts`, `__tests__/`, `spec/`, the Python `src` layout and a JS one), not only when a test is among the changed files. Code that tests already cover is medium ("…that tests already in the repository cover (tests/test_total.py)"); code none covers stays high ("…that no test in the repository references"). A fix of `calc/pricing.py` beside `tests/test_total.py` no longer pays a $0.25 independent check on a $0.22 change.

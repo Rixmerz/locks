@@ -344,9 +344,8 @@ def _references(code: str) -> re.Pattern[str]:
     n, f = re.escape(name), re.escape(folder)
     pieces = [rf"(?<![\w./-])(?:{'|'.join(slashed)})\b" if slashed else "",
               rf"(?<![\w])(?:{'|'.join(dotted)})\b" if dotted else ""]
-    if name in _GENERIC:
-        if folder:
-            pieces.append(rf"^\s*from\s+[\w.]*\b{f}\s+import\s+[^\n]*\b{n}\b")
+    if name in _GENERIC and folder:
+        pieces.append(rf"^\s*from\s+[\w.]*\b{f}\s+import\s+[^\n]*\b{n}\b")
     else:
         pieces += [rf"^\s*(?:from|import|use|using|require|include|#include)\b[^\n]*\b{n}\b",
                    rf"""['"](?:[^'"\n]*/)?{n}{_CODE_EXT}['"]"""]
@@ -377,8 +376,8 @@ def covering(root: Path, code: Sequence[str]) -> dict[str, str]:
 
     found: dict[str, str] = {}
     for c in code:
-        name = _unit(c)[0].lower()
-        if name not in _GENERIC and name in names:
+        name, folder = _unit(c)[0].lower(), _unit(c)[1]
+        if not (name in _GENERIC and folder) and name in names:
             found[c] = names[name]
             continue
         seen = _references(c)
@@ -424,6 +423,12 @@ def of_change(risk: Risk, changed: Sequence[str] | None, root: Path | None = Non
     return risk
 
 
-def needs_verifier(risk: Risk, *, cheap: bool) -> bool:
-    """A change high in risk is always verified; a medium one when a cheap cell made it."""
-    return risk.tier == "high" or (risk.tier == "medium" and cheap)
+def needs_verifier(risk: Risk, *, cheap: bool, proven: bool = False) -> bool:
+    """A change high in risk is verified, a medium one when a cheap cell made it. `proven`: locks' own check
+    failed before the work and passes after it. That answers a tier the heuristic alone raised (the
+    request's words, a path's area) and nothing else: changed code no test covers, a change that could not
+    be read, a broad one, rendered UI, a spec no code names, a kind that asks for it (`Risk.firm`), and a
+    task with no such proof, are still checked."""
+    if risk.tier == "high":
+        return not (proven and not risk.firm)
+    return risk.tier == "medium" and cheap

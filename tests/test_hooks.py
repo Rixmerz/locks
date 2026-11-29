@@ -540,7 +540,8 @@ def test_a_passing_ending_carries_its_verdict_so_the_session_never_redoes_the_wo
     gaps = {"criteria": [{"id": "S1", "met": False, "evidence": "not built"}], "check": None,
             "independent": {"ran": False, "why": "a blind review step of this workflow reads the change next"}}
     lines = hooks.verdict_lines(gaps)
-    assert lines[0] == ("  no check was given: say so to the person, 0/1 criteria met, independent check not run "
+    assert lines[0] == ("  UNCHECKED: the worker's word only (no check was given or found): say so to the person, "
+                        "0/1 criteria met, independent check not run "
                         "(a blind review step of this workflow reads the change next)")
     assert "  S1 NOT met: not built" in lines
     assert lines[-1].endswith("not checked or not met")

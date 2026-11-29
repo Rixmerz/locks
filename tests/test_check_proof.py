@@ -1,0 +1,246 @@
+"""What locks' check proved (`fixed`, `green`, `failing_at_base`), when it stands in for the independent check,
+and the check locks finds when none is given."""
+from __future__ import annotations
+
+import json
+import subprocess
+
+import pytest
+
+from locks import analysis, ci, cli, hooks, orchestrate
+from locks.orchestrate import Options, run
+
+from .test_checking import BUG, check, kind, late, passing, verifier_on  # noqa: F401  (fixtures)
+from .test_orchestrate import Script, ok
+
+
+@pytest.fixture
+def proof(monkeypatch):
+    monkeypatch.setenv("LOCKS_CHECK_PROOF", "on")
+
+
+def _commit(repo, files):
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "more"], cwd=repo, check=True)
+
+
+# --- task 6: what the verdict says the check proved ---------------------------------------------------
+
+
+def test_a_check_verdict_says_it_fixed_what_failed_before(git_repo, store, proof):
+    # app.py says nothing of "attempt" at the base; the work writes it.
+    report = run("fix the greeting", git_repo, store, Options(verify="grep -q attempt app.py"), registry={},
+                 launcher=Script(ok(), write="app.py"), classifier=kind("implement"))
+    assert report.status == "done" and report.proof == orchestrate.PROOF_FIXED
+    card = store.final_event(report.task_id)["data"]["verdict"]["check"]
+    assert card["passed"] and card["proof"] == "fixed"
+    line = "\n".join(hooks.verdict_lines(store.final_event(report.task_id)["data"]["verdict"]))
+    assert "failed at the base and passes now (the change fixed it)" in line
+    assert "failed at the base and passes now" in report.text()
+    assert "which failed at the base and passes now" in report.checked_text()
+    assert "verdict: " in _show(store, report.task_id) and "the change fixed it" in _show(store, report.task_id)
+
+
+def test_a_check_verdict_says_green_before_and_after_proves_no_regression_only(git_repo, store, proof):
+    report = run("fix the greeting", git_repo, store, Options(verify="test -f app.py"), registry={},
+                 launcher=Script(ok(), write="app.py"), classifier=kind("implement"))
+    assert report.status == "done" and report.proof == orchestrate.PROOF_GREEN
+    card = store.final_event(report.task_id)["data"]["verdict"]
+    assert card["check"]["proof"] == "green"
+    said = "\n".join(hooks.verdict_lines(card))
+    assert "passed before and after (no regression, no proof the change works)" in said
+    assert "no regression, no proof the change works" in report.text()
+
+
+def test_a_check_that_still_fails_as_at_the_base_is_never_worded_as_a_pass(git_repo, store, proof):
+    command = "echo 'FAIL legacy/old.test.js'; exit 1"
+    report = run("add the export button", git_repo, store, Options(verify=command), registry={},
+                 launcher=Script(ok(), write="f.py"), classifier=kind("implement"))
+    assert report.status == "done" and report.proof == orchestrate.PROOF_STILL
+    card = store.final_event(report.task_id)["data"]["verdict"]
+    assert card["check"]["proof"] == "failing_at_base" and card["check"]["passed"] is False
+    assert card["check"]["stood"] is True and card["check"]["failures"] == 1
+    said = "\n".join(hooks.verdict_lines(card))
+    assert f"locks' check `{command}` FAILS as it did at the base (1 failure(s) predate the work)" in said
+    assert "NOT a passing check" in said
+    assert " passed" not in said.splitlines()[0].split("independent")[0]
+    text = report.text()
+    assert "the check still FAILS, so it is not a pass of the check" in text
+    assert "checked by locks' own run of its check" not in text and "still FAILS, as it did at the base" in text
+    assert "FAILS as it did at the base" in _show(store, report.task_id)
+
+
+def test_a_base_that_cannot_tell_claims_no_proof(git_repo, store, tmp_path):
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=git_repo, capture_output=True, text=True).stdout.strip()
+    baseline = orchestrate.Baseline(store, 1, git_repo, base, tmp_path / "home")
+    assert orchestrate._prove(baseline, "true")["state"] == "green"
+    assert orchestrate._prove(baseline, "exit 3")["state"] == "fixed"
+    unsure = orchestrate._prove(baseline, "no-such-tool-anywhere")
+    assert unsure["state"] == "" and "exit 127" in unsure["why"]
+    gone = orchestrate.Baseline(store, 1, git_repo, "e" * 40, tmp_path / "home")
+    assert orchestrate._prove(gone, "true")["state"] == ""
+    assert orchestrate.proof_state(gone, None, True, "true") == ""
+
+
+def _show(store, task_id):
+    import contextlib
+    import io
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert cli.main(["show", str(task_id)]) == 0
+    return out.getvalue()
+
+
+# --- task 5: the heuristic alone no longer pays for an independent check ------------------------------
+
+
+HIGH_BY_WORDS = "fix the login token refresh"
+
+
+def test_a_proven_fix_the_heuristic_alone_called_high_is_not_checked_again(git_repo, store, late, proof):  # noqa: F811
+    _commit(git_repo, {"tests/test_app.py": "import app\n"})
+    script = Script(passing(), write="app.py")
+    report = run(HIGH_BY_WORDS, git_repo, store, Options(verify="grep -q attempt app.py"), registry={},
+                 launcher=script, classifier=kind("implement"))
+    assert report.status == "done" and report.proof == "fixed" and report.proven
+    assert len(script.specs) == 1 and not store.events_of(report.task_id, "verifier_deferred")
+    assert not store.events_of(report.task_id, "verified")
+    independent = store.final_event(report.task_id)["data"]["verdict"]["independent"]
+    assert independent["ran"] is False and independent["proven"] and "proof stands in for it" in independent["why"]
+
+
+def test_no_check_command_still_gets_the_independent_check(git_repo, store, verifier_on, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("LOCKS_DETECT_CHECK", "off")
+    _commit(git_repo, {"tests/test_app.py": "import app\n"})
+    script = Script(passing(), check("pass"), write="app.py")
+    report = run(HIGH_BY_WORDS, git_repo, store, registry={}, launcher=script, classifier=kind("implement"))
+    assert report.status == "done" and len(script.specs) == 2 and not report.proven
+    assert store.last_event(report.task_id, "verified")["data"]["passed"]
+
+
+def test_changed_code_no_test_covers_still_gets_the_late_check_whatever_the_proof(git_repo, store, late, proof):  # noqa: F811
+    script = Script(passing(), check("fail", [BUG]), write="app.py")
+    report = run(HIGH_BY_WORDS, git_repo, store, Options(verify="grep -q attempt app.py"), registry={},
+                 launcher=script, classifier=kind("implement"))
+    assert report.proof == "fixed" and not report.proven and report.late_check
+    assert len(script.specs) == 2 and store.last_event(report.task_id, "verified")["data"]["late"]
+    assert "no test in the repository references" in " ".join(report.plan.risk.reasons)
+
+
+def test_a_check_green_before_and_after_leaves_the_independent_check_to_the_risk(git_repo, store, late, proof):  # noqa: F811
+    _commit(git_repo, {"tests/test_app.py": "import app\n"})
+    script = Script(passing(), check("pass"), write="app.py")
+    report = run(HIGH_BY_WORDS, git_repo, store, Options(verify="test -f app.py"), registry={},
+                 launcher=script, classifier=kind("implement"))
+    assert report.proof == "green" and not report.proven and report.late_check and len(script.specs) == 2
+
+
+def test_needs_verifier_answers_only_the_heuristic_tiers_with_a_proof():
+    from locks import risk
+
+    words = risk.of_request(HIGH_BY_WORDS, "implement")
+    assert risk.needs_verifier(words, cheap=False) and not risk.needs_verifier(words, cheap=False, proven=True)
+    firm = risk.of_change(risk.of_request(HIGH_BY_WORDS, "implement"), ["a.py"])  # no root: no test among them
+    assert firm.firm and risk.needs_verifier(firm, cheap=False, proven=True)
+    assert risk.needs_verifier(risk.of_request("audit it", "review-critical"), cheap=False, proven=True)
+    assert risk.needs_verifier(risk.of_change(risk.Risk("medium"), None), cheap=False, proven=True)
+    assert risk.needs_verifier(risk.Risk("medium"), cheap=True, proven=True)  # a cheap cell is no heuristic
+
+
+# --- task 7: the check locks finds -------------------------------------------------------------------
+
+
+def test_the_project_s_own_test_command_is_read_from_its_manifests(tmp_path):
+    def where(name, files):
+        d = tmp_path / name
+        d.mkdir()
+        for f, text in files.items():
+            (d / f).parent.mkdir(parents=True, exist_ok=True)
+            (d / f).write_text(text)
+        return d
+
+    npm = where("npm", {"package.json": json.dumps({"scripts": {"test": "jest"}})})
+    assert ci.detect(npm) == ("npm test", "package.json's test script")
+    assert ci.detect(where("pnpm", {"package.json": json.dumps({"scripts": {"test": "vitest"}}),
+                                    "pnpm-lock.yaml": ""}))[0] == "pnpm test"
+    placeholder = where("init", {"package.json": json.dumps(
+        {"scripts": {"test": "echo \"Error: no test specified\" && exit 1"}})})
+    assert ci.detect(placeholder) is None
+    assert ci.detect(where("deno", {"deno.json": json.dumps({"tasks": {"test": "deno test"}})}))[0] == \
+        "deno task test"
+    assert ci.detect(where("py", {"pyproject.toml": "[tool.pytest.ini_options]\naddopts = '-q'\n"})) == (
+        "python3 -m pytest -q", "pyproject.toml [tool.pytest]")
+    assert ci.detect(where("py2", {"tests/test_a.py": "def test_a(): ..."}))[0] == "python3 -m pytest -q"
+    assert ci.detect(where("go", {"go.mod": "module x\n"})) == ("go test ./...", "go.mod")
+    assert ci.detect(where("rs", {"Cargo.toml": "[package]\n"})) == ("cargo test", "Cargo.toml")
+    assert ci.detect(where("mk", {"Makefile": "build:\n\tcc x.c\n\ntest:\n\t./run\n"})) == (
+        "make test", "the Makefile's test target")
+    assert ci.detect(where("none", {"README.md": "hi"})) is None
+
+
+@pytest.fixture
+def detecting(monkeypatch):
+    monkeypatch.setenv("LOCKS_DETECT_CHECK", "on")
+
+
+def test_a_task_with_no_check_uses_the_one_it_found_and_says_so(git_repo, store, detecting):
+    _commit(git_repo, {"Makefile": "test:\n\ttest -f app.py\n"})
+    script = Script(ok(), write="app.py")
+    report = run("fix the greeting", git_repo, store, registry={}, launcher=script, classifier=kind("implement"))
+    assert report.status == "done" and report.check == "make test" and report.detected.startswith("make test")
+    assert any("locks detected `make test` from the Makefile's test target" in r for r in report.plan.reasons)
+    assert "detected: no --verify was given" in report.checked_text()
+    card = store.final_event(report.task_id)["data"]["verdict"]
+    assert card["check"]["command"] == "make test" and "make test" in card["check"]["detected"]
+    assert "[detected, no --verify was given]" in "\n".join(hooks.verdict_lines(card))
+    # The detected command is no person's word: a resume finds it again, so it is not stored.
+    assert "verify" not in json.loads(store.get_task(report.task_id)["options"])
+
+
+def test_a_task_with_no_check_and_none_found_ends_marked_unchecked(git_repo, store, detecting, no_verifier):
+    report = run("fix the greeting", git_repo, store, registry={}, launcher=Script(ok(), write="app.py"),
+                 classifier=kind("implement"))
+    assert report.status == "done" and not report.check
+    assert any(r.startswith("unchecked: no --verify was given and no test command was found") for r in
+               report.plan.reasons)
+    assert "unchecked: the worker's word only" in report.text()
+    card = store.final_event(report.task_id)["data"]["verdict"]
+    assert card["no_check"] == "unchecked: the worker's word only"
+    assert hooks.verdict_lines(card)[0].startswith("  UNCHECKED: the worker's word only")
+    assert "UNCHECKED: the worker's word only" in _show(store, report.task_id)
+    stats = analysis.compute(store, days=1)
+    assert stats["summary"]["unchecked"] == 1
+    assert "unchecked: 1 of 1 pass(es) rest on the worker's word only" in analysis.text(stats)
+
+
+def test_detection_can_be_turned_off_and_never_replaces_a_given_check(git_repo, store, monkeypatch, no_verifier):
+    _commit(git_repo, {"Makefile": "test:\n\ttrue\n"})
+    monkeypatch.setenv("LOCKS_DETECT_CHECK", "off")
+    off = run("fix the greeting", git_repo, store, registry={}, launcher=Script(ok(), write="app.py"),
+              classifier=kind("implement"))
+    assert not off.check and not off.detected
+    monkeypatch.setenv("LOCKS_DETECT_CHECK", "on")
+    given = run("fix it", git_repo, store, Options(verify="test -f app.py"), registry={},
+                launcher=Script(ok(), write="app.py"), classifier=kind("implement"))
+    assert given.check == "test -f app.py" and not given.detected
+    reading = run("explain the greeting", git_repo, store, registry={}, launcher=Script(ok()),
+                  classifier=kind("explore"))
+    assert not reading.check
+
+
+def test_a_found_command_that_cannot_start_here_is_left_out_and_said(git_repo, store, detecting, no_verifier,
+                                                                    monkeypatch):
+    from types import SimpleNamespace
+
+    _commit(git_repo, {"Makefile": "test:\n\ttrue\n"})
+    monkeypatch.setattr(orchestrate.preflight, "check",
+                        lambda *a, **k: SimpleNamespace(ok=False, reason=lambda: "`make` is not on the PATH"))
+    report = run("fix the greeting", git_repo, store, registry={}, launcher=Script(ok(), write="app.py"),
+                 classifier=kind("implement"))
+    assert report.status == "done" and not report.check
+    assert any("`make test` (the Makefile's test target) was found but cannot start here (`make` is not on the PATH)"
+               in r and "worker's word only" in r for r in report.plan.reasons)

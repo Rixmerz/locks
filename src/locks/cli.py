@@ -33,7 +33,7 @@ from locks import (
 from locks import findings as findings_mod
 from locks.classify import classify
 from locks.escalate import WORKER_GUARD, Attempt, Failure
-from locks.matrix import EFFORTS, KINDS, LADDERS, MODEL_ORDER, Cell
+from locks.matrix import EFFORTS, KINDS, LADDERS, MODEL_ORDER, READ_ONLY_KINDS, Cell
 from locks.store import FIX_OUTCOMES, Store, home
 from locks.text import clip, title_of
 
@@ -1454,6 +1454,12 @@ def cmd_show(args: argparse.Namespace) -> int:
         ended = (store.final_event(args.id) or {}).get("data") or {}
         if ended.get("realized"):
             print(f"realized {ended['realized']}: {', '.join(ended.get('realized_why') or ()) or 'a small change'}")
+        if isinstance(ended.get("verdict"), dict):
+            # What the pass was held to, in the words the ending used: what its check proved, or that none
+            # ran and the worker's word is all there is.
+            from locks import hooks
+
+            print("verdict: " + hooks.verdict_summary(ended["verdict"], reading=task["kind"] in READ_ONLY_KINDS))
         if waits := dispatch.waiting(store, task):
             print(waits)
         if task["status"] == "running":

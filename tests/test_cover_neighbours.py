@@ -370,10 +370,11 @@ def test_the_diffs_of_a_task_with_nothing_to_show_are_none(store):
 def test_a_verdict_says_what_was_not_self_checked_and_nothing_of_a_check_it_cannot_tell():
     assert acp.verdict_text("not a card") == []
     lines = acp.verdict_text({"check": None, "independent": {"ran": False}, "unchecked": "it ran out of turns"})
-    assert lines == ["check: no check was given, so nothing ran the tests", "not self-checked: it ran out of turns"]
+    assert lines == ["check: unchecked: the worker's word only, no check was given or found",
+                     "not self-checked: it ran out of turns"]
     based = acp.verdict_text({"check": {"command": "npm test", "state": "failing at base, unchanged"}})
-    assert based == ["check: locks ran `npm test` and it passed (failing at base, unchanged: it fails at the base "
-                     "commit too, so the work stood)"]
+    assert based == ["check: locks ran `npm test` and it FAILS as it did at the base (failing at base, unchanged: "
+                     "not a passing check, the work stood)"]
 
 
 def test_a_stop_with_no_command_to_go_on_says_what_to_do_alone():

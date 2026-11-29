@@ -236,12 +236,15 @@ class Options:
     #: The orchestrating session this task's first attempt forks (`locks run --fork-session`,
     #: `host_fork.source`: its id), or why there is none (`missing`).
     host_fork: dict | None = None
+    #: Where the check came from when no `--verify` was given and locks found one (`ci.detect`): "" when
+    #: the check was given. Never stored: a resume finds it again.
+    detected: str = ""
 
     def stored(self) -> dict:
         """What a resumed run is started with again, as the task's `options`. A run
         in the checkout itself resumes there: in a worktree it could not see the
         uncommitted work it was continuing."""
-        values = {"verify": self.verify, "kind": self.kind,
+        values = {"verify": None if self.detected else self.verify, "kind": self.kind,
                   "allow_approval": self.allow_approval, "allow_tools": list(self.allow_tools),
                   "livespec": self.livespec, "no_isolate": not self.isolate, "role": self.role,
                   "step_role": self.step_role, "surfaces": list(self.surfaces),
@@ -398,15 +401,29 @@ class Report:
     alerts: list[str] = field(default_factory=list)
     #: locks' check failed only as it does at the base (`Baseline.found`): what it found, else None.
     preexisting: dict[str, Any] | None = None
+    #: What locks' passing check proves (`_prove`): "fixed" (failed at the base, passes now), "green" (passed
+    #: at both), "failing_at_base" (it still fails, only as at the base: `preexisting`), "" when unproven.
+    proof: str = ""
+    #: The check locks ran ("" when none was given or found), and where it came from when locks found it.
+    check: str = ""
+    detected: str = ""
+    #: The independent check was left out because locks' check proved the fix (`needs_verifier`'s `proven`).
+    proven: bool = False
     #: Why the passing worker never ran its own check (out of turns, refused), when locks' passed in its place.
     unchecked: str = ""
 
     def checked_text(self) -> str:
         """What checked the work, said as it is: "unverified" only when no check locks ran passed."""
         if self.checked == "locks":
-            return "checked by locks' own run of its check"
+            if self.proof == PROOF_STILL:
+                return "locks' own check still FAILS, as it did at the base: not a passing check"
+            how = {PROOF_FIXED: ", which failed at the base and passes now",
+                   PROOF_GREEN: ", which was green before and after (no regression, no proof the change works)"
+                   }.get(self.proof, "")
+            return "checked by locks' own run of its check" + (
+                f" `{self.check}`, detected: no --verify was given" if self.detected else "") + how
         if self.checked == "worker":
-            return "checked by the worker's own check, not re-run by locks"
+            return f"{UNCHECKED}; the worker's own check was not re-run by locks"
         return "unverified"
 
     def text(self) -> str:
@@ -496,6 +513,11 @@ class Report:
             lines.append("nothing of it was kept")
         if said := preexisting_line(self.preexisting):
             lines.append(said)
+        if self.proof in (PROOF_FIXED, PROOF_GREEN):
+            lines.append(proof_line(self.proof, {"command": self.check}))
+        if self.status == "done" and not self.check and self.plan.kind not in READ_ONLY_KINDS and self.changed:
+            lines.append(f"{UNCHECKED}: no --verify was given and none was found in the project's manifests, so "
+                         "nothing ran the tests; give one with `--verify`")
         lines += self.impact
         if self.superseded:
             lines.append("off the board: " + ", ".join(f"#{i}" for i in self.superseded)
@@ -1370,6 +1392,7 @@ def run(
     if (checked := extensions_mod.verify(options.verify, extended)) != options.verify:
         the_plan.reasons.append(f"extensions: the check also runs {', '.join(e.name for e in extended if e.check)}'s")
         options = dataclasses.replace(options, verify=checked)
+    options = _found_check(options, the_plan, text, repo_dir)
     plan_s = time.monotonic() - clock
     if options.dry_run:
         if options.verify:
@@ -2056,6 +2079,7 @@ def run(
                     stands = ""
             # What the report and the verdict say of a check that failed only as it does at the base.
             report.preexisting = baseline.found if baseline is not None and (result.passed or stands) else None
+            report.proof = proof_state(baseline, report.preexisting, result.passed or bool(stands), options.verify)
             # A point its surfaces kept the worker from: the check fails on the very file outside them, so
             # `_stands` cannot say the work stands. It changed files and names the paths to widen by: the
             # work is kept for the orchestrator's decision, not dropped as a wrong task.
@@ -2177,6 +2201,12 @@ def run(
                 so_far = list(isolate.changed(workspace)) if workspace else sorted({*changed, *result.changed_paths})
                 _risk_of_change(the_plan, so_far if (workspace or base_commit) else None, workdir, base_commit)
                 needed = bool(so_far) and risk_mod.needs_verifier(the_plan.risk, cheap=_cheap(cell))
+                if needed and baseline is not None and not report.preexisting \
+                        and (baseline.proof or {}).get("state") == PROOF_FIXED \
+                        and not risk_mod.needs_verifier(the_plan.risk, cheap=_cheap(cell), proven=True):
+                    # Its risk is only the heuristic's (words, paths) and locks' check failed at the base and
+                    # passes now: that proof answers it, and no model reads the pass again.
+                    needed, report.proven = False, True
                 sampled = _sampling(store, task, the_plan, cell, options, corrections, ledger) if needed else None
                 if sampled is not None and not sampled.check:
                     # Its cell's record earned skip-lot sampling (`locks.trust`): locks' own check read this pass.
@@ -2229,6 +2259,7 @@ def run(
                     review_stop = stops.Stop("review", settled.stop, attempt=nth, account=clip(result.summary, 2000))
             changed.update(result.changed_paths)
             # What checked the work this attempt left: locks' check, or only the worker's own.
+            report.check, report.detected = options.verify or "", options.detected
             report.checked = ("locks" if (result.passed and options.verify) or stands == "locks" else
                               "worker" if (result.passed and result.evidence.strip()) or stands == "worker" else "")
             report.cells.append(cell.label)
@@ -2590,6 +2621,10 @@ def verdict_card(store: Store, task_id: int, report: Report, options: Options, v
         independent = {"ran": False, "why": "a blind review step of this workflow reads the change next"}
     elif not verifying:
         independent = {"ran": False, "why": "it changed nothing to check, or the verifier is off"}
+    elif report.proven:
+        independent = {"ran": False, "proven": True,
+                       "why": f"its risk ({report.plan.risk.tier}) comes from the request's words and paths alone, "
+                              "and locks' check failed at the base and passes now: that proof stands in for it"}
     else:
         independent = {"ran": False, "why": f"its risk ({report.plan.risk.tier}) does not call for one"}
     return {
@@ -2597,7 +2632,9 @@ def verdict_card(store: Store, task_id: int, report: Report, options: Options, v
                       "evidence": " ".join(str(c.get("evidence") or "").split())[:CRITERION_EVIDENCE]}
                      for c in report.criteria if isinstance(c, Mapping)],
         "check": _check_card(options.verify, report.preexisting,
-                             store.last_event(task_id, "check_repeated")) if options.verify else None,
+                             store.last_event(task_id, "check_repeated"), report.proof,
+                             options.detected) if options.verify else None,
+        **({"no_check": UNCHECKED} if not options.verify and report.plan.kind not in READ_ONLY_KINDS else {}),
         "independent": independent,
         "attempts": len(report.cells),
         **({"unchecked": f"the worker never ran its own check ({report.unchecked}); locks' check passed in its "
@@ -2605,19 +2642,51 @@ def verdict_card(store: Store, task_id: int, report: Report, options: Options, v
     }
 
 
+#: What a pass says when no check ran but the worker's own words: locks was given none and found none.
+UNCHECKED = "unchecked: the worker's word only"
+
 #: What a verdict card says of a check that fails only as it does at the base.
 FAILING_AT_BASE = "failing at base, unchanged"
 
 
+def proof_state(baseline: Baseline | None, found: Mapping[str, Any] | None, stood: bool, command: str | None) -> str:
+    """What locks' check proved about this ending, one of three: `fixed` (it failed at the base and passes
+    after the work), `green` (it passed before and after: no regression, nothing more), `failing_at_base`
+    (it still fails, and only as it did before the work: no passing check at all). "" with no check, a base
+    that could not tell, or no ending that stands."""
+    if not command or not stood:
+        return ""
+    if found:
+        return PROOF_STILL
+    return str((baseline.proof or {}).get("state") or "") if baseline is not None else ""
+
+
+def proof_line(proof: str, check: Mapping[str, Any]) -> str:
+    """The one clause of a verdict that says what the check proved, in the same words everywhere."""
+    command = check.get("command") or "its check"
+    if proof == PROOF_STILL:
+        return (f"locks' check `{command}` FAILS, as it did at the base: {check.get('failures')} failure(s) predate "
+                "the work, so this is not a passing check")
+    if proof == PROOF_FIXED:
+        return f"locks' check `{command}` failed at the base and passes now: the change fixed it"
+    if proof == PROOF_GREEN:
+        return (f"locks' check `{command}` passed at the base and passes now: no regression, and no proof the change "
+                "works")
+    return f"locks' check `{command}` passed"
+
+
 def _check_card(command: str, found: Mapping[str, Any] | None,
-                repeated: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """The verdict card's check: passed, or failing at the base too with the same failures
-    (`Baseline.found`): it stood as a pass, and the card says which it was. Work that fixes
-    a flake says how many runs it passed (`runs`); any other check ran once."""
+                repeated: Mapping[str, Any] | None = None, proof: str = "", detected: str = "") -> dict[str, Any]:
+    """The verdict card's check, in one of three states (`proof`): `fixed` (it failed at the base and passes),
+    `green` (it passed before and after), `failing_at_base` (it still fails, with the failures the base has:
+    the work stood, but the check did not pass, `passed` is false and `stood` says it was no stop). No
+    state when the base could not tell. Work that fixes a flake says how many runs it passed (`runs`)."""
     runs = {"runs": int((repeated.get("data") or {}).get("runs") or 1)} if repeated else {}
+    runs |= {"detected": detected} if detected else {}
     if not found:
-        return {"command": command, "passed": True, **runs}
-    return {"command": command, "passed": True, **runs, "state": FAILING_AT_BASE, "base": str(found.get("base") or ""),
+        return {"command": command, "passed": True, **runs, **({"proof": proof} if proof else {})}
+    return {"command": command, "passed": False, "stood": True, "proof": PROOF_STILL, **runs,
+            "state": FAILING_AT_BASE, "base": str(found.get("base") or ""),
             "failures": int(found.get("n") or 0), "fixed": int(found.get("fixed") or 0)}
 
 
@@ -4002,6 +4071,31 @@ def _reread(verdict: launch.WorkerResult, check: launch.LaunchSpec, launcher: La
         summary=f"the independent check reported no finding twice and read no code either time: {again.summary}"), True
 
 
+def _found_check(options: Options, the_plan: Plan, text: str, repo_dir: Path) -> Options:
+    """A writing task sent with no check gets the project's own (`ci.detect`, the `detect_check` setting):
+    named in the plan as detected, never a person's word. One that cannot start here (`preflight`) is not
+    used and is said; with none found the plan says the task will end unchecked. Never for work that
+    reads, a workflow's step (its run's check is its own), or a task that was given a check."""
+    if options.verify or options.run_verify or options.detected or the_plan.kind in READ_ONLY_KINDS \
+            or declares_read_only(the_plan.kind, text) or not config.enabled("detect_check", os.environ):
+        return options
+    found = ci.detect(repo_dir)
+    if found is None:
+        the_plan.reasons.append("unchecked: no --verify was given and no test command was found in its manifests: "
+                                "a pass rests on the worker's word only")
+        return options
+    command, source = found
+    flight = preflight.check(command, repo_dir, asked=text)
+    if not flight.ok:
+        the_plan.reasons.append(f"unchecked: no --verify was given; `{command}` ({source}) was found but cannot "
+                                f"start here ({clip(flight.reason(), 200, one_line=True)}): a pass rests on the "
+                                "worker's word only")
+        return options
+    the_plan.reasons.append(f"check: no --verify was given; locks detected `{command}` from {source} and uses it "
+                            "as the check")
+    return dataclasses.replace(options, verify=command, detected=f"{command} ({source})")
+
+
 def _independent_check(result: launch.WorkerResult, *, text: str, kind: str, cell: Cell, spec: launch.LaunchSpec,
                        workdir: Path, base: str | None, changed: Sequence[str], risk: risk_mod.Risk,
                        ledger: dict[str, Mapping[str, str]], corrections: int, launcher: Launcher, store: Store,
@@ -4492,6 +4586,8 @@ class Baseline:
     flaked: bool = False
     #: The last check's account when its failures were all there at the base, else None.
     found: dict[str, Any] | None = None
+    #: What the last check's pass proves (`_prove`): the check at the base, set when the check passed.
+    proof: dict[str, Any] | None = None
     #: How long the work's own run of the check took, the longest seen: the base's run is sized from it.
     check_s: float = 0.0
     #: Why the last check's failure could not be told from the base's, else "" (`_against_base`).
@@ -4679,15 +4775,17 @@ def preexisting_line(found: Mapping[str, Any] | None) -> str:
         return ""
     fixed, n, command = int(found.get("fixed") or 0), int(found.get("n") or 0), found.get("command")
     failures = f"{n} failure{'' if n == 1 else 's'}"
+    # The work stood, and the check did not pass: said so, never as a passing check.
+    verdict = "; the check still FAILS, so it is not a pass of the check"
     if known := found.get("known_at"):
         return (f"`{command}` fails with {failures}, all in the last known base result at {str(known)[:12]} (this "
                 "task's base run could not tell): they were there before this work, not caused by it"
-                + (f", and {fixed} more that failed then pass now" if fixed else ""))
+                + (f", and {fixed} more that failed then pass now" if fixed else "") + verdict)
     if not fixed:
         return (f"`{command}` fails at the base too, with the same {failures}: they were there before this work, "
-                "not caused by it")
+                "not caused by it" + verdict)
     return (f"`{command}` fails at the base too: its {failures} here were all there before this work, not caused "
-            f"by it, and {fixed} more that failed at the base pass now")
+            f"by it, and {fixed} more that failed at the base pass now" + verdict)
 
 
 #: What a check prints when it could not run at all — its script, its manifest
@@ -4777,7 +4875,36 @@ def known_flaky(store: Store, repo_dir: Path) -> list[str]:
     return [line for line, _ in sorted(seen.items(), key=lambda kv: -int(kv[1] or 0))][:FLAKY_BRIEFED]
 
 
+PROOF_FIXED, PROOF_GREEN, PROOF_STILL = "fixed", "green", "failing_at_base"
+
+
 def _steady_check(command: str, workdir: Path, baseline: Baseline | None) -> tuple[int | None, str]:
+    """The check as `_steady_runs` runs it, and, when it passed, what that pass proves (`_prove`)."""
+    if baseline is not None:
+        baseline.proof = None
+    code, full = _steady_runs(command, workdir, baseline)
+    if baseline is not None and code == 0 and config.enabled("check_proof", os.environ):
+        baseline.proof = _prove(baseline, command)
+    return code, full
+
+
+def _prove(baseline: Baseline, command: str) -> dict[str, Any]:
+    """What a passing check shows, from the same command at the base (`Baseline.at_base`, kept for a
+    day per repository, base and command): `fixed` when it failed there and passes now, `green` when it
+    passed there too (no regression, nothing more), and no state when the base could not tell. Never
+    fails a run."""
+    try:
+        at = baseline.at_base(command)
+    except Exception as exc:  # a proof is never worth a run
+        return {"state": "", "why": clip(f"{type(exc).__name__}: {exc}", 200, one_line=True)}
+    if at.get("cannot"):
+        return {"state": "", "why": clip(str(at["cannot"]), 200, one_line=True)}
+    if at.get("code") == 0:
+        return {"state": PROOF_GREEN, "base": baseline.base}
+    return {"state": PROOF_FIXED, "base": baseline.base, "failed_at_base": len(at.get("failures") or ())}
+
+
+def _steady_runs(command: str, workdir: Path, baseline: Baseline | None) -> tuple[int | None, str]:
     """The check, run again once when it ran and failed on a few tests (`FLAKY_MAX`): a second
     run that passes means those tests flake, which says nothing of the work. Its pass stands,
     recorded as a `check_flaky` event with the tests and kept per repository; anything else is

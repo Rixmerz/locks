@@ -165,7 +165,7 @@ def test_a_pass_ends_with_its_verdict_and_how_the_branch_is_merged(store):
     assert (look.line, look.doing) == ("", "")
     bare = _ended(store, "done", verdict={"criteria": [], "check": None, "independent": {"ran": True, "passed": True}})
     ended = acp.task_look(bare, True)
-    assert "  check: no check was given, so nothing ran the tests" in ended.ending
+    assert "  check: unchecked: the worker's word only, no check was given or found" in ended.ending
     assert ended.skipped == (acp.STAGE_ENTRIES[1],)
     in_place = _ended(store, "done", in_place=[{"repo": "api", "files": 1}])
     assert "there is no branch to merge" in acp.task_look(in_place, True).ending

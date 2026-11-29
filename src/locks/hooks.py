@@ -1241,17 +1241,24 @@ def verdict_parts(verdict: Mapping | None, *, reading: bool = False, record: boo
     parts: list[str] = []
     extra: list[str] = []
     command = clip(str(check.get("command") or ""), 120, one_line=True) if isinstance(check, Mapping) else ""
-    if isinstance(check, Mapping) and check.get("state"):
-        parts.append(f"locks' check `{command}` failing at base, unchanged")
-        extra.append(f"  check: `{command}` {check['state']}: it fails at the base "
-                     f"{isolate.base_label(str(check.get('base') or ''))} too, with the same {check.get('failures')} "
-                     "failure(s), so the work stood; they were there before it")
+    proof = str(check.get("proof") or "") if isinstance(check, Mapping) else ""
+    if isinstance(check, Mapping) and (check.get("state") or proof == "failing_at_base"):
+        # The work stood, and the check did not pass: never worded as a passing check.
+        parts.append(f"locks' check `{command}` FAILS as it did at the base ({check.get('failures')} failure(s) "
+                     "predate the work): NOT a passing check")
+        extra.append(f"  check: `{command}` {check.get('state') or 'failing at base, unchanged'}: it fails at the "
+                     f"base {isolate.base_label(str(check.get('base') or ''))} too, with the same "
+                     f"{check.get('failures')} failure(s), so the work stood; they were there before it, and the "
+                     "check proves nothing about this change")
     elif isinstance(check, Mapping):
         runs = int(check.get("runs") or 1)
-        parts.append(f"locks' check `{command}` passed" + (f" {runs} times, every run, since this work fixes a flake"
-                                                          if runs > 1 else ""))
+        said = {"fixed": "failed at the base and passes now (the change fixed it)",
+                "green": "passed before and after (no regression, no proof the change works)"}.get(proof, "passed")
+        parts.append(f"locks' check `{command}` {said}"
+                     + (f" {runs} times, every run, since this work fixes a flake" if runs > 1 else "")
+                     + (" [detected, no --verify was given]" if check.get("detected") else ""))
     elif not reading:
-        parts.append("no check was given: say so to the person")
+        parts.append("UNCHECKED: the worker's word only (no check was given or found): say so to the person")
     if criteria:
         parts.append(f"{sum(1 for c in criteria if c.get('met'))}/{len(criteria)} criteria met")
         for c in criteria:

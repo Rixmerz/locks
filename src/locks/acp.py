@@ -219,10 +219,17 @@ def verdict_text(card: Any) -> list[str]:
     check = card.get("check")
     if isinstance(check, dict):
         said = f"locks ran `{check.get('command')}` and it passed"
-        if check.get("state"):
-            said += f" ({check['state']}: it fails at the base commit too, so the work stood)"
+        if check.get("state") or check.get("proof") == "failing_at_base":
+            said = (f"locks ran `{check.get('command')}` and it FAILS as it did at the base ({check.get('state')}: "
+                    "not a passing check, the work stood)")
+        elif check.get("proof") == "fixed":
+            said += ": it failed at the base and passes now"
+        elif check.get("proof") == "green":
+            said += ": it passed before and after (no regression, nothing more)"
+        if check.get("detected"):
+            said += f" [detected: {check['detected']}]"
     else:
-        said = "no check was given, so nothing ran the tests"
+        said = "unchecked: the worker's word only, no check was given or found"
     lines = [f"check: {said}"]
     asked = [c for c in card.get("criteria") or () if isinstance(c, dict)]
     if asked:

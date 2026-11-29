@@ -97,6 +97,15 @@ DEFAULTS: dict[str, Any] = {
     # after its ending: the run ends on locks' own check, and a blocker the verifier shows
     # reopens it as `review`. Off: the ending waits for the verifier.
     "late_verifier": True,
+    # A writing task sent with no `--verify` gets the project's own test command, read from its manifests
+    # (`ci.detect`: npm test, pytest, go test, cargo test, make test) and named in the report as detected;
+    # with none found it ends marked "unchecked: the worker's word only". Off: no check unless one is given.
+    "detect_check": True,
+    # A passing check is run once at the task's base too (kept for a day per repository, base and command),
+    # so the verdict says what it proved: it failed there and passes now (`fixed`), or passed at both
+    # (`green`: no regression, nothing more). A pass the heuristic alone would have checked again by the
+    # independent verifier is not, once the check is proven `fixed`. Off: a pass is just "passed".
+    "check_proof": True,
     # A change that renders UI is checked rendered: its tier is raised to high so the independent check
     # runs, and that check renders and measures it (layout, tokens, states, keyboard, composition); a
     # worker of UI work is told what done means for UI (`evidence.UI_DONE`). Off: only by its risk.

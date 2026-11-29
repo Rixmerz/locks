@@ -49,8 +49,8 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `docs/images/`, `scripts/demo.py` | the README's screenshots of `locks ui`, taken on demo data with generic project names: `scripts/demo.py DIR --shots` writes it with locks' own commands and the scenarios' fake `claude` (no money), spreads times and costs to a real worker's size, and takes them with Playwright |
 | `src/locks/roles/`, `src/locks/skills/` | the bundled team and the skills it carries; every vendored skill keeps its license, and `skills/README.md` credits it and lists what locks changed |
 | `src/locks/adapters/` | neighbours the core *adopts*: read their data, brief, route and assess with it. `livespec.py` is the first; `engram.py` reads the team's engram memory over its server and writes to it only opt-in |
-| `src/locks/config.py` | locks' settings (`livespec`, `parallel`, `autowork`, `names`, `notes`, `scribe`, `prune`, `plugins`, `verifier`, `trust`, `probation`, `evidence`, `race`, `route`, `primer`, `trunk`, `host_fork`, `overlap`, `resident`, `late_verifier`, `ui_check`, `lean_plugins`, `board`, `specs`, `tracer`, `habit_review`, `habit_auto`, `role_trials`, `note_trials`, `recall_fusion`, `methods`, `dossier_trial`, `read_handoff`, `predict`, `critique`, `engram`, `engram_write`, `delegate`, `trace`, `notes_fork`, all on/off; `compact`, a word; `max_parallel`, `auto` or a number; `livespec_wait`, seconds, 0 never waits), copied from plugin options by SessionStart |
-| `src/locks/ci.py` | what a repository's own checks run, read from its files: the scripts a command names (package.json, deno.json), whether its tests drive a headless browser, and its CI's jobs (`.github/workflows/*.yml`, a line reader, no YAML dependency) with the services and env each sets, and the jobs a person quieted per repository |
+| `src/locks/config.py` | locks' settings (`livespec`, `parallel`, `autowork`, `names`, `notes`, `scribe`, `prune`, `plugins`, `verifier`, `trust`, `probation`, `evidence`, `race`, `route`, `primer`, `trunk`, `host_fork`, `overlap`, `resident`, `late_verifier`, `detect_check`, `check_proof`, `ui_check`, `lean_plugins`, `board`, `specs`, `tracer`, `habit_review`, `habit_auto`, `role_trials`, `note_trials`, `recall_fusion`, `methods`, `dossier_trial`, `read_handoff`, `predict`, `critique`, `engram`, `engram_write`, `delegate`, `trace`, `notes_fork`, all on/off; `compact`, a word; `max_parallel`, `auto` or a number; `livespec_wait`, seconds, 0 never waits), copied from plugin options by SessionStart |
+| `src/locks/ci.py` | what a repository's own checks run, read from its files (and the one it would run when none is given, `detect`: package.json's test script, a deno task, pytest, go.mod, Cargo.toml, a Makefile target): the scripts a command names (package.json, deno.json), whether its tests drive a headless browser, and its CI's jobs (`.github/workflows/*.yml`, a line reader, no YAML dependency) with the services and env each sets, and the jobs a person quieted per repository |
 | `src/locks/orchestrate.py` | the loop: plan, attempt, verify, move, remember |
 | `src/locks/trace.py` | the opt-in observability trace (`trace`, off by default): every hook event, tool call (input and output, secrets masked) and locks event of a session, tagged (`hook:`, `tool:`, `inject:`, `locks:`), each record with the release that wrote it, and what the hooks did to the session beyond injecting (`ACTIONS`: its launch, a hook skipped as a program's, the orchestrator role, a relay, notes filed from it, a dispatcher revived), in the locks home's `traces/<session>.jsonl`, the transcript copied beside it at each Stop; `locks trace` reads it, `skills/insight/` audits with it; stdlib, never fails what it watches |
 | `src/locks/forensics.py` | `locks forensics`: where money, the cache and tool friction went, read from a copy of the store (a SQLite backup, or `--db`), never the live file; the cache share from the sessions' usage, else from the workers' attempts; every figure observed, none modeled; no model (`docs/observability.md`) |
@@ -417,6 +417,21 @@ yields the default kind, not a guess.
   answered and met, else
   the report stands with the comparison added. An answer with no single result
   block is never weighed.
+- A check's verdict says what it proved (`orchestrate.proof_state`, `_prove`, the `check_proof` setting): a check that
+  passes is run once at the task's base too (kept like any base run), and the verdict card, the report, the ending,
+  `locks show` and `locks stats` say one of three things: `fixed` (it failed at the base and passes now), `green`
+  (it passed before and after: no regression, and no proof the change works) or `failing_at_base` (it still fails,
+  only as at the base: `passed` is false and `stood` true on the card, and the line says the check FAILS and those
+  failures predate the work, never wording that reads as a passing check; the task may still end `done`). A base
+  that cannot tell claims no state. A tier the heuristic alone raised (the request's words, a path's area; every
+  reason not `Risk.firm`) is answered by `fixed` and the independent check does not run (`needs_verifier`'s `proven`,
+  the card's `independent.proven`); uncovered code, an unreadable or broad change, rendered UI, an unlinked spec, a
+  kind that asks, a task with no check and a check that proved nothing keep it.
+- A writing task sent with no `--verify` gets the project's own test command (`ci.detect`, the `detect_check`
+  setting, `orchestrate._found_check`): named in the plan and the report as detected, never stored in the task's
+  options (a resume finds it again), left out and said when its `preflight` fails; with none found the plan, the
+  report, the verdict card (`no_check`), `locks show` and `locks stats` say "unchecked: the worker's word only".
+  Never for work that reads, a workflow step (its run's check is its own), or a task that was given a check.
 - Two attempts that leave exactly the same failing tests of locks' check
   (`WorkerResult.failing`, `Attempt.failing`) climb no further: a second climb
   would repeat the first and re-run the whole check. The task stops as

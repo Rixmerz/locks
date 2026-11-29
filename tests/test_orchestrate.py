@@ -351,7 +351,8 @@ def test_dead_ends_from_another_repository_reach_the_brief(git_repo, store):
     assert store.last_event(task_id, "dead_ends")["data"]["shown"][0]["tried"] == "raise the backoff"
 
 
-def test_options_pin_and_launch_dir_and_dry_run(git_repo, store, tmp_path):
+def test_options_pin_and_launch_dir_and_dry_run(git_repo, store, tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCKS_DETECT_CHECK", "off")
     launch_dir = tmp_path / "launch"
     launch_dir.mkdir()
     script = Script(ok())
@@ -779,7 +780,8 @@ def test_work_a_refusal_stopped_is_kept_unverified_and_the_report_says_what_git_
     assert store.last_event(report.task_id, "attempt_finished")["data"]["denied"] == ["Bash(node server.js)"]
 
 
-def test_the_repositorys_check_can_settle_what_a_refused_worker_could_not(git_repo, store):
+def test_the_repositorys_check_can_settle_what_a_refused_worker_could_not(git_repo, store, monkeypatch):
+    monkeypatch.setenv("LOCKS_CHECK_PROOF", "off")
     script = Script(refused(), write="routes.js")
     report = run("create the routes", git_repo, store, Options(verify="test -f routes.js"), registry={},
                  launcher=script, classifier=kind("implement"))
@@ -2262,7 +2264,7 @@ def test_work_done_that_names_one_decision_is_kept_and_never_called_failed(git_r
     report = run("add the invoice export", git_repo, store, Options(), registry={},
                  launcher=Script(decided, write="export.py"), classifier=kind("implement"))
     assert report.stop.cause == "decision"
-    assert "checked by the worker's own check, not re-run by locks" in report.text()
+    assert "unchecked: the worker's word only; the worker's own check was not re-run by locks" in report.text()
     # A red check, or nothing changed, leaves the rule for a wrong task as it was.
     report = run("add the invoice export", git_repo, store, Options(verify="false"), registry={},
                  launcher=Script(decided, write="export.py"), classifier=kind("implement"))

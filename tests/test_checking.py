@@ -1137,7 +1137,8 @@ def test_a_step_a_blind_review_follows_runs_no_verifier_of_its_own(git_repo, sto
 
 
 @pytest.mark.usefixtures("no_verifier")
-def test_a_pass_keeps_the_verdict_it_was_held_to(git_repo, store):
+def test_a_pass_keeps_the_verdict_it_was_held_to(git_repo, store, monkeypatch):
+    monkeypatch.setenv("LOCKS_CHECK_PROOF", "off")  # what a check proves is `test_a_check_verdict_says_what_it_proved`
     answered = WorkerResult(True, None, "done", "1 passed", cost_usd=0.1,
                             criteria=({"id": "S1", "met": True, "evidence": "  the   export test passes "},
                                       "not a record"))

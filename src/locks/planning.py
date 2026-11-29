@@ -477,11 +477,11 @@ def _project_allowed(options: Options, where: Path) -> tuple[str, ...]:
     return grants.project_rules(where, options.verify)
 
 
-ALLOWED_SAID = "allowed for this project: "
+ALLOWED_SAID = "pre-approved for this project (on top of auto mode): "
 
 
 def refresh_allowed(the_plan: Plan, options: Options, where: Path) -> None:
-    """Make the plan's "allowed for this project" reason say the rules the run applies: the plan wrote it
+    """Make the plan's "pre-approved for this project" reason say the rules the run applies: the plan wrote it
     before the check was known (a detected one, an extension's), and a rule the check asks for
     (`grants.project_rules`) is part of what the launch allows, so stdout, stderr and the attempts agree."""
     applied = _project_allowed(options, where)

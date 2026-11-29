@@ -81,7 +81,7 @@ def test_rules_reach_the_worker_on_every_rung_with_the_same_mode(git_repo, store
     assert len({s.allowed_tools for s in script.specs}) == 1
     first = script.specs[0].allowed_tools
     assert "Bash(make:*)" in first and "Bash(npm run build:*)" in first
-    assert any("allowed for this project" in r and "Bash(make:*)" in r for r in report.plan.reasons)
+    assert any("pre-approved for this project" in r and "Bash(make:*)" in r for r in report.plan.reasons)
     started = [e["data"] for e in store.events_of(report.task_id, "attempt_started")]
     assert all(d["permission_mode"] == "auto" and "Bash(make:*)" in d["project_allowed"] for d in started)
     finished = [e["data"] for e in store.events_of(report.task_id, "attempt_finished")]

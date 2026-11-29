@@ -73,7 +73,7 @@ person it is running; a usage error there means nothing ran.
 Workers run in Claude Code's auto mode, every model alike (a climb never
 changes the permission regime), and the commands the project's own files ask
 for (its tests, make, npm scripts, the `--verify` program) are allowed at
-launch and listed in the run's output ("allowed for this project"; off with
+launch and listed in the run's output ("pre-approved for this project (on top of auto mode)", additions to the worker's normal tools, not a closed list; off with
 `--no-project-allow` or the `project_allow` setting). A classifier lets safe
 commands through, so most work needs no more rules. A refusal on a task that
 passed its check is a warning, not a stop. What

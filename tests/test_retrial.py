@@ -452,9 +452,11 @@ def test_the_plan_s_allowed_line_lists_what_the_launch_allows_including_the_dete
     script = Script(WorkerResult(True, None, "done", evidence="1 passed", cost_usd=0.1), write="app.py")
     report = run("fix the greeting", git_repo, store, registry={}, launcher=script,
                  classifier=kind("implement"), progress=lines.append)
-    said = next(ln for ln in lines if "allowed for this project: " in ln).split("allowed for this project: ")[1]
-    on_stdout = next(r for r in report.plan.reasons if r.startswith("allowed for this project: "))
-    assert report.detected and "pytest" in said and on_stdout == f"allowed for this project: {said}"
+    from locks.planning import ALLOWED_SAID
+    said = next(ln for ln in lines if ALLOWED_SAID in ln).split(ALLOWED_SAID)[1]
+    on_stdout = next(r for r in report.plan.reasons if r.startswith(ALLOWED_SAID))
+    assert report.detected and "pytest" in said and on_stdout == f"{ALLOWED_SAID}{said}"
+    assert "pre-approved" in ALLOWED_SAID and "allowed for this project" not in ALLOWED_SAID
     assert store.last_event(report.task_id, "attempt_started")["data"]["project_allowed"] == said.split(", ")
     assert report.plan.reasons.count(on_stdout) == 1
 

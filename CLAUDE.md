@@ -863,7 +863,7 @@ yields the default kind, not a guess.
   launch and on every rung alike, is what the project's own files ask for
   (`grants.project_rules`: python, node and its scripts, make, go, cargo, the
   `--verify` program; only `Bash(<program>:*)`, never network, `rm`, `sudo`,
-  `curl` or `git push`), listed in the run ("allowed for this project") and
+  `curl` or `git push`), listed in the run ("pre-approved for this project (on top of auto mode)": additions, not a closed list) and
   kept on each attempt (`project_allowed`); `--no-project-allow` or the
   `project_allow` setting turns it off. Why: a rule read from a manifest says
   nothing a refusal's guess does not, and a person typing `--allow make` on

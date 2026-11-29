@@ -1193,7 +1193,7 @@ def _context(s: _Run) -> None:
     s.run_mode = grants.mode_for(the_plan.start.model)
     s.project_allowed = _project_allowed(options, s.workdir)
     if s.project_allowed:
-        say(f"locks: #{task['id']} allowed for this project: {', '.join(s.project_allowed)}")
+        say(f"locks: #{task['id']} {planning_mod.ALLOWED_SAID}{', '.join(s.project_allowed)}")
     if announced := grants.announce(s.run_mode):
         say(f"locks: #{task['id']} {announced}")
     s.context += how_to_run(s.workdir, (*options.allow_tools, *grants.granted(key), *s.project_allowed))

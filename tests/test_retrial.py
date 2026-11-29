@@ -227,3 +227,42 @@ def test_free_prose_with_one_incidental_bullet_stays_without_criteria():
     assert criteria.items("Observed:\n- only one observation") == []
     # two bullets stay criteria with or without a header
     assert criteria.items("- a\n- b") == ["a", "b"]
+
+
+MISMATCH = ("MISMATCH: acceptance asks for 3 passed but tests/test_discount.py holds only 2 tests; discount now "
+            "applies pct once")
+
+
+@pytest.mark.usefixtures("no_verifier")
+@pytest.mark.parametrize("verify", ["true", None])
+def test_a_summary_that_starts_with_mismatch_ends_as_a_decision_even_when_the_verdict_word_was_pass(
+        git_repo, store, verify):
+    said = WorkerResult(True, None, MISMATCH, evidence="2 passed in 0.1s", cost_usd=0.1)
+    report = run("fix discount", git_repo, store, Options(verify=verify), registry={},
+                 launcher=Script(said, write="calc.py"), classifier=kind("implement"))
+    # the same ending a `fail` with `spec_bug` and a passing check gives: work done and kept, one point to decide
+    assert report.status == "blocked" and report.stop.cause == "decision"
+    assert MISMATCH in report.stop.reason and report.branch and "calc.py" in report.changed
+    first = store.attempts(report.task_id)[0]
+    assert first["failure"] == "spec_bug" and not first["passed"]
+    assert store.last_event(report.task_id, "mismatch")["data"]["verdict"] == "pass"
+    assert cli._exit(report) == cli.EXIT_DECISION == 4
+    assert "mismatch" not in report.text().splitlines()[0] and report.text().splitlines()[0].endswith("blocked")
+
+
+@pytest.mark.usefixtures("no_verifier")
+def test_a_mismatch_that_changed_nothing_is_a_spec_stop_quoting_it(git_repo, store):
+    said = WorkerResult(True, None, MISMATCH, evidence="", cost_usd=0.1)
+    report = run("fix discount", git_repo, store, registry={}, launcher=Script(said),
+                 classifier=kind("implement"))
+    assert report.status == "replan" and report.stop.cause == "spec"
+    assert MISMATCH in report.stop.account and cli._exit(report) == 1
+
+
+@pytest.mark.usefixtures("no_verifier")
+def test_a_pass_that_merely_mentions_a_mismatch_later_stays_a_pass(git_repo, store):
+    said = WorkerResult(True, None, "Fixed it; there was no MISMATCH: of any kind", evidence="3 passed",
+                        cost_usd=0.1)
+    report = run("fix discount", git_repo, store, registry={}, launcher=Script(said, write="calc.py"),
+                 classifier=kind("implement"))
+    assert report.status == "done"

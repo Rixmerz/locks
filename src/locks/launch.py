@@ -171,6 +171,17 @@ def timeout_for(turns: int) -> int:
 #: true instead of requested.
 WRITE_TOOLS: tuple[str, ...] = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 
+#: A summary that opens with the result contract's word for a task that cannot be met as written.
+_MISMATCH = re.compile(r"^\s*MISMATCH\s*:", re.IGNORECASE)
+
+
+def mismatch(summary: str) -> bool:
+    """Whether a worker's summary starts with `MISMATCH:`: what was asked against what is. The contract says
+    to answer `fail` with `spec_bug`; a worker that wrote it and answered `pass` still reported one, and the
+    orchestrator ends it as the verdict would (`orchestrate`: a decision for the person, the work kept)."""
+    return bool(_MISMATCH.match(summary or ""))
+
+
 RESULT_INSTRUCTIONS = f"""
 End your reply with exactly one block like this, and nothing after it:
 

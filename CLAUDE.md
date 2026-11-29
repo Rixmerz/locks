@@ -347,7 +347,9 @@ yields the default kind, not a guess.
   locks' check passed, or with no check the worker's own evidence and at most
   one criterion open) is no replan: it stops as `decision` (blocked, the
   worker's call, the orchestrator's to decide), its work kept, the point
-  quoted, and `locks run` exits 4. Never "failed".
+  quoted, and `locks run` exits 4. Never "failed". A result whose summary starts with `MISMATCH:` is read as a
+  `spec_bug` even when its verdict word was `pass` (`launch.mismatch`; a `mismatch` event keeps the word it used),
+  so it reaches the same ending.
 - A run in the checkout itself (no worktree, and it writes or has a check)
   holds it: a second one there waits, says for which task, and a cancel
   still stops it. A run in a folder that is no checkout holds the folder and

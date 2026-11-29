@@ -1484,6 +1484,15 @@ def run(
             # Out of turns (or time) before its own check: whatever the check finds next,
             # the work had no room to finish, and room is what the next attempt gets.
             outgrew = result.failure is Failure.TURNS_EXHAUSTED
+            if result.passed and launch.mismatch(result.summary) and not spec.judging:
+                # A worker that opens its summary with MISMATCH: reported a task that cannot be met as written,
+                # whatever verdict word it used: it ends as a `spec_bug` does (a decision for the person, the
+                # work kept and its words quoted in the stop), never as a pass.
+                store.add_event(task["id"], "mismatch", seq=nth, verdict=result.verdict or "pass",
+                                summary=clip(result.summary, 500))
+                say(f"locks: #{task['id']} attempt {nth} answered pass but starts with MISMATCH: read as a "
+                    "spec_bug, not as a pass")
+                result = dataclasses.replace(result, passed=False, failure=Failure.SPEC_BUG, verdict="fail")
             mark = time.monotonic()
             # What locks' own check writes in the worktree is the check's output, not the
             # worker's: it is committed with the work, and said, since a check that rewrites

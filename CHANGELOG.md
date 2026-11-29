@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- A result whose summary starts with `MISMATCH:` ends as a `spec_bug` does, whatever verdict word the worker used: with work that stands it is a decision for the person (work kept on its branch, the mismatch quoted in the stop, exit 4), else a `spec` stop quoting it; it was "done, passed" with the mismatch only in the summary (`launch.mismatch`, a `mismatch` event).
 - A request with a single bullet under a `Tasks:` / `Acceptance:` (or `Tareas:`, `Criterios:`) header is one criterion, its indented line kept with it, instead of no criteria and an unchecked acceptance; one incidental bullet in free prose still is none. An unbulleted `Out of scope: x` line is read as out of scope.
 - A task that ends `done` while locks' check still fails as it did at the base no longer reads "done"/"passed" beside the failing check: the run output, `locks show`, `locks stats` and the ending notice say "done, check still failing as at the base", and the `finished` event carries `check_state: "failing_at_base"` (the stored status stays `done`; a run still exits 0). "its 1 failure here were all there" now agrees ("was").
 - A note about the code (any topic but business, conventions and environment) that a task wrote on a branch not yet merged into where the next task starts is no longer briefed to it, as the primer already did; the plan says which notes it left out. The same test now covers the notes a later attempt adds and the "what worked instead" of a dead end.

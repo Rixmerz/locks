@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- `locks cells` showed a kind's pooled any-size start as its start without the floor it serves: it now says "serves sizes up to N" (`standards.pooled_floor`), and the JSON carries `serves_up_to`.
 - `locks tasks` printed a bare `done` for a task whose check still fails as at the base; it now says "done, check still failing as at the base" like every other surface (the status column widens to fit).
 - The plan's and stderr's line about the project's shell rules no longer reads as a closed list: it says "pre-approved for this project (on top of auto mode): ...", matching the worker's brief (stdout, stderr and `project_allowed` still agree).
 - Evidence that lets a kind of work start cheaper is no longer fed by smaller tasks than the one being planned. A pooled start (a size with too few tasks of its own) now serves only sizes no larger than the smallest that fed it (`standards.pooled_floor`; a pool recorded before that, without a floor, serves only 1-point tasks until its next calibration), and the probation trial reads, for a size with too few tasks, those of its size and larger (a record without points counts as the smallest). Before, five tiny passes started a large task of the same kind on trial at Haiku.

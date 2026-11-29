@@ -27,11 +27,13 @@ def report(store: Store, repo: str | None) -> list[dict[str, Any]]:
     for kind in matrix.KINDS:
         tasks = [t for t in ended if t.kind == kind]
         ladder = [c.label for c in matrix.ladder_for(kind)]
-        start, why = ladder[0], "the ladder's first rung"
+        start, why, floor = ladder[0], "the ladder's first rung", None
         if repo:
             row = store.standard(repo, kind, standards.ANY_SIZE) or {}
             if row.get("start_cell") and row["start_cell"] in ladder:
-                start, why = row["start_cell"], "calibrated here from first tries"
+                # A pooled start serves only the sizes no larger than the smallest that fed it.
+                floor = standards.pooled_floor(row)
+                start, why = row["start_cell"], f"calibrated here from first tries, serves sizes up to {floor}"
         measured = standards.rates(tasks)
         cells = []
         for label in dict.fromkeys([*ladder, *measured]):
@@ -40,7 +42,8 @@ def report(store: Store, repo: str | None) -> list[dict[str, Any]]:
                           "rate": round(passed / tried, 2) if tried else None, "on_ladder": label in ladder})
         m = standards.metrics(tasks) if tasks else {}
         rows.append({"kind": kind, "read_only": kind in matrix.READ_ONLY_KINDS, "ladder": ladder,
-                     "start": start, "why": why, "tasks": len(tasks), "pass_first": m.get("pass_first"),
+                     "start": start, "why": why, "serves_up_to": floor, "tasks": len(tasks),
+                     "pass_first": m.get("pass_first"),
                      "cost_per_point": m.get("cost_per_point"), "time_per_point_s": m.get("time_per_point_s"),
                      "cells": cells})
     return rows

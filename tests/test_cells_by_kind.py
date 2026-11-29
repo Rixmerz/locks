@@ -30,6 +30,17 @@ def test_a_calibrated_start_is_said(store):
     store.set_standard("r", "implement", standards.ANY_SIZE, start_cell="sonnet/high")
     rows = {r["kind"]: r for r in cells_by_kind.report(store, "r")}
     assert rows["implement"]["start"] == "sonnet/high" and "calibrated" in rows["implement"]["why"]
+    # A pool recorded before its floor was kept serves only the smallest tasks.
+    assert rows["implement"]["serves_up_to"] == 1 and "serves sizes up to 1" in rows["implement"]["why"]
+    assert rows["feature"]["serves_up_to"] is None
+
+
+def test_a_pooled_start_names_the_floor_of_the_tasks_that_fed_it(store):
+    store.set_standard("r", "implement", standards.ANY_SIZE, start_cell="sonnet/high", measured={"floor": 3})
+    rows = {r["kind"]: r for r in cells_by_kind.report(store, "r")}
+    assert rows["implement"]["serves_up_to"] == 3
+    text = "\n".join(cells_by_kind.text(list(rows.values()), "r"))
+    assert "starts sonnet/high" in text and "(calibrated here from first tries, serves sizes up to 3)" in text
     assert rows["feature"]["why"] == "the ladder's first rung"
 
 

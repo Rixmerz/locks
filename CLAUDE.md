@@ -1403,7 +1403,9 @@ yields the default kind, not a guess.
   note is) is kept as an `oriented` event with its role and the areas of its
   change, and the next worker of that role, or of a task reaching one of those
   areas, gets the recent lines in its brief, as data, never instructions; the
-  verifier never does. Whether it earns its place is measured, never assumed:
+  verifier never does. A line is briefed only where it is true: one a task found on a branch not yet merged
+  into the base the new worker starts from is left out (`cells.holds`: the task's tip, as its ending kept it,
+  an ancestor of the base; a task that kept no work, a reading one, always holds). Whether it earns its place is measured, never assumed:
   a repository's briefs alternate with and without it until each arm has
   `cells.PRIMER_TRIAL` first tries, then it stays only where its workers reached
   their first change in fewer calls and passed their first tries no worse than

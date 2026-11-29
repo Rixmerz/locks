@@ -1556,7 +1556,8 @@ def run(
         role_name = the_plan.role.name if the_plan.role is not None else None
         primed: dict[str, Any] = {}
         if config.enabled("primer", os.environ):
-            lines = cells.primer(store, key, role=role_name, areas=reach)
+            lines = cells.primer(store, key, role=role_name, areas=reach, repo_dir=repo_dir,
+                                 base=workspace.base if workspace else options.base or _head(repo_dir))
             if lines:
                 arm, why = cells.primer_arm(store, key, task["id"], cells.nature_of(the_plan.kind))
                 primed = {"primer_arm": arm, "primer_lines": len(lines), "primer_why": why,

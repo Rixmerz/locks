@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- A primer states only what is true on the base the worker starts from: what a task found on a branch not yet merged into that base (`cells.holds`) is no longer briefed to other tasks (a worker was told the Makefile existed when it was only on `locks/task-8`). It reaches them once the branch is part of their base's history.
 - No task starts in another task's session. The resident workers (`locks.resident`, the `resident` setting) are removed: a task forked the last worker of its role from an unrelated task and inherited its context. A worker's session is now only an earlier attempt of its own task, the orchestrating session's under `--fork-session`, or a workflow step's trunk. A `resident` key in a person's config is ignored.
 - A resume after a `turns` stop starts with at least the turns of the attempt that ran out (`stops.resume_turns`, never above `escalate.MAX_TURNS_CEILING`), whether the suggested line, a person's `locks resume N` or the automatic resume: it was a fixed 120, less room than an attempt raised to 160 or 200 had. A stop whose attempt already ran at the ceiling no longer offers more turns: it offers `locks split N` and says why.
 - Running out of turns is counted on the cell that ran out (`escalate.turns_streak`: the trailing out-of-turns attempts on the last attempt's cell, tries that waited aside), not over the whole run: a run that raised the turns at `sonnet/medium`, climbed on a bug and ran out once at `sonnet/high` was sent to be split "past the raised ceiling" at 160 of 200 turns; it now gets that cell's raise.

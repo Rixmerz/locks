@@ -1282,11 +1282,11 @@ class Store:
 
     def orientations(self, repo: str, *, limit: int = 40) -> list[dict]:
         """What passing workers in a repository had to find before their first change
-        (`oriented` events' data: lines, role, areas), newest first."""
+        (`oriented` events' data: lines, role, areas, and the `task` that said them), newest first."""
         rows = self._conn.execute(
-            "SELECT e.data FROM events e JOIN tasks t ON t.id = e.task_id WHERE e.kind = 'oriented' AND t.repo = ? "
-            "ORDER BY e.id DESC LIMIT ?", (repo, limit)).fetchall()
-        return [json.loads(r[0]) for r in rows]
+            "SELECT e.task_id, e.data FROM events e JOIN tasks t ON t.id = e.task_id "
+            "WHERE e.kind = 'oriented' AND t.repo = ? ORDER BY e.id DESC LIMIT ?", (repo, limit)).fetchall()
+        return [{**json.loads(r[1]), "task": r[0]} for r in rows]
 
     def primer_trial(self, repo: str | None) -> list[dict]:
         """The tasks of a repository (None: of every one) whose brief was put in a primer arm: the arm, whether

@@ -524,7 +524,7 @@ def test_mechanical_stops_are_resumed_without_waking_the_session(store: Store, t
     found = dispatch.recover(store, tmp_path, os.environ, popen=lambda argv, **kw: started.append(argv))
     assert sorted(found) == sorted(made[c] for c in ("turns", "network", "load"))
     turns = next(a for a in started if a[a.index("resume") + 1] == str(made["turns"]))
-    assert turns[-2:] == ["--max-turns", str(stops.RESUME_TURNS)]
+    assert turns[-2:] == ["--max-turns", "80"]
     # What needs judgment or a person still reaches the session; the rest does not.
     assert {t["id"] for t in store.unreported("s")} == {made["review"], made["permission"]}
     assert store.events_of(made["load"], "auto_resumed")[0]["data"]["cause"] == "load"
@@ -540,7 +540,7 @@ def test_an_automatic_resume_after_turns_run_out_starts_with_the_turns_that_ran_
         store.add_attempt(task["id"], cell="sonnet/high", max_turns=ran, passed=0, failure="turns_exhausted")
         stops.record(store, task["id"], stops.Stop("turns", "outgrew"))
         dispatch.recover(store, tmp_path, os.environ, popen=lambda argv, **kw: started.append(argv))
-        assert started[-1][-2:] == ["--max-turns", str(ran)], (ran, started[-1])
+        assert started[-1][-2:] == ["--max-turns", str(min(ran * 2, 200))], (ran, started[-1])
 
 
 def test_the_endings_command_resumes_a_mechanical_stop_before_it_could_wake(store: Store, tmp_path, monkeypatch,

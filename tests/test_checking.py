@@ -74,7 +74,7 @@ def test_a_judging_step_that_reports_a_criterion_unmet_by_the_work_it_judges_pas
     # contract said only that a pass reporting an unmet criterion is not a pass.
     assert launch.JUDGING_INSTRUCTIONS in launch.instructions(judging)
     assert launch.JUDGING_INSTRUCTIONS not in launch.instructions(building)
-    assert launch.instructions(building) == launch.RESULT_INSTRUCTIONS
+    assert launch.instructions(building).startswith(launch.RESULT_INSTRUCTIONS)
 
 
 @pytest.mark.parametrize("step_kind, judges", [("review-routine", True), ("review-critical", True),

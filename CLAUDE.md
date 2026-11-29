@@ -49,7 +49,7 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `docs/images/`, `scripts/demo.py` | the README's screenshots of `locks ui`, taken on demo data with generic project names: `scripts/demo.py DIR --shots` writes it with locks' own commands and the scenarios' fake `claude` (no money), spreads times and costs to a real worker's size, and takes them with Playwright |
 | `src/locks/roles/`, `src/locks/skills/` | the bundled team and the skills it carries; every vendored skill keeps its license, and `skills/README.md` credits it and lists what locks changed |
 | `src/locks/adapters/` | neighbours the core *adopts*: read their data, brief, route and assess with it. `livespec.py` is the first; `engram.py` reads the team's engram memory over its server and writes to it only opt-in |
-| `src/locks/config.py` | locks' settings (`livespec`, `parallel`, `autowork`, `names`, `notes`, `scribe`, `prune`, `plugins`, `verifier`, `trust`, `probation`, `evidence`, `race`, `route`, `primer`, `trunk`, `host_fork`, `overlap`, `resident`, `late_verifier`, `detect_check`, `check_proof`, `ui_check`, `lean_plugins`, `board`, `specs`, `tracer`, `habit_review`, `habit_auto`, `role_trials`, `note_trials`, `recall_fusion`, `methods`, `dossier_trial`, `read_handoff`, `predict`, `critique`, `engram`, `engram_write`, `delegate`, `trace`, `notes_fork`, all on/off; `compact`, a word; `max_parallel`, `auto` or a number; `livespec_wait`, seconds, 0 never waits), copied from plugin options by SessionStart |
+| `src/locks/config.py` | locks' settings (`livespec`, `parallel`, `autowork`, `names`, `notes`, `scribe`, `prune`, `plugins`, `verifier`, `trust`, `probation`, `evidence`, `race`, `route`, `primer`, `trunk`, `host_fork`, `overlap`, `late_verifier`, `detect_check`, `check_proof`, `ui_check`, `lean_plugins`, `board`, `specs`, `tracer`, `habit_review`, `habit_auto`, `role_trials`, `note_trials`, `recall_fusion`, `methods`, `dossier_trial`, `read_handoff`, `predict`, `critique`, `engram`, `engram_write`, `delegate`, `trace`, `notes_fork`, all on/off; `compact`, a word; `max_parallel`, `auto` or a number; `livespec_wait`, seconds, 0 never waits), copied from plugin options by SessionStart |
 | `src/locks/ci.py` | what a repository's own checks run, read from its files (and the one it would run when none is given, `detect`: package.json's test script, a deno task, pytest, go.mod, Cargo.toml, a Makefile target): the scripts a command names (package.json, deno.json), whether its tests drive a headless browser, and its CI's jobs (`.github/workflows/*.yml`, a line reader, no YAML dependency) with the services and env each sets, and the jobs a person quieted per repository |
 | `src/locks/orchestrate.py` | the loop: plan, attempt, verify, move, remember |
 | `src/locks/trace.py` | the opt-in observability trace (`trace`, off by default): every hook event, tool call (input and output, secrets masked) and locks event of a session, tagged (`hook:`, `tool:`, `inject:`, `locks:`), each record with the release that wrote it, and what the hooks did to the session beyond injecting (`ACTIONS`: its launch, a hook skipped as a program's, the orchestrator role, a relay, notes filed from it, a dispatcher revived), in the locks home's `traces/<session>.jsonl`, the transcript copied beside it at each Stop; `locks trace` reads it, `skills/insight/` audits with it; stdlib, never fails what it watches |
@@ -89,10 +89,10 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `bench/memory/` | the memory benchmark: real workers on a small pricing engine, judged by hidden tests, cold against briefed with a teacher's memory; what it measured is in its README (real money: run on purpose) |
 | `src/locks/notes.py` | what a project knows, by topic: notes, typed links between them, anchors to code that send them to review; filed by Haiku, recalled by topic, file and one link away; constraints, the rules a change must meet, briefed apart as requirements |
 | `src/locks/models.py` | what `--model` gets for an alias (the alias, or a person's pin), the model that served an attempt, and workers lagging the person's sessions |
-| `src/locks/grants.py` | what workers may do: the permission mode per model (auto; Haiku bypasses) and the rules a person keeps per repository with `locks allow` |
+| `src/locks/grants.py` | what workers may do: the permission mode per model (auto for every model, one regime for a whole ladder; `bypassPermissions` only by a person's choice, announced), the rules a person keeps per repository with `locks allow`, and `project_rules`: the rules a project's own manifests ask for, applied at launch |
 | `src/locks/runtime.py` | what a worker and the check run with: the Node a project declares (`.nvmrc`, `.node-version`, `engines.node`), or its installed dependencies need when it declares none, found among nvm's and put first on PATH; and the project's own Python package here first on PYTHONPATH when its `.venv` imports it from elsewhere (an editable install read from a worktree, `package_elsewhere`) |
 | `src/locks/preflight.py` | whether a task's check can start here, read before its first attempt: the programs it (and the scripts it names) starts on the PATH it runs with, the scripts and deno tasks it names, the Node the project declares, and a `.venv` importing the package from elsewhere (a warning); no model, fails open |
-| `src/locks/allow.py` | a refused call → the `--allow` rules that let it through, one per program; suggestions only, nothing is granted |
+| `src/locks/allow.py` | a refused call → the `--allow` rules that let it through, one per program; suggestions for a person to pass, never applied by locks |
 | `src/locks/stops.py` | why a task stopped, who made the call, and the command that continues it; one account on its `finished` event; light, the hooks and the UI read it |
 | `src/locks/orchestrator.py` | which session orchestrates a project (`.locks/orchestrator.json`): claimed by sending work, handed on by a relay, a clear in its place or going quiet, with the work the old one sent; stdlib |
 | `src/locks/project.py` | a project's `.locks/` folder: enrollment (only enrolled projects show in the UI) and `sessions.json`, the session names; stdlib, no git call |
@@ -108,7 +108,6 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `src/locks/loops.py` | goals that run in rounds (`locks loop`): a definition, a diary and a state per loop in the person's locks home, each round a workflow run, the metric measured by locks, stops on evidence, strategies tried in arms; `loop_cli.py` is `locks loop …` and the detached `loop-runner` |
 | `src/locks/host_fork.py` | a task sent with `--fork-session` (work that points back into the conversation): its first try forks the session that sent it in its own worktree (the host's transcript copied into the worktree's Claude Code project folder for the attempt and removed after, `place`), its role as its first message (`note`), then locks' check, verifier and escalation as any; fresh, and said, with no session, no worktree, no transcript, a context over `MAX_TOKENS` or another model; the trial `host_fork_arm`; no model |
 | `src/locks/trunks.py` | a workflow step whose first try forks the session of a reading step before it (`trunk`): what it forks, the note that marks the role it takes from there, and the trial (`fork` against `fresh`) that keeps forking only where it paid; no model |
-| `src/locks/resident.py` | resident workers: a task outside a workflow whose role's last worker here passed within `WITHIN_S` on the same model forks that session on its first try (`source`, `note`), tried fork against fresh per repository (`resident_arm`, judged as the trunk's); no model |
 | `src/locks/workflows.py` | saved chains of tasks: definitions in three scopes (project, user, bundled `workflow_templates/`), runs the engine advances when a step passes, each step on the commit the one before kept; a step that fans out over a plan's parts, one that joins their branches, a large change's review by area; the bundled templates (`feature`, `feature-parallel`, `bugfix`, `review-fix`, `dual-review`, `panel`, `tracer-slice`, `design-review`: four blind readings of a design document, one lens each, then a refuter, no fix; `drift`: one read-only step comparing a folder's documents with the code); steps that choose (`when`), ask the person (`ask`) or run another workflow (`workflow`); the graph as Mermaid (`render`); a change refused on a stale revision (`expect`); `workflow_cli.py` is `locks workflow …` |
 | `hooks/locks.tsx` | the mod (function hooks), a thin layer over `bin/locks`: model tools, waking the session on endings, a status line, `/locks` opens the web board; `hooks/locks-cli.ts` its engine-free helpers, `types/index.d.ts` its state contract, `hooks/locks.test.tsx` its tests |
 | `src/locks/services.py` | the servers a task needs up (`--service 'cmd@port'`): started in the task's directory, waited for, stopped with their process group when the run ends |
@@ -829,18 +828,36 @@ yields the default kind, not a guess.
   session's skills and hooks are still that version's; the prompt hook says a newer install
   once per session and version. `locks ui` stops an older locks UI on its port, found by
   its command line, never another program.
-- locks suggests permission rules and never grants one: `allow.py` only
-  writes text a person passes with `--allow` or keeps with `locks allow` or
+- A refusal's rule is suggested, never applied: `allow.py` only writes text
+  a person passes with `--allow` or keeps with `locks allow` or
   `locks resume --keep` (stored in their locks home, never in a repository;
-  `--keep` is refused with `--unattended`). A rule for an absolute
+  `--keep` is refused with `--unattended`). What locks does apply, before
+  launch and on every rung alike, is what the project's own files ask for
+  (`grants.project_rules`: python, node and its scripts, make, go, cargo, the
+  `--verify` program; only `Bash(<program>:*)`, never network, `rm`, `sudo`,
+  `curl` or `git push`), listed in the run ("allowed for this project") and
+  kept on each attempt (`project_allowed`); `--no-project-allow` or the
+  `project_allow` setting turns it off. Why: a rule read from a manifest says
+  nothing a refusal's guess does not, and a person typing `--allow make` on
+  every run added nothing the Makefile did not already say. A rule for an absolute
   path has two slashes (`Read(//abs)`). Three things are allowed with the
   worker itself: the tools of the MCP servers locks hands it, reading the
-  skill folders of its role, and the permission mode its model runs in
-  (auto; Haiku bypasses), which a person changes with `locks config mode`.
+  skill folders of its role, and the permission mode of the run
+  (auto for every model: read once, from the model it starts on, and kept for every rung, so a
+  failure after a climb is never a change of permissions; a probe on Claude Code 2.1.332 showed
+  auto mode serves Haiku, so the old `bypassPermissions` for Haiku is gone). `bypassPermissions`
+  is never a default: only a person's choice (`locks config mode`, `LOCKS_MODE`), and the plan
+  and the run say it is in force.
 - Two corrections in a row on one model, each leaving the independent check's
   blockers, go to the next model, not the next effort.
-- A refused attempt blocks; it never climbs, whatever else it ended with,
-  unless the worker found the task wrong. One refused by locks' own worker guard (`escalate.WORKER_GUARD`:
+- A refusal that decided the outcome blocks; it never climbs, whatever else the
+  attempt ended with, unless the worker found the task wrong. One that decided
+  nothing is a warning: an attempt that passed its check with a tool call refused
+  is done, and the report and `locks show` say what was refused and the rule that
+  would allow it (`escalate.refusal_warning`). An attempt that failed with a
+  refusal blocks as before, and one that ran out of turns with a refusal blocks
+  naming both facts. Why: stopping finished work for a refusal that changed nothing
+  costs a person's time for no evidence. One refused by locks' own worker guard (`escalate.WORKER_GUARD`:
   the task asks a worker to start locks work) is a `decision`, its work kept. A refused write to a file in the
   worker's own directory that git shows changed anyway is no refusal: it
   stopped nothing.
@@ -1420,7 +1437,9 @@ yields the default kind, not a guess.
   note is) is kept as an `oriented` event with its role and the areas of its
   change, and the next worker of that role, or of a task reaching one of those
   areas, gets the recent lines in its brief, as data, never instructions; the
-  verifier never does. Whether it earns its place is measured, never assumed:
+  verifier never does. A line is briefed only where it is true: one a task found on a branch not yet merged
+  into the base the new worker starts from is left out (`cells.holds`: the task's tip, as its ending kept it,
+  an ancestor of the base; a task that kept no work, a reading one, always holds). Whether it earns its place is measured, never assumed:
   a repository's briefs alternate with and without it until each arm has
   `cells.PRIMER_TRIAL` first tries, then it stays only where its workers reached
   their first change in fewer calls and passed their first tries no worse than
@@ -1722,16 +1741,25 @@ yields the default kind, not a guess.
   than `MARGIN` below and reached their first change in fewer calls or finished sooner
   (`trunks.arm`, the `briefed` event's `trunk_arm`, `locks stats`); the `trunk` setting
   turns it off, and tests run with `LOCKS_TRUNK=off`.
-- A task outside a workflow run may start as a fork of the last passing worker of its role in its repository
-  (`locks.resident`, the `resident` setting): passed within `resident.WITHIN_S`, its session kept, on the planned
-  start's model (`trunks.same_model`), its context under `trunks.MAX_TOKENS`, and only its first try, in a
-  worktree, never a resume, a race, a trunk step, an internal role or the verifier. The fork is told by its first
-  message that it is a new worker on a new task, where its directory is and its tools (`resident.note`), its
-  brief after; a session the CLI cannot find from the new worktree starts fresh and says why (`launch.run`'s
-  fallback). Tried fork against fresh per repository (`briefed.resident_arm`, `resident_why`, judged and pooled
-  as the trunk's trial), its first attempt's `attempt_started` keeps `forked_from`, and `locks stats` shows the
-  arms. Tests run with `LOCKS_RESIDENT=off`. `LOCKS_TRUNK_ARM=fork|fresh` forces the arm for one
-  process (a benchmark's), and a forced step is left out of the trial.
+- A worker's session is only ever one of its own task's (an earlier attempt, kept for a resume or a raise), the
+  orchestrating session's when `--fork-session` is given (`locks.host_fork`), or a workflow step's trunk: never
+  another task's. The resident reuse of the last worker of a role (v1.0) is removed, since two unrelated tasks
+  shared a context and the later one inherited the earlier's beliefs about files that were never its own.
+  `LOCKS_TRUNK_ARM=fork|fresh` forces the arm for one process (a benchmark's), and a forced step is left out of the trial.
+- A reading task (`READ_ONLY_KINDS`) reads one state: the base commit, in a worktree of its own (removed with its
+  branch when it ends), never the checkout, where other tasks' `locks/task-*` branches may be out. Its brief says
+  the commit it reads and that those branches are unmerged work, not the project's state (`READING_STATE`); with
+  `--no-isolate` it runs in the checkout and is told the same.
+- A `locks resume` after a `turns` stop goes on in the last attempt's session when it kept one on the same cell
+  and its transcript is there (`orchestrate._turns_session`: `continued: true`); else the attempt says why it
+  starts fresh. Attempts are numbered as the store numbers them (`Report.first_attempt`).
+- A stop on the attempts ceiling names the rungs of its ladder never tried and the resume that tries them
+  (`stops.attempts_reason`, `--start <rung>`).
+- The turns a resume suggests and takes are the next step of the raise (double what ran out) from what the stop kept, never below the kind's
+  default (`stops.resume_turns`). A stop whose last attempt ran below the kind's default turns was cut by the cap
+  it was given (`stops.turns_extra`, `capped`): it says so and advises no split; `locks split` is for work that
+  ran out at the ceiling or as several pieces. The CLI counts the turn that hits `--max-turns` as one more
+  (`--max-turns 4` ends at `num_turns` 5), so a summary names what it counted beside what it allows.
 - A worker's answer is refused for its form only by what its result contract
   told it (`launch.RESULT_INSTRUCTIONS`, `PARTS_INSTRUCTIONS`): a check the
   worker was never told of is a lost attempt, never a shape. Length is no form:

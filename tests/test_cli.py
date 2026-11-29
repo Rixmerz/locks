@@ -163,13 +163,13 @@ def test_allow_keeps_rules_for_the_repository_and_config_mode_sets_modes(capsys,
 
     assert cli.main(["config", "mode"]) == 0
     out = capsys.readouterr().out
-    assert "haiku   bypassPermissions" in out and "sonnet  auto" in out
+    assert "haiku   auto" in out and "sonnet  auto" in out
     assert cli.main(["config", "mode", "haiku", "acceptEdits"]) == 0
     assert capsys.readouterr().out.strip() == "haiku   acceptEdits"
     assert cli.main(["config", "mode", "default", "dontAsk"]) == 0
     assert "opus    dontAsk" in capsys.readouterr().out
     assert cli.main(["config", "mode", "haiku", "reset"]) == 0
-    assert "bypassPermissions" in capsys.readouterr().out
+    assert "haiku   dontAsk" in capsys.readouterr().out
     assert cli.main(["config", "mode", "gpt"]) == 1
     assert cli.main(["config", "mode", "opus", "plan"]) == 1
 
@@ -566,16 +566,16 @@ def test_resume_continues_a_stopped_task_with_what_it_was_refused_granted(capsys
     stops.record(store, wrong["id"], stops.Stop("spec", "no such API"))
     store.close()
     assert cli.main(["resume", str(big["id"])]) == 0
-    assert calls[-1][2].max_turns == 120
+    assert calls[-1][2].max_turns == 80
     assert cli.main(["resume", str(big["id"]), "--max-turns", "200"]) == 0 and calls[-1][2].max_turns == 200
-    # a task whose last attempt ran out of more than that resumes with what that attempt had
+    # a task whose last attempt ran out resumes with the next step of the raise from what that attempt had
     store = Store.open()
     ran = store.create_task("reduce more", status="replan", source="locks", repo="r", cwd=str(git_repo),
                             kind="refactor")
     store.add_attempt(ran["id"], cell="sonnet/high", max_turns=160, passed=0, failure="turns_exhausted")
     stops.record(store, ran["id"], stops.Stop("turns", "outgrew"))
     store.close()
-    assert cli.main(["resume", str(ran["id"])]) == 0 and calls[-1][2].max_turns == 160
+    assert cli.main(["resume", str(ran["id"])]) == 0 and calls[-1][2].max_turns == 200
     assert cli.main(["resume", str(ran["id"]), "--max-turns", "90"]) == 0 and calls[-1][2].max_turns == 90
     assert cli.main(["resume", str(wrong["id"])]) == 1
     assert "rewrite it as a new task" in capsys.readouterr().err

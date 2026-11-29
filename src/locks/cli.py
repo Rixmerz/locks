@@ -33,7 +33,7 @@ from locks import (
 from locks import findings as findings_mod
 from locks.classify import classify
 from locks.escalate import WORKER_GUARD, Attempt, Failure
-from locks.matrix import EFFORTS, KINDS, LADDERS, MODEL_ORDER, READ_ONLY_KINDS, Cell
+from locks.matrix import EFFORTS, KINDS, LADDERS, MODEL_ORDER, READ_ONLY_KINDS, Cell, turns_for
 from locks.store import FIX_OUTCOMES, Store, home
 from locks.text import clip, title_of
 
@@ -281,6 +281,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         dry_run=args.dry_run,
         livespec=args.livespec,
         allow_tools=tuple(args.allow or ()),
+        no_project_allow=bool(getattr(args, "no_project_allow", False)),
         role=args.role,
         surfaces=_surfaces(args.surface),
         carry=args.carry,
@@ -529,7 +530,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
             # A task that outgrew its turns is not wrong: it goes on with more, never fewer than
             # the attempt that ran out had.
             options.max_turns = args.max_turns or stops.resume_turns(
-                int(attempts[-1]["max_turns"] or 0) if attempts else None)
+                int(attempts[-1]["max_turns"] or 0) if attempts else None, turns_for(task["kind"] or ""))
         moved = store.last_event(args.id, "moved")
         waiting = moved["data"].get("next_cell") if moved and task["status"] == "needs_approval" else None
         if waiting and not options.allow_approval:
@@ -1454,6 +1455,8 @@ def cmd_show(args: argparse.Namespace) -> int:
         ended = (store.final_event(args.id) or {}).get("data") or {}
         if ended.get("realized"):
             print(f"realized {ended['realized']}: {', '.join(ended.get('realized_why') or ()) or 'a small change'}")
+        for warning in ended.get("warnings") or ():
+            print(f"⚠ {warning}")
         if isinstance(ended.get("verdict"), dict):
             # What the pass was held to, in the words the ending used: what its check proved, or that none
             # ran and the worker's word is all there is.
@@ -1979,6 +1982,8 @@ def cmd_queue(args: argparse.Namespace) -> int:
             where = Path(args.repo or os.getcwd()).resolve()
             options = {k: v for k, v in {"verify": args.verify, "kind": args.kind,
                                          "start": args.start, "allow_tools": args.allow,
+                                         "no_project_allow": True if getattr(args, "no_project_allow", False)
+                                         else None,
                                          "surfaces": list(_surfaces(args.surface)) or None,
                                          "carry": args.carry or None,
                                          "add_dirs": [str(Path(d).expanduser().resolve()) for d in args.add_dir]
@@ -3250,6 +3255,8 @@ def cmd_hook(args: argparse.Namespace) -> int:
 ALLOW_HELP = ("a permission rule the workers get, e.g. 'Bash(npm run build:*)' or 'Bash(node:*)', and "
               "'Read(//abs/path)' with two slashes for an absolute path; repeatable. A one-shot worker is "
               "refused whatever its settings do not allow; a blocked task's report prints the rules it needs")
+NO_PROJECT_ALLOW_HELP = ("do not apply the rules the project's own files ask for (its tests, make, scripts): "
+                         "they are only suggested when a worker is refused")
 AFTER_HELP = ("queue it held until task N (or task:N) or workflow run run:N passes, then start it on the branch "
               "that work kept (on the base when that branch is merged); nothing is merged or rebased")
 NOTIFY_HELP = ("a session id that hears a copy of this work's ending beside the session that sends it "
@@ -3287,6 +3294,7 @@ def build_parser() -> argparse.ArgumentParser:
                        help="a path or glob the task may change (repeatable); a change outside is undone")
         p.add_argument("--allow-approval", action="store_true", help="allow cells that need approval (Fable)")
         p.add_argument("--allow", action="append", metavar="RULE", help=ALLOW_HELP)
+        p.add_argument("--no-project-allow", action="store_true", help=NO_PROJECT_ALLOW_HELP)
         p.add_argument("--no-isolate", action="store_true", help="work in the checkout, not a worktree")
         p.add_argument("--carry", action="store_true",
                        help="bring your checkout's uncommitted changes into the task's worktree")
@@ -3328,7 +3336,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-isolate", action="store_true",
                    help="work in the checkout (a task started with --no-isolate already resumes there)")
     p.add_argument("--max-turns", type=int,
-                   help="turns per attempt; a task that outgrew its turns resumes with 120 by default")
+                   help="turns per attempt; a task that outgrew its turns resumes with the next step of its raise")
     p.add_argument("--no-model", action="store_true")
     p.add_argument("--detach", action="store_true", help="run it in the background; its ending reaches the session")
     p.add_argument("--pressed", action="store_true",
@@ -3373,6 +3381,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--kind", type=_kind, metavar="KIND")
     p.add_argument("--start", type=_cell)
     p.add_argument("--allow", action="append", metavar="RULE", help=ALLOW_HELP)
+    p.add_argument("--no-project-allow", action="store_true", help=NO_PROJECT_ALLOW_HELP)
     p.add_argument("--surface", action="append", metavar="PATH",
                    help="a path or glob the task may change (repeatable); tasks with surfaces that cannot touch "
                         "run side by side")

@@ -560,3 +560,20 @@ def test_a_limit_that_persists_stops_with_a_reason_that_names_the_limit_not_the_
     # a launch that broke after the waits is still its one retry, and they leave no trace in it
     assert decide(IMPLEMENT, [throttled("sonnet/medium"), throttled("sonnet/medium"), broke("sonnet/medium")]
                   ).move is Move.RETRY
+
+
+def test_a_cap_below_the_kinds_turns_is_the_callers_not_a_task_too_big_to_fit():
+    """`--max-turns 1 --max-attempts 2`: raised 1 -> 2, nothing changed in two turns. That is the cap the run was
+    given, not evidence the task outgrows even the ceiling; and 200 turns used really is."""
+    def ran_out(turns):
+        return Attempt(Cell("sonnet", "medium"), turns, False, Failure.TURNS_EXHAUSTED, "")
+
+    d = decide(IMPLEMENT, [ran_out(1), ran_out(2)], turns_floor=80)
+    assert d.move is Move.REPLAN and not d.split
+    assert "cap" in d.reason and "(2 of 200 turns)" in d.reason and "resume it with more turns" in d.reason
+    assert "does not fit" not in d.reason and "split it" not in d.reason
+    real = decide(IMPLEMENT, [ran_out(80), ran_out(160), ran_out(200)], turns_floor=80)
+    assert real.move is Move.REPLAN and "does not fit" in real.reason and "split it" in real.reason
+    # a cap that was already at the kind's default is the old verdict
+    old = decide(IMPLEMENT, [ran_out(80), ran_out(80)], turns_floor=80)
+    assert "does not fit" in old.reason

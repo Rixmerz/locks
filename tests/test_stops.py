@@ -5,6 +5,7 @@ import pytest
 from locks import orchestrate, stops
 from locks.escalate import MAX_TURNS_CEILING, Failure
 from locks.launch import WorkerResult
+from locks.matrix import DEFAULT_TURNS
 from locks.orchestrate import Options, run
 from locks.store import Store
 
@@ -512,16 +513,29 @@ def _turns_stop(store: Store, ran: int, *, reason: str = "outgrew") -> dict:
     return store.get_task(task["id"])
 
 
-def test_a_resume_after_turns_run_out_gets_at_least_the_turns_of_the_attempt_that_ran_out(store):
-    assert stops.resume_turns(None) == stops.RESUME_TURNS and stops.resume_turns(80) == stops.RESUME_TURNS
-    assert stops.resume_turns(160) == 160 and stops.resume_turns(900) == MAX_TURNS_CEILING
-    task = _turns_stop(store, 160)
-    assert stops.view(store, task)["next"] == f"locks resume {task['id']} --max-turns 160"
+def test_a_resume_after_turns_run_out_takes_the_next_step_of_the_raise_never_a_fixed_number(store):
+    # the next step of the raise (doubling) from what ran out, floored at the kind's default, capped at the ceiling
+    assert stops.resume_turns(None) == DEFAULT_TURNS and stops.resume_turns(40) == DEFAULT_TURNS
+    assert stops.resume_turns(80) == 160 and stops.resume_turns(160) == MAX_TURNS_CEILING
+    assert stops.resume_turns(900) == MAX_TURNS_CEILING
+    assert stops.resume_turns(2, 80) == 80 and stops.resume_turns(2, 120) == 120 and stops.resume_turns(70, 120) == 140
+    task = _turns_stop(store, 100)
+    assert stops.view(store, task)["next"] == f"locks resume {task['id']} --max-turns 200"
     # a stop that carries its turns (the reason a report prints right after the run) says the same
-    said = stops.Stop("turns", "the task does not fit even the raised turn ceiling (160 of 200 turns); split it")
-    assert stops.next_step(7, said) == "locks resume 7 --max-turns 160"
-    # one that kept no turns still gets the floor it always had
-    assert stops.next_step(7, stops.Stop("turns", "outgrew")) == f"locks resume 7 --max-turns {stops.RESUME_TURNS}"
+    said = stops.Stop("turns", "the task does not fit even the raised turn ceiling (90 of 200 turns); split it")
+    assert stops.next_step(7, said) == "locks resume 7 --max-turns 180"
+    # one that kept no turns starts at the kind's default, and a kind that starts higher keeps its floor
+    assert stops.next_step(7, stops.Stop("turns", "outgrew")) == f"locks resume 7 --max-turns {DEFAULT_TURNS}"
+    assert stops.next_step(7, stops.Stop("turns", "outgrew", extra={"turns_floor": 120})) \
+        == "locks resume 7 --max-turns 120"
+
+
+def test_a_stop_a_callers_cap_caused_says_so_and_does_not_advise_a_split():
+    capped = stops.Stop("turns", "x", extra=stops.turns_extra(2, 80))
+    assert capped.extra["capped"] and "cap" in stops.what_to_do(capped) and "split" not in stops.what_to_do(capped)
+    real = stops.Stop("turns", "x", extra=stops.turns_extra(160, 80))
+    assert "capped" not in real.extra and "split" in stops.what_to_do(real)
+    assert stops.next_step(3, capped) == "locks resume 3 --max-turns 80"
 
 
 def test_a_turns_stop_at_the_ceiling_does_not_offer_more_turns_as_if_they_helped(store):

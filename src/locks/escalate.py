@@ -31,6 +31,7 @@ opinion of its own output is not evidence about the output.
 """
 from __future__ import annotations
 
+import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -399,6 +400,19 @@ def _unmet_again(last: Attempt, before: Sequence[Attempt]) -> Attempt | None:
     return next((a for a in reversed(before) if a.not_met and set(last.not_met) <= set(a.not_met)), None)
 
 
+def refusal_warning(denied: Sequence[str], allow: Sequence[str] = ()) -> str:
+    """What a pass says of a refusal that decided nothing: the work passed its check, so the task is
+    done, and the person is told what was refused and the rule that would allow it."""
+    from locks import allow as allow_rules
+
+    rules = tuple(allow) or allow_rules.from_refusals(denied)
+    more = len(denied) - 3
+    refused = ", ".join(denied[:3]) + (f" and {more} more" if more > 0 else "")
+    how = (f"; to allow it next time: locks allow {' '.join(shlex.quote(r) for r in rules)}" if rules
+           else "; no rule can name it")
+    return f"the worker was refused {refused}, and the work passed its check anyway: the task is done{how}"
+
+
 def decide(
     ladder: Sequence[Cell],
     attempts: Sequence[Attempt],
@@ -408,14 +422,16 @@ def decide(
     several: str = "",
     skips: Mapping[tuple[str, str], Skip] | None = None,
     earlier: Sequence[Attempt] = (),
+    turns_floor: int = 0,
 ) -> Decision:
     """The move after the last attempt, with the evidence it rests on. `reading`
     is a task that only finds out: its answer is what it is for. `several` says why the
     plan sized it as several workers' work: out of turns, it is split, never given more.
     `skips` are the standards' skips here: a climb they name goes past its rung. `earlier` are
-    the attempts of the task's earlier runs, which `attempts` (this run's) does not hold."""
+    the attempts of the task's earlier runs, which `attempts` (this run's) does not hold. `turns_floor`
+    is the turns work of this kind starts with: an attempt that ran out below it ran on a cap, not the work's size."""
     decision = _decide(ladder, attempts, allow_approval=allow_approval, reading=reading, several=several,
-                       earlier=earlier)
+                       earlier=earlier, turns_floor=turns_floor)
     return _skipping(ladder, decision, attempts[-1].cell, skips or {}, allow_approval)
 
 
@@ -427,6 +443,7 @@ def _decide(
     reading: bool,
     several: str,
     earlier: Sequence[Attempt] = (),
+    turns_floor: int = 0,
 ) -> Decision:
     if not attempts:
         raise ValueError("decide() needs at least one attempt")
@@ -459,12 +476,16 @@ def _decide(
         # run its tools is not shallow work, and more effort meets the same refusal.
         more = len(last.denied) - 3
         refused = (", ".join(last.denied[:3]) + (f" and {more} more" if more > 0 else "")) or "a tool call"
+        ran_out = failure is Failure.TURNS_EXHAUSTED
         grant = " ".join(f"--allow '{rule}'" for rule in last.allow)
         how = (f"allow it ({grant})" if grant else
                "no specific rule can be suggested for it (what it ran names no program a rule could allow): allow "
                "the program it needed with `--allow 'Bash(<program>:*)'`")
-        return Decision(Move.BLOCKED, reason=f"the worker was refused {refused}; {how}, then resume",
+        also = f" and it also ran out of its {last.max_turns} turns" if ran_out else ""
+        return Decision(Move.BLOCKED, reason=f"the worker was refused {refused}{also}; {how}, then resume",
                         because=(seen, f"refused: {', '.join(last.denied) or 'a tool call'}",
+                                 *(["it also ran out of turns: more turns meet the same refusal, so the rule comes "
+                                    "first"] if ran_out else []),
                                  "a refusal is a setting: a retry, or a stronger model, gets the same refusal",
                                  *([f"the rules that let it through, one per program: {', '.join(last.allow)}"]
                                    if last.allow else [])))
@@ -632,6 +653,15 @@ def _decide(
                             because=(seen, *([f"the raised attempt still moved the work: it changed "
                                               f"{len(last.changed)} file(s), so it is raised again"]
                                              if moving else []), rule))
+        if last.max_turns < min(turns_floor, MAX_TURNS_CEILING):
+            # Raised from a few turns and cut short by what the caller allowed (`--max-turns`, `--max-attempts`):
+            # an attempt that changed nothing in a handful of turns says nothing about the task's size.
+            return Decision(Move.REPLAN, reason=f"the turns it was allowed ran out {turns_said(last.max_turns)}: "
+                                                f"that is a cap below the {turns_floor} this kind of work starts "
+                                                "with, so the cap stopped it, not the task; resume it with more "
+                                                "turns",
+                            because=(seen, f"{last.max_turns} turns is less than the {turns_floor} this kind of work "
+                                           "gets, so changing nothing in them is no sign the task is too big"))
         if last.max_turns >= MAX_TURNS_CEILING:
             why = f"{last.max_turns} turns is the cap"
         else:

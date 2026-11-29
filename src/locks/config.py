@@ -27,6 +27,10 @@ DEFAULTS: dict[str, Any] = {
     # the index and says so, and the index keeps building. Seconds; 0 never waits.
     "livespec_wait": 120,
     "predict": True,
+    # The rules a project's own manifests ask of its workers (`grants.project_rules`: its tests, its
+    # make, its scripts) are applied at launch, the same on every rung, and listed in the run's output.
+    # Off: what a refusal would have needed is only suggested, as before.
+    "project_allow": True,
     # Haiku decides whether a queued task can start beside the ones running in
     # its repository. Off: one task at a time per repository.
     "parallel": True,
@@ -83,9 +87,6 @@ DEFAULTS: dict[str, Any] = {
     # that step's session, its role given as its first message there (`locks.trunks`); each
     # repository alternates forked and fresh first tries and keeps forking where it won.
     "trunk": True,
-    # A task outside a workflow whose role's last worker here passed within `resident.WITHIN_S` starts
-    # as a fork of that worker's session (`locks.resident`), tried fork against fresh per repository.
-    "resident": True,
     # A task sent with `--fork-session` starts as a fork of the session that sent it, its role given as
     # its first message there (`locks.host_fork`); each repository alternates forked and fresh first
     # tries and keeps forking where it won. Off: such a task starts fresh, as any.

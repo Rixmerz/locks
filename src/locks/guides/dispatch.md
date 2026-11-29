@@ -8,11 +8,22 @@ locks run - --verify "<the repo's own check, if one exists: tests, lint, build>"
 EOF
 ```
 
-**Write the task as headed parts**: `Observed:` (what was seen, where the log or reproduction is),
-`Tasks:` (one item each, with a measurable acceptance), `Out of scope:`, `Check:` (the exact command).
-Items under `Observed:`, `Steps to reproduce:`, `Context:` or `Background:` (or `Contexto:`, `Síntomas:`)
-are evidence: the brief carries them as context and no `S#` asks a pass to meet them. Items under
-`Tasks:` are the criteria, and an indented line under an item continues it (its `Acceptance:`).
+**Write the task as headed parts**: `Request:` (the person's own words, quoted, nothing of yours),
+`Observed:` (only what you read or ran, one line each, **each ending in its source**: a file path, or
+the command in backticks, or a quoted output line), `Tasks:` (one item each, with a measurable
+acceptance), `Out of scope:`, `Check:` (the exact command).
+
+**A cause, or a technique to use, goes in neither `Request:` nor `Observed:` unless the person said
+it.** The worker gets your words and none of your reasoning: a root cause you guessed after a look at
+two files, or "use exact Decimal arithmetic", becomes the task, and the worker follows it instead of
+finding what is wrong. Say what was seen and where; leave the why to the worker. locks keeps an
+`Observed:` line that names no source (no path, no command in backticks, no quoted output) and marks it
+in the brief as an "unverified note from the dispatcher": the worker is told to check it, not to
+believe it. Items under `Observed:`, `Steps to reproduce:`, `Context:` or `Background:` (or `Contexto:`,
+`Síntomas:`) are evidence: the brief carries them as context and no `S#` asks a pass to meet them.
+Items under `Tasks:` are the criteria, and an indented line under an item continues it (its
+`Acceptance:`). An acceptance the repository contradicts (a count of tests the file cannot have) is
+reported by the worker as a `MISMATCH:` with the work done to its intent; it is not padded to match.
 
 **Send the task on stdin through a quoted heredoc** (`-` as the text, `<<'EOF'`),
 never inside double quotes. In a double-quoted argument the shell runs every
@@ -59,8 +70,13 @@ code and holds back the lines that say it started. After launching one in
 the background, read its output for `task #N started` before telling the
 person it is running; a usage error there means nothing ran.
 
-Workers run in Claude Code's auto mode (Haiku workers bypass permissions):
-a classifier lets safe commands through, so most work needs no rules. What
+Workers run in Claude Code's auto mode, every model alike (a climb never
+changes the permission regime), and the commands the project's own files ask
+for (its tests, make, npm scripts, the `--verify` program) are allowed at
+launch and listed in the run's output ("allowed for this project"; off with
+`--no-project-allow` or the `project_allow` setting). A classifier lets safe
+commands through, so most work needs no more rules. A refusal on a task that
+passed its check is a warning, not a stop. What
 it still refuses is named in the report with the rule that lets it through.
 Keep rules for every task in this repository with `locks allow <rule>…` or a
 preset (`locks allow --preset node`), instead of passing `--allow` to each

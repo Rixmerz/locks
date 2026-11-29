@@ -326,7 +326,7 @@ def test_work_a_session_sent_is_reported_to_it_once_when_it_ends(store: Store, g
     assert f"its full answer is kept on the task: `locks show {answer['id']}` prints it whole" in notice
     assert f"#{big['id']} [replan]" in notice and "stopped by locks' rules" in notice
     assert "changed so far 7 file(s): src/f0.ts, src/f1.ts, src/f2.ts and 4 more" in notice
-    assert f"locks resume {big['id']} --max-turns 120" in notice
+    assert f"locks resume {big['id']} --max-turns 80" in notice
     assert "not this session's" not in notice and "still going" not in notice
     assert hooks.stop({"session_id": "s"}, store) is None  # once
     # a later ending reaches the next prompt instead

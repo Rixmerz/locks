@@ -17,12 +17,14 @@ from __future__ import annotations
 
 import re
 import shlex
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from locks import after, allow
 from locks.escalate import API_LIMITS, MAX_TURNS_CEILING
+from locks.matrix import DEFAULT_TURNS
 
 #: Who made the call, as the board says it. `you` is the only one a person did
 #: by hand; `settings` are theirs too, set before the run. `budget` is no cause a
@@ -111,9 +113,6 @@ PERSON_ONLY = ("permission", "approval", "missing_dir", "question")
 #: (`orchestrate.Options.max_attempts`, kept equal by a test). `cli` refuses it.
 UNATTENDED_ATTEMPTS = 2 * 6
 
-#: The least turns a task that outgrew its turns is resumed with. A resume never gets fewer than the
-#: attempt that ran out had (`resume_turns`): that attempt may have been raised past this.
-RESUME_TURNS = 120
 _TURNS_SAID = re.compile(r"\((\d+) of \d+ turns\)")  # what `escalate.turns_said` writes
 
 #: How a person's cancel arrived, as the account says it.
@@ -195,11 +194,12 @@ def read(data: dict[str, Any] | None) -> Stop | None:
                 extra={k: v for k, v in data.items() if k not in known})
 
 
-def resume_turns(ran: int | None) -> int:
-    """The turns a resume of a task that outgrew its turns starts with: the attempt that ran out
-    had `ran`, so never fewer (a resume at 120 after an attempt at 160 is less room, not more), never
-    above the ceiling, and `RESUME_TURNS` when nothing says."""
-    return max(RESUME_TURNS, min(int(ran or 0), MAX_TURNS_CEILING))
+def resume_turns(ran: int | None, floor: int | None = None) -> int:
+    """The turns a resume of a task that outgrew its turns starts with: the next step of the raise
+    (`escalate`'s doubling) from the turns the attempt that ran out had (`ran`), never fewer than `floor`, the
+    turns that kind of work starts with (`DEFAULT_TURNS` when the kind is not known), never above the ceiling."""
+    base = floor or DEFAULT_TURNS
+    return min(max(base, int(ran or 0) * 2), MAX_TURNS_CEILING)
 
 
 def ran_turns(stop: Stop) -> int | None:
@@ -210,6 +210,42 @@ def ran_turns(stop: Stop) -> int | None:
         return kept
     found = _TURNS_SAID.search(stop.reason)
     return int(found.group(1)) if found else None
+
+
+def untried_rungs(ladder: Sequence[str], tried: Sequence[str]) -> tuple[list[str], str | None]:
+    """The rungs of a ladder (cell labels, lowest first) no attempt ran at, and the one a resume should start at:
+    the first untried above the highest that was tried, else the first untried; None when every rung was tried."""
+    done = set(tried)
+    left = [label for label in ladder if label not in done]
+    if not left:
+        return [], None
+    highest = max((i for i, label in enumerate(ladder) if label in done), default=-1)
+    return left, next((label for label in ladder[highest + 1:] if label not in done), left[0])
+
+
+def attempts_reason(limit: int, task_id: int, ladder: Sequence[str],
+                    tried: Sequence[str]) -> tuple[str, dict[str, Any]]:
+    """The reason of a stop on the attempts ceiling and what it keeps: which rungs of the ladder were never tried
+    and the command that tries them, so a stop on a count is not read as a ladder that was climbed."""
+    left, start = untried_rungs(ladder, tried)
+    said = f"{limit} attempts without a pass"
+    if start is None:
+        return said + f"; every rung of its ladder ({' -> '.join(ladder)}) was tried", {}
+    return (said + f"; its ladder ({' -> '.join(ladder)}) was not climbed: never tried {', '.join(left)}; "
+            f"`locks resume {task_id} --start {start}` goes on from there"), {"untried": left, "start": start}
+
+
+def turns_extra(ran: int, floor: int) -> dict[str, Any]:
+    """What a `turns` stop keeps of its turns: the floor its resume starts from, and `capped` when the attempt
+    that ran out had fewer than the kind starts with (a caller's cap stopped it, so no split is advised)."""
+    return {"turns_floor": floor, "max_turns": ran, **({"capped": True} if 0 < ran < min(floor, MAX_TURNS_CEILING)
+                                                         else {})}
+
+
+def floor_of(stop: Stop) -> int | None:
+    """The turns the stopped task's kind starts with, as its stop kept them (`turns_floor`)."""
+    kept = stop.extra.get("turns_floor")
+    return kept if isinstance(kept, int) and kept > 0 else None
 
 
 def last_turns(store: Any, task_id: int, stop: Stop) -> int | None:
@@ -245,7 +281,7 @@ def next_step(task_id: int, stop: Stop, *, resumable: bool = True) -> str | None
     if at_ceiling(stop):
         return f"locks split {task_id}"  # a resume at the ceiling is the room it already had
     if stop.cause == "turns":
-        return f"{base} --max-turns {resume_turns(ran_turns(stop))}"
+        return f"{base} --max-turns {resume_turns(ran_turns(stop), floor_of(stop))}"
     if stop.cause == "split":
         return f"locks split {task_id}"
     rules = stop.allow or allow.from_refusals(stop.denied)
@@ -253,6 +289,8 @@ def next_step(task_id: int, stop: Stop, *, resumable: bool = True) -> str | None
         return base + "".join(f" --allow {shlex.quote(rule)}" for rule in rules)
     if stop.cause == "approval":
         return f"{base} --allow-approval"
+    if stop.cause == "attempts" and stop.extra.get("start"):
+        return f"{base} --start {stop.extra['start']}"
     return base
 
 
@@ -292,6 +330,10 @@ def what_to_do(stop: Stop) -> str:
         return (f"the work outgrew {MAX_TURNS_CEILING} turns, the most a worker gets, so more turns would not help: "
                 "split what is left into smaller tasks (`locks split`); a resume goes on from its kept work with "
                 "the same room")
+    if stop.cause == "turns" and stop.extra.get("capped"):
+        return ("the turns it was allowed (a cap set on this run) ran out below what this kind of work starts "
+                "with, so the cap stopped it and the task is not shown to be too big: resume it with more turns "
+                "(what it did stays, and the session goes on)")
     return {
         "permission": "allow what was refused for this run, or add --keep to keep it for every task here, "
                       "then resume",

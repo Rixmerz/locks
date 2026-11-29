@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from locks import criteria, findings, flow, isolate, launch, orchestrate, risk, verifying
+from locks import criteria, ending, findings, flow, isolate, launch, orchestrate, risk, verifying
 from locks.escalate import Attempt, Failure, Move, decide
 from locks.launch import LaunchSpec, WorkerResult
 from locks.matrix import LADDERS, Cell
@@ -1409,7 +1409,7 @@ def test_opus_at_low_effort_is_no_cheap_cell_and_a_model_below_it_is():
 def test_what_follows_an_ending_detached_goes_to_a_fresh_process_through_a_file(git_repo, store, late,
                                                                                   monkeypatch):
     started = []
-    monkeypatch.setattr(orchestrate, "_spawn", lambda argv, **kw: started.append((argv, kw)))
+    monkeypatch.setattr(ending, "_spawn", lambda argv, **kw: started.append((argv, kw)))
     script = Script(passing(), check("fail", [BUG]), write="app.py")
     report = run("fix the cart total", git_repo, store, Options(verify="true", detach_after=True), registry={},
                  launcher=script, classifier=kind("implement"))

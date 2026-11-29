@@ -965,9 +965,8 @@ def run(
                  history=history, notes_ask=notes_ask, progress=progress, known_findings=known_findings)
     if isinstance(s, Report):
         return s  # a dry run: the plan and nothing else
-    text, repo_dir, store, registry, launcher = s.text, s.repo_dir, s.store, s.registry, s.launcher
-    the_plan, task, key, report, say, history = s.the_plan, s.task, s.key, s.report, s.say, s.history
-    attempts, changed, timing = s.attempts, s.changed, s.timing
+    repo_dir, store, the_plan, task, key, report = s.repo_dir, s.store, s.the_plan, s.task, s.key, s.report
+    say, history, attempts, changed, timing = s.say, s.history, s.attempts, s.changed, s.timing
     try:
         _announce(s)
         _make_worktree(s)
@@ -980,258 +979,9 @@ def run(
             # (below): a move it prevents is never recorded as taken.
             t = _attempt_spec(s)
             _start(s, t)
-            # Out of turns (or time) before its own check: whatever the check finds next,
-            # the work had no room to finish, and room is what the next attempt gets.
-            t.outgrew = t.result.failure is Failure.TURNS_EXHAUSTED
-            if t.result.passed and launch.mismatch(t.result.summary) and not t.spec.judging:
-                # A worker that opens its summary with MISMATCH: reported a task that cannot be met as written,
-                # whatever verdict word it used: it ends as a `spec_bug` does (a decision for the person, the
-                # work kept and its words quoted in the stop), never as a pass.
-                store.add_event(task["id"], "mismatch", seq=t.nth, verdict=t.result.verdict or "pass",
-                                summary=clip(t.result.summary, 500))
-                say(f"locks: #{task['id']} attempt {t.nth} answered pass but starts with MISMATCH: read as a "
-                    "spec_bug, not as a pass")
-                t.result = dataclasses.replace(t.result, passed=False, failure=Failure.SPEC_BUG, verdict="fail")
-            mark = time.monotonic()
-            # What locks' own check writes in the worktree is the check's output, not the
-            # worker's: it is committed with the work, and said, since a check that rewrites
-            # tracked files may not give the same files on the person's checkout.
-            before = isolate.fingerprint(s.workspace.path) if s.workspace is not None and s.options.verify else None
-            if s.baseline is not None and not (t.raced is not None and t.raced.checked):
-                s.baseline.found = None
-            t.ahead = None
-            # Whether locks' own check already ran, and was compared with the base, on this attempt.
-            checked_here = bool(t.raced is not None and t.raced.checked)
-            if (t.result.passed and s.options.verify and not (t.raced is not None and t.raced.checked)) or (
-                    _settles(t.result, s.options.verify) and t.result.changed_paths):
-                # Where the attempt is now, for whoever watches it (`locks.progress`): its worker is done.
-                store.add_event(task["id"], "stage", seq=t.nth, stage="check")
-            if t.result.passed and s.options.verify and not (t.raced is not None and t.raced.checked):
-                t.ahead = None if s.late else _ahead(
-                    t.result, options=s.options, verifying=s.verifying, workspace=s.workspace, cell=s.cell, plan=the_plan,  # noqa: E501
-                    text=text, spec=t.spec, workdir=s.workdir, base=s.base_commit, ledger=s.ledger, launcher=launcher,
-                    registry=registry,
-                    store=store, task=task, corrections=s.corrections, instruction=s.instruction,
-                    since=_read_before(store, task["id"], s.cell, s.corrections, s.workdir if s.workspace else None))
-                t.result = _verified(t.result, s.options.verify, s.workdir, s.baseline)
-                checked_here = True
-            elif _settles(t.result, s.options.verify) and (
-                    isolate.has_changes(s.workspace) if s.workspace else bool(t.result.changed_paths)):
-                checked_here = True
-                unchecked = "it was refused a command" if t.result.failure is Failure.PERMISSION else \
-                    "it ran out of turns"
-                t.result = _settled(t.result, s.options.verify, s.workdir, s.baseline)
-                report.unchecked = unchecked if t.result.passed else ""
-            if not (t.result.passed or checked_here):
-                t.result = _weigh_base_claim(t.result, s.options.verify, s.workdir, s.baseline, s.workspace, t.spec.criteria)  # noqa: E501
-            t.stands = ""
-            if t.result.failure in REPLAN and not t.result.denied and (
-                    isolate.has_changes(s.workspace) if s.workspace else bool(t.result.changed_paths)):
-                # A worker that did the work and names a point it cannot settle: does the work stand?
-                t.stands = _stands(t.result, s.options.verify, s.workdir, s.baseline)
-                if t.stands == "locks" and _only_the_base(t.result, s.options.verify, s.baseline):
-                    # Its open point is the check's failures, and they were all there before
-                    # the work: nothing is left to decide, and the work passes as it stands.
-                    t.result = dataclasses.replace(
-                        t.result, passed=True, failure=None, verdict="pass",
-                        summary=f"{t.result.summary} (locks: the check's failures it names all fail at the base "
-                                "too, so they were there before this work and no decision is left)")
-                    t.stands = ""
-            # What the report and the verdict say of a check that failed only as it does at the base.
-            report.preexisting = s.baseline.found if s.baseline is not None and (t.result.passed or t.stands) else None
-            report.proof = proof_state(s.baseline, report.preexisting, t.result.passed or bool(t.stands), s.options.verify)  # noqa: E501
-            # A point its surfaces kept the worker from: the check fails on the very file outside them, so
-            # `_stands` cannot say the work stands. It changed files and names the paths to widen by: the
-            # work is kept for the orchestrator's decision, not dropped as a wrong task.
-            t.widened = bool(not t.stands and t.result.failure in REPLAN and not t.result.denied and (
-                isolate.has_changes(s.workspace) if s.workspace else bool(t.result.changed_paths))
-                and _widen(store, task["id"], s.options.surfaces, t.result, s.workdir))
-            if before is not None and s.workspace is not None and \
-                    (wrote := isolate.rewritten(before, isolate.fingerprint(s.workspace.path))):
-                # A committed build folder the check rebuilt goes back to the base: the check passed on
-                # the build it made, and the branch keeps the source alone (`isolate.restore_built`).
-                rebuilt = isolate.restore_built(s.workspace, wrote, f"{task['body']} {' '.join(s.options.surfaces)}")
-                if rebuilt:
-                    report.rebuilt = {**report.rebuilt, **rebuilt}
-                    store.add_event(task["id"], "built_restored", command=s.options.verify, folders=rebuilt)
-                    inside = tuple(folder + "/" for folder in rebuilt)
-                    wrote = tuple(p for p in wrote if not p.startswith(inside))
-                    t.result = dataclasses.replace(t.result, changed_paths=tuple(
-                        p for p in t.result.changed_paths if not p.startswith(inside)))
-                # What exists only because the check ran (untracked before it, written by it) is no part of the
-                # work: taken out before the commit, and said (`isolate.made_by_check`).
-                made = isolate.made_by_check(s.workspace, before, wrote, f"{task['body']} {' '.join(s.options.surfaces)}")  # noqa: E501
-                if made:
-                    report.check_made = sorted({*report.check_made, *made})
-                    store.add_event(task["id"], "check_made", command=s.options.verify, n=len(made),
-                                    files=list(made[:200]))
-                    wrote = tuple(p for p in wrote if p not in made)
-                    t.result = dataclasses.replace(t.result, changed_paths=tuple(
-                        p for p in t.result.changed_paths if p not in made))
-                report.check_output = sorted({*report.check_output, *wrote})
-                if wrote:
-                    store.add_event(task["id"], "check_rewrote", command=s.options.verify, n=len(wrote),
-                                    files=list(wrote[:200]))
-            t.check_s = time.monotonic() - mark
-            strayed = surfaces_mod.outside(s.options.surfaces, t.result.changed_paths)
-            if strayed:
-                if s.workspace is not None:
-                    isolate.undo(s.workspace, strayed)
-                kept = "undone" if s.workspace is not None else "left in your checkout, unverified"
-                # A stray path is its own finding: it never hides how the check failed. An
-                # environment failure, or a check that failed with its own output, keeps its
-                # class and its output; only a pass or a failure with nothing to show reads as
-                # the task misunderstood (issue #119).
-                keeps = t.result.failure is Failure.ENVIRONMENT or (
-                    t.result.failure is Failure.CODE_BUG and bool(t.result.check_tail))
-                t.result = dataclasses.replace(
-                    t.result, passed=False, failure=t.result.failure if keeps else Failure.APPROACH,
-                    changed_paths=tuple(p for p in t.result.changed_paths if p not in strayed)
-                    if s.workspace is not None else t.result.changed_paths,
-                    summary=f"changed outside its surfaces ({', '.join(strayed[:5])}), {kept}: {t.result.summary}",
-                    evidence=f"Surfaces: {', '.join(s.options.surfaces)}. Changed outside them: {', '.join(strayed)}"
-                             + (f"\n{t.result.evidence}" if keeps and t.result.evidence else ""),
-                    check_tail=t.result.check_tail if keeps else "")
-                store.add_event(task["id"], "outside_surfaces", seq=t.nth, paths=strayed[:50],
-                                surfaces=list(s.options.surfaces), undone=s.workspace is not None)
-            # A check that fails only in tests the surfaces leave out, on work that changed files and whose
-            # failures are not the base's (the comparison ran in `_verified`): a climb cannot touch them.
-            t.outside_tests = tuple(surfaces_mod.failing_outside(s.options.surfaces, t.result.failing)) if (
-                not t.result.passed and not strayed and t.result.failure is Failure.CODE_BUG and not t.result.denied
-                and (isolate.has_changes(s.workspace) if s.workspace else bool(t.result.changed_paths))
-                and t.result.check_tail) else ()
-            if t.result.passed and s.spec_first and (owed := specs_mod.owed(the_plan.kind, sorted(
-                    {*changed, *(isolate.changed(s.workspace) if s.workspace else t.result.changed_paths)}))):
-                # A spec-first repository takes no build without its spec: the first such pass goes
-                # back to the same worker, in its own session, to write it; a second stands as work
-                # with one point for the orchestrator, kept on its branch.
-                again = any(a.shape.startswith(specs_mod.FIRST_SHAPE) for a in attempts)
-                why = specs_mod.first_shape(owed)
-                t.result = dataclasses.replace(
-                    t.result, passed=False, verdict="",
-                    failure=Failure.SPEC_BUG if again else Failure.INCONCLUSIVE,
-                    shape="" if again else why,
-                    summary=f"{why}{' again' if again else ''}: {t.result.summary}")
-                if again:
-                    t.stands = "locks" if s.options.verify else "worker"
-                store.add_event(task["id"], "spec_owed", seq=t.nth, paths=owed[:50], again=again)
-            if t.result.passed and s.held_to and (unmet := evidence_mod.owed(
-                    store, task["id"], t.nth, t.selection.names,
-                    sorted({*changed, *(isolate.changed(s.workspace) if s.workspace else t.result.changed_paths)}),
-                    the_plan.kind)):
-                # Held to evidence (`locks.evidence`): a pass with no call of the neighbour it owes goes
-                # back to the same worker once, in its own session; a second stands as work with one
-                # point for the orchestrator, kept on its branch. Never a climb.
-                again = any(a.shape.startswith(evidence_mod.SHAPE) for a in attempts)
-                why = evidence_mod.shape(unmet)
-                t.result = dataclasses.replace(
-                    t.result, passed=False, verdict="",
-                    failure=Failure.SPEC_BUG if again else Failure.INCONCLUSIVE,
-                    shape="" if again else why,
-                    summary=f"{why}{' again' if again else ''}: {t.result.summary}")
-                if again:
-                    t.stands = "locks" if s.options.verify else "worker"
-                store.add_event(task["id"], "evidence_owed", seq=t.nth, capabilities=[r.capability for r in unmet],
-                                again=again)
-            if t.result.passed and (the_plan.kind in behavior.REVIEW_KINDS or s.deciding is not None) \
-                    and _clean_answer(t.result) and (made := _read_nothing(store, task["id"], t.nth)):
-                # A review that reports no finding and whose calls read no code has found nothing because
-                # it looked at nothing (`behavior.read_calls`): it goes back to the same worker once, in its
-                # own session, to read the change; a second one keeps its shape and climbs as any
-                # inconclusive does. Its calls not being logged is no evidence it read nothing (`_read_nothing`).
-                again = any(a.shape.startswith(behavior.UNREAD_SHAPE) for a in attempts)
-                why = (f"{behavior.UNREAD_SHAPE}: your review reported no finding and none of your {made} calls "
-                       "read code")
-                t.result = dataclasses.replace(
-                    t.result, passed=False, verdict="", failure=Failure.INCONCLUSIVE, shape=why,
-                    summary=f"{why}{' (again)' if again else ''}; its answer was held back, not taken as a clean "
-                            f"review: {t.result.summary}")
-                store.add_event(task["id"], "review_unread", seq=t.nth,
-                                **behavior.unread_record("worker", again=again, calls=made))
-            t.critic_cost = None
-            if t.result.passed and s.critic_arm == "with" and critique_mod.due(
-                    t.result.parts, pinned=s.pinned_start):
-                # A plan whose parts a fresh reader could not carry out (`locks.critique`) goes back
-                # to the same cell once, in its own session, with what the reader found; its second
-                # answer stands whatever the reader says. Never a climb, never a failure.
-                again = any(a.shape.startswith(critique_mod.SHAPE) for a in attempts)
-                seen = critique_mod.read(launcher, t.spec, text, t.result.parts, t.result.contract, store=store,
-                                         task_id=task["id"], nth=t.nth, nth_round=2 if again else 1)
-                t.critic_cost = seen.cost_usd
-                t.result = dataclasses.replace(t.result, cost_usd=t.result.cost_usd + t.critic_cost)
-                if seen.findings and not again:
-                    why = critique_mod.shape(seen.findings)
-                    t.result = dataclasses.replace(t.result, passed=False, verdict="", failure=Failure.INCONCLUSIVE,
-                                                   shape=why, summary=f"{why}: {t.result.summary}")
-            t.review_stop = None
-            t.open_blockers = ()
-            mark = time.monotonic()
-            t.worker_cost = t.result.cost_usd
-            if t.result.passed and s.verifying:
-                so_far = list(isolate.changed(s.workspace)) if s.workspace else sorted({*changed, *t.result.changed_paths})  # noqa: E501
-                _risk_of_change(the_plan, so_far if (s.workspace or s.base_commit) else None, s.workdir, s.base_commit)
-                needed, rule = risk_mod.verifier_rule(the_plan.risk, cheap=_cheap(s.cell))
-                needed = needed and bool(so_far)
-                if not so_far:
-                    rule = "it changed nothing, so there is nothing to read"
-                if needed and s.baseline is not None and not report.preexisting \
-                        and (s.baseline.proof or {}).get("state") == PROOF_FIXED:
-                    # Its risk is only the heuristic's (words, paths), or a cheap cell's medium change, and locks'
-                    # check failed at the base and passes now: that proof answers it, and no model reads it again.
-                    still, proved = risk_mod.verifier_rule(the_plan.risk, cheap=_cheap(s.cell), proven=True)
-                    if not still:
-                        needed, report.proven, rule = False, True, proved
-                report.verifier_rule = rule
-                sampled = _sampling(store, task, the_plan, s.cell, s.options, s.corrections, s.ledger) if needed else None  # noqa: E501
-                if sampled is not None and not sampled.check:
-                    # Its cell's record earned skip-lot sampling (`locks.trust`): locks' own check read this pass.
-                    store.add_event(task["id"], "verifier_sampled", seq=t.nth, worker=s.cell.label, every=sampled.every,
-                                    level=sampled.level.data(), risk=the_plan.risk.tier, why=sampled.why)
-                    say(f"locks: #{task['id']} attempt {t.nth} passed; {sampled.why}")
-                elif needed and s.late:
-                    s.deferred = {"cell": s.cell, "spec": t.spec, "changed": so_far, "nth": t.nth,
-                                  "impact": _impact(the_plan, so_far, repo_dir, workdir=s.workdir, base=s.base_commit),
-                                  "index": _index_servers(the_plan, repo_dir, s.workdir),
-                                  "rules": [n for n in the_plan.notes if n.get("kind") == notes.CONSTRAINT],
-                                  "generated": list(report.check_output), "instruction": s.instruction}
-                    store.add_event(task["id"], "verifier_deferred", seq=t.nth, risk=the_plan.risk.tier,
-                                    **({"sampled": sampled.why} if sampled is not None and sampled.why else {}))
-                    say(f"locks: #{task['id']} attempt {t.nth} passed; its independent check runs after its ending: "
-                        f"{rule}")
-                elif needed:
-                    store.add_event(task["id"], "stage", seq=t.nth, stage="verifier")
-                    # The check reads: what it writes in the work it reads is put back (`_read_only`).
-                    read_from = isolate.snapshot(s.workspace.path) if s.workspace is not None else None
-                    t.result, t.review_stop, s.ledger, s.corrections, t.open_blockers = _independent_check(
-                        t.result, text=text, kind=the_plan.kind, cell=s.cell, spec=t.spec, workdir=s.workdir,
-                        base=s.base_commit, changed=so_far, risk=the_plan.risk, ledger=s.ledger,
-                        corrections=s.corrections, launcher=launcher, store=store, task_id=task["id"], nth=t.nth,
-                        say=say, outgrew=t.outgrew, registry=registry,
-                        rules=[n for n in the_plan.notes if n.get("kind") == notes.CONSTRAINT],
-                        rows=_fixing(s.options), ahead=_tolerating(t.ahead, report.check_output),
-                        impact=_impact(the_plan, so_far, repo_dir, workdir=s.workdir, base=s.base_commit),
-                        index=_index_servers(the_plan, repo_dir, s.workdir), snapshots=s.workspace is not None,
-                        sampled=sampled.why if sampled is not None else "", generated=report.check_output,
-                        instruction=s.instruction)
-                    t.ahead = None
-                    if s.workspace is not None and read_from is not None:
-                        _read_only(s.workspace.path, read_from, store, task["id"], t.nth, say)
-            if t.ahead is not None:
-                # locks' check failed (or the change needs no check now): what ran beside it is dropped.
-                stopped = t.ahead.stop()
-                spent = stopped.cost_usd if stopped is not None else 0.0
-                t.result = dataclasses.replace(t.result, cost_usd=t.result.cost_usd + spent)
-                store.add_event(task["id"], "verifier_dropped", seq=t.nth, cost_usd=round(spent, 4),
-                                ran_s=round(t.ahead.beside_s, 2), why="locks' check did not pass")
-            t.verifier_s = time.monotonic() - mark
-            timing["worker_s"] += t.worker_s
-            timing["check_s"] += t.check_s
-            timing["verifier_s"] += t.verifier_s
-            if t.result.passed and s.deciding:
-                s.settled = ledger_mod.outcome(s.deciding, t.result.verdicts)
-                store.add_event(task["id"], "ledger_decided", seq=t.nth, **s.settled.data())
-                if s.settled.stop:
-                    t.review_stop = stops.Stop("review", s.settled.stop, attempt=t.nth, account=clip(t.result.summary, 2000))  # noqa: E501
+            _own_check(s, t)
+            _owed(s, t)
+            _independent(s, t)
             changed.update(t.result.changed_paths)
             # What checked the work this attempt left: locks' check, or only the worker's own.
             report.check, report.detected = s.options.verify or "", s.options.detected
@@ -2142,6 +1892,286 @@ def _start(s: _Run, t: _Try) -> None:
     s.session = WorkerSession(t.result.session_id if t.spec.persist_session else "", t.spec.model_id or s.cell.model,
                               s.cell, t.nth)
     t.worker_s = time.monotonic() - mark
+
+
+def _own_check(s: _Run, t: _Try) -> None:
+    """locks' own check of what the worker left, and what follows from it: the baseline, the files the check wrote,
+    the surfaces the work left."""
+    text, store, registry, launcher, the_plan = s.text, s.store, s.registry, s.launcher, s.the_plan
+    task, report, say, options, workspace, workdir = s.task, s.report, s.say, s.options, s.workspace, s.workdir
+    instruction, verifying, late, ledger = s.instruction, s.verifying, s.late, s.ledger
+    corrections, base_commit, baseline, cell = s.corrections, s.base_commit, s.baseline, s.cell
+    # Out of turns (or time) before its own check: whatever the check finds next,
+    # the work had no room to finish, and room is what the next attempt gets.
+    t.outgrew = t.result.failure is Failure.TURNS_EXHAUSTED
+    if t.result.passed and launch.mismatch(t.result.summary) and not t.spec.judging:
+        # A worker that opens its summary with MISMATCH: reported a task that cannot be met as written,
+        # whatever verdict word it used: it ends as a `spec_bug` does (a decision for the person, the
+        # work kept and its words quoted in the stop), never as a pass.
+        store.add_event(task["id"], "mismatch", seq=t.nth, verdict=t.result.verdict or "pass",
+                        summary=clip(t.result.summary, 500))
+        say(f"locks: #{task['id']} attempt {t.nth} answered pass but starts with MISMATCH: read as a "
+            "spec_bug, not as a pass")
+        t.result = dataclasses.replace(t.result, passed=False, failure=Failure.SPEC_BUG, verdict="fail")
+    mark = time.monotonic()
+    # What locks' own check writes in the worktree is the check's output, not the
+    # worker's: it is committed with the work, and said, since a check that rewrites
+    # tracked files may not give the same files on the person's checkout.
+    before = isolate.fingerprint(workspace.path) if workspace is not None and options.verify else None
+    if baseline is not None and not (t.raced is not None and t.raced.checked):
+        baseline.found = None
+    t.ahead = None
+    # Whether locks' own check already ran, and was compared with the base, on this attempt.
+    checked_here = bool(t.raced is not None and t.raced.checked)
+    if (t.result.passed and options.verify and not (t.raced is not None and t.raced.checked)) or (
+            _settles(t.result, options.verify) and t.result.changed_paths):
+        # Where the attempt is now, for whoever watches it (`locks.progress`): its worker is done.
+        store.add_event(task["id"], "stage", seq=t.nth, stage="check")
+    if t.result.passed and options.verify and not (t.raced is not None and t.raced.checked):
+        t.ahead = None if late else _ahead(
+            t.result, options=options, verifying=verifying, workspace=workspace, cell=cell, plan=the_plan,
+            text=text, spec=t.spec, workdir=workdir, base=base_commit, ledger=ledger, launcher=launcher,
+            registry=registry,
+            store=store, task=task, corrections=corrections, instruction=instruction,
+            since=_read_before(store, task["id"], cell, corrections, workdir if workspace else None))
+        t.result = _verified(t.result, options.verify, workdir, baseline)
+        checked_here = True
+    elif _settles(t.result, options.verify) and (
+            isolate.has_changes(workspace) if workspace else bool(t.result.changed_paths)):
+        checked_here = True
+        unchecked = "it was refused a command" if t.result.failure is Failure.PERMISSION else \
+            "it ran out of turns"
+        t.result = _settled(t.result, options.verify, workdir, baseline)
+        report.unchecked = unchecked if t.result.passed else ""
+    if not (t.result.passed or checked_here):
+        t.result = _weigh_base_claim(t.result, options.verify, workdir, baseline, workspace, t.spec.criteria)
+    t.stands = ""
+    if t.result.failure in REPLAN and not t.result.denied and (
+            isolate.has_changes(workspace) if workspace else bool(t.result.changed_paths)):
+        # A worker that did the work and names a point it cannot settle: does the work stand?
+        t.stands = _stands(t.result, options.verify, workdir, baseline)
+        if t.stands == "locks" and _only_the_base(t.result, options.verify, baseline):
+            # Its open point is the check's failures, and they were all there before
+            # the work: nothing is left to decide, and the work passes as it stands.
+            t.result = dataclasses.replace(
+                t.result, passed=True, failure=None, verdict="pass",
+                summary=f"{t.result.summary} (locks: the check's failures it names all fail at the base "
+                        "too, so they were there before this work and no decision is left)")
+            t.stands = ""
+    # What the report and the verdict say of a check that failed only as it does at the base.
+    report.preexisting = baseline.found if baseline is not None and (t.result.passed or t.stands) else None
+    report.proof = proof_state(baseline, report.preexisting, t.result.passed or bool(t.stands), options.verify)
+    # A point its surfaces kept the worker from: the check fails on the very file outside them, so
+    # `_stands` cannot say the work stands. It changed files and names the paths to widen by: the
+    # work is kept for the orchestrator's decision, not dropped as a wrong task.
+    t.widened = bool(not t.stands and t.result.failure in REPLAN and not t.result.denied and (
+        isolate.has_changes(workspace) if workspace else bool(t.result.changed_paths))
+        and _widen(store, task["id"], options.surfaces, t.result, workdir))
+    if before is not None and workspace is not None and \
+            (wrote := isolate.rewritten(before, isolate.fingerprint(workspace.path))):
+        # A committed build folder the check rebuilt goes back to the base: the check passed on
+        # the build it made, and the branch keeps the source alone (`isolate.restore_built`).
+        rebuilt = isolate.restore_built(workspace, wrote, f"{task['body']} {' '.join(options.surfaces)}")
+        if rebuilt:
+            report.rebuilt = {**report.rebuilt, **rebuilt}
+            store.add_event(task["id"], "built_restored", command=options.verify, folders=rebuilt)
+            inside = tuple(folder + "/" for folder in rebuilt)
+            wrote = tuple(p for p in wrote if not p.startswith(inside))
+            t.result = dataclasses.replace(t.result, changed_paths=tuple(
+                p for p in t.result.changed_paths if not p.startswith(inside)))
+        # What exists only because the check ran (untracked before it, written by it) is no part of the
+        # work: taken out before the commit, and said (`isolate.made_by_check`).
+        made = isolate.made_by_check(workspace, before, wrote, f"{task['body']} {' '.join(options.surfaces)}")
+        if made:
+            report.check_made = sorted({*report.check_made, *made})
+            store.add_event(task["id"], "check_made", command=options.verify, n=len(made),
+                            files=list(made[:200]))
+            wrote = tuple(p for p in wrote if p not in made)
+            t.result = dataclasses.replace(t.result, changed_paths=tuple(
+                p for p in t.result.changed_paths if p not in made))
+        report.check_output = sorted({*report.check_output, *wrote})
+        if wrote:
+            store.add_event(task["id"], "check_rewrote", command=options.verify, n=len(wrote),
+                            files=list(wrote[:200]))
+    t.check_s = time.monotonic() - mark
+    strayed = surfaces_mod.outside(options.surfaces, t.result.changed_paths)
+    if strayed:
+        if workspace is not None:
+            isolate.undo(workspace, strayed)
+        kept = "undone" if workspace is not None else "left in your checkout, unverified"
+        # A stray path is its own finding: it never hides how the check failed. An
+        # environment failure, or a check that failed with its own output, keeps its
+        # class and its output; only a pass or a failure with nothing to show reads as
+        # the task misunderstood (issue #119).
+        keeps = t.result.failure is Failure.ENVIRONMENT or (
+            t.result.failure is Failure.CODE_BUG and bool(t.result.check_tail))
+        t.result = dataclasses.replace(
+            t.result, passed=False, failure=t.result.failure if keeps else Failure.APPROACH,
+            changed_paths=tuple(p for p in t.result.changed_paths if p not in strayed)
+            if workspace is not None else t.result.changed_paths,
+            summary=f"changed outside its surfaces ({', '.join(strayed[:5])}), {kept}: {t.result.summary}",
+            evidence=f"Surfaces: {', '.join(options.surfaces)}. Changed outside them: {', '.join(strayed)}"
+                     + (f"\n{t.result.evidence}" if keeps and t.result.evidence else ""),
+            check_tail=t.result.check_tail if keeps else "")
+        store.add_event(task["id"], "outside_surfaces", seq=t.nth, paths=strayed[:50],
+                        surfaces=list(options.surfaces), undone=workspace is not None)
+    # A check that fails only in tests the surfaces leave out, on work that changed files and whose
+    # failures are not the base's (the comparison ran in `_verified`): a climb cannot touch them.
+    t.outside_tests = tuple(surfaces_mod.failing_outside(options.surfaces, t.result.failing)) if (
+        not t.result.passed and not strayed and t.result.failure is Failure.CODE_BUG and not t.result.denied
+        and (isolate.has_changes(workspace) if workspace else bool(t.result.changed_paths))
+        and t.result.check_tail) else ()
+
+
+def _owed(s: _Run, t: _Try) -> None:
+    """What a pass still owes before it counts: its spec, the neighbour's measurement, a review that read code,
+    a plan's blind read."""
+    text, store, launcher, the_plan, task = s.text, s.store, s.launcher, s.the_plan, s.task
+    attempts, changed, options, workspace = s.attempts, s.changed, s.options, s.workspace
+    spec_first, held_to, critic_arm, pinned_start = s.spec_first, s.held_to, s.critic_arm, s.pinned_start
+    deciding = s.deciding
+    if t.result.passed and spec_first and (owed := specs_mod.owed(the_plan.kind, sorted(
+            {*changed, *(isolate.changed(workspace) if workspace else t.result.changed_paths)}))):
+        # A spec-first repository takes no build without its spec: the first such pass goes
+        # back to the same worker, in its own session, to write it; a second stands as work
+        # with one point for the orchestrator, kept on its branch.
+        again = any(a.shape.startswith(specs_mod.FIRST_SHAPE) for a in attempts)
+        why = specs_mod.first_shape(owed)
+        t.result = dataclasses.replace(
+            t.result, passed=False, verdict="",
+            failure=Failure.SPEC_BUG if again else Failure.INCONCLUSIVE,
+            shape="" if again else why,
+            summary=f"{why}{' again' if again else ''}: {t.result.summary}")
+        if again:
+            t.stands = "locks" if options.verify else "worker"
+        store.add_event(task["id"], "spec_owed", seq=t.nth, paths=owed[:50], again=again)
+    if t.result.passed and held_to and (unmet := evidence_mod.owed(
+            store, task["id"], t.nth, t.selection.names,
+            sorted({*changed, *(isolate.changed(workspace) if workspace else t.result.changed_paths)}),
+            the_plan.kind)):
+        # Held to evidence (`locks.evidence`): a pass with no call of the neighbour it owes goes
+        # back to the same worker once, in its own session; a second stands as work with one
+        # point for the orchestrator, kept on its branch. Never a climb.
+        again = any(a.shape.startswith(evidence_mod.SHAPE) for a in attempts)
+        why = evidence_mod.shape(unmet)
+        t.result = dataclasses.replace(
+            t.result, passed=False, verdict="",
+            failure=Failure.SPEC_BUG if again else Failure.INCONCLUSIVE,
+            shape="" if again else why,
+            summary=f"{why}{' again' if again else ''}: {t.result.summary}")
+        if again:
+            t.stands = "locks" if options.verify else "worker"
+        store.add_event(task["id"], "evidence_owed", seq=t.nth, capabilities=[r.capability for r in unmet],
+                        again=again)
+    if t.result.passed and (the_plan.kind in behavior.REVIEW_KINDS or deciding is not None) \
+            and _clean_answer(t.result) and (made := _read_nothing(store, task["id"], t.nth)):
+        # A review that reports no finding and whose calls read no code has found nothing because
+        # it looked at nothing (`behavior.read_calls`): it goes back to the same worker once, in its
+        # own session, to read the change; a second one keeps its shape and climbs as any
+        # inconclusive does. Its calls not being logged is no evidence it read nothing (`_read_nothing`).
+        again = any(a.shape.startswith(behavior.UNREAD_SHAPE) for a in attempts)
+        why = (f"{behavior.UNREAD_SHAPE}: your review reported no finding and none of your {made} calls "
+               "read code")
+        t.result = dataclasses.replace(
+            t.result, passed=False, verdict="", failure=Failure.INCONCLUSIVE, shape=why,
+            summary=f"{why}{' (again)' if again else ''}; its answer was held back, not taken as a clean "
+                    f"review: {t.result.summary}")
+        store.add_event(task["id"], "review_unread", seq=t.nth,
+                        **behavior.unread_record("worker", again=again, calls=made))
+    t.critic_cost = None
+    if t.result.passed and critic_arm == "with" and critique_mod.due(
+            t.result.parts, pinned=pinned_start):
+        # A plan whose parts a fresh reader could not carry out (`locks.critique`) goes back
+        # to the same cell once, in its own session, with what the reader found; its second
+        # answer stands whatever the reader says. Never a climb, never a failure.
+        again = any(a.shape.startswith(critique_mod.SHAPE) for a in attempts)
+        seen = critique_mod.read(launcher, t.spec, text, t.result.parts, t.result.contract, store=store,
+                                 task_id=task["id"], nth=t.nth, nth_round=2 if again else 1)
+        t.critic_cost = seen.cost_usd
+        t.result = dataclasses.replace(t.result, cost_usd=t.result.cost_usd + t.critic_cost)
+        if seen.findings and not again:
+            why = critique_mod.shape(seen.findings)
+            t.result = dataclasses.replace(t.result, passed=False, verdict="", failure=Failure.INCONCLUSIVE,
+                                           shape=why, summary=f"{why}: {t.result.summary}")
+
+
+def _independent(s: _Run, t: _Try) -> None:
+    """The independent check of a pass (or its deferral, or the one that ran beside locks' own),
+    and the ledger a deciding step settles."""
+    text, repo_dir, store, registry, launcher = s.text, s.repo_dir, s.store, s.registry, s.launcher
+    the_plan, task, report, say, changed, timing = s.the_plan, s.task, s.report, s.say, s.changed, s.timing
+    options, workspace, workdir, instruction = s.options, s.workspace, s.workdir, s.instruction
+    verifying, late, deciding, base_commit = s.verifying, s.late, s.deciding, s.base_commit
+    baseline, cell = s.baseline, s.cell
+    t.review_stop = None
+    t.open_blockers = ()
+    mark = time.monotonic()
+    t.worker_cost = t.result.cost_usd
+    if t.result.passed and verifying:
+        so_far = list(isolate.changed(workspace)) if workspace else sorted({*changed, *t.result.changed_paths})
+        _risk_of_change(the_plan, so_far if (workspace or base_commit) else None, workdir, base_commit)
+        needed, rule = risk_mod.verifier_rule(the_plan.risk, cheap=_cheap(cell))
+        needed = needed and bool(so_far)
+        if not so_far:
+            rule = "it changed nothing, so there is nothing to read"
+        if needed and baseline is not None and not report.preexisting \
+                and (baseline.proof or {}).get("state") == PROOF_FIXED:
+            # Its risk is only the heuristic's (words, paths), or a cheap cell's medium change, and locks'
+            # check failed at the base and passes now: that proof answers it, and no model reads it again.
+            still, proved = risk_mod.verifier_rule(the_plan.risk, cheap=_cheap(cell), proven=True)
+            if not still:
+                needed, report.proven, rule = False, True, proved
+        report.verifier_rule = rule
+        sampled = _sampling(store, task, the_plan, cell, options, s.corrections, s.ledger) if needed else None
+        if sampled is not None and not sampled.check:
+            # Its cell's record earned skip-lot sampling (`locks.trust`): locks' own check read this pass.
+            store.add_event(task["id"], "verifier_sampled", seq=t.nth, worker=cell.label, every=sampled.every,
+                            level=sampled.level.data(), risk=the_plan.risk.tier, why=sampled.why)
+            say(f"locks: #{task['id']} attempt {t.nth} passed; {sampled.why}")
+        elif needed and late:
+            s.deferred = {"cell": cell, "spec": t.spec, "changed": so_far, "nth": t.nth,
+                          "impact": _impact(the_plan, so_far, repo_dir, workdir=workdir, base=base_commit),
+                          "index": _index_servers(the_plan, repo_dir, workdir),
+                          "rules": [n for n in the_plan.notes if n.get("kind") == notes.CONSTRAINT],
+                          "generated": list(report.check_output), "instruction": instruction}
+            store.add_event(task["id"], "verifier_deferred", seq=t.nth, risk=the_plan.risk.tier,
+                            **({"sampled": sampled.why} if sampled is not None and sampled.why else {}))
+            say(f"locks: #{task['id']} attempt {t.nth} passed; its independent check runs after its ending: "
+                f"{rule}")
+        elif needed:
+            store.add_event(task["id"], "stage", seq=t.nth, stage="verifier")
+            # The check reads: what it writes in the work it reads is put back (`_read_only`).
+            read_from = isolate.snapshot(workspace.path) if workspace is not None else None
+            t.result, t.review_stop, s.ledger, s.corrections, t.open_blockers = _independent_check(
+                t.result, text=text, kind=the_plan.kind, cell=cell, spec=t.spec, workdir=workdir,
+                base=base_commit, changed=so_far, risk=the_plan.risk, ledger=s.ledger,
+                corrections=s.corrections, launcher=launcher, store=store, task_id=task["id"], nth=t.nth,
+                say=say, outgrew=t.outgrew, registry=registry,
+                rules=[n for n in the_plan.notes if n.get("kind") == notes.CONSTRAINT],
+                rows=_fixing(options), ahead=_tolerating(t.ahead, report.check_output),
+                impact=_impact(the_plan, so_far, repo_dir, workdir=workdir, base=base_commit),
+                index=_index_servers(the_plan, repo_dir, workdir), snapshots=workspace is not None,
+                sampled=sampled.why if sampled is not None else "", generated=report.check_output,
+                instruction=instruction)
+            t.ahead = None
+            if workspace is not None and read_from is not None:
+                _read_only(workspace.path, read_from, store, task["id"], t.nth, say)
+    if t.ahead is not None:
+        # locks' check failed (or the change needs no check now): what ran beside it is dropped.
+        stopped = t.ahead.stop()
+        spent = stopped.cost_usd if stopped is not None else 0.0
+        t.result = dataclasses.replace(t.result, cost_usd=t.result.cost_usd + spent)
+        store.add_event(task["id"], "verifier_dropped", seq=t.nth, cost_usd=round(spent, 4),
+                        ran_s=round(t.ahead.beside_s, 2), why="locks' check did not pass")
+    t.verifier_s = time.monotonic() - mark
+    timing["worker_s"] += t.worker_s
+    timing["check_s"] += t.check_s
+    timing["verifier_s"] += t.verifier_s
+    if t.result.passed and deciding:
+        s.settled = ledger_mod.outcome(deciding, t.result.verdicts)
+        store.add_event(task["id"], "ledger_decided", seq=t.nth, **s.settled.data())
+        if s.settled.stop:
+            t.review_stop = stops.Stop("review", s.settled.stop, attempt=t.nth, account=clip(t.result.summary, 2000))
 
 
 def _close(s: _Run) -> None:

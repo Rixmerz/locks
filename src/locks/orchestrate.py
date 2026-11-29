@@ -966,9 +966,8 @@ def run(
     if isinstance(s, Report):
         return s  # a dry run: the plan and nothing else
     text, repo_dir, store, registry, launcher = s.text, s.repo_dir, s.store, s.registry, s.launcher
-    the_plan, task, key, report, say, clock = s.the_plan, s.task, s.key, s.report, s.say, s.clock
-    history, known_findings, attempts, changed = s.history, s.known_findings, s.attempts, s.changed
-    timing = s.timing
+    the_plan, task, key, report, say, history = s.the_plan, s.task, s.key, s.report, s.say, s.history
+    attempts, changed, timing = s.attempts, s.changed, s.timing
     try:
         _announce(s)
         _make_worktree(s)
@@ -979,175 +978,8 @@ def run(
             # attempt at the work: it does not count toward the ceiling, and its own
             # streak is bounded in `decide`. The ceiling is met after an attempt's decision
             # (below): a move it prevents is never recorded as taken.
-            t = _Try()
-            _check_cancel(store, task["id"])
-            t.selection = _equip(_with_role(caps.select(
-                registry, the_plan.kind, failed_before=bool(attempts), workdir=s.workdir,
-                paths=touched_paths(text, s.options, [*changed, *(isolate.changed(s.workspace) if s.workspace else ())]),  # noqa: E501
-                reading=not s.writes or s.declared_read_only,
-                asked=asks_to_browse(text, s.options)), the_plan.role, registry, s.workdir), the_plan, repo_dir,
-                s.workdir)
-            # A tool that acts answers to the loop the task is a round of, or to none.
-            t.selection = caps.for_loop(t.selection, s.options.loop, home())
-            # Numbered as the store numbers it: a resumed task's attempts go on from its last, and
-            # from one whose worker died too (`Store.next_attempt`), so its calls stay its own.
-            t.nth = store.next_attempt(task["id"])
-            if not report.cells:
-                report.first_attempt = t.nth
-            t.fork = bool(s.resume) and s.decision is not None and s.decision.move is Move.MORE_EFFORT
-            # A later attempt also reads the notes anchored to the files the work changed so far, which
-            # the first brief could not name (`notes.anchored_to`).
-            later = _later_notes(store, key, the_plan, [*changed, *(isolate.changed(s.workspace) if s.workspace
-                                                                     else ())],
-                                 repo_dir, s.base_commit) if attempts else []
-            # The notes this attempt's brief carried, the only ones its `notes_used` may name.
-            t.briefed_notes = {int(n["id"]) for n in the_plan.notes} | {
-                int(m) for line in later for m in re.findall(r"^- #(\d+) ", line)}
-            # The blockers a `review` stop kept reach this run's first worker; a later one is told
-            # what its own attempts met (`failed_output`, a correction's blockers).
-            reviewed = review_context(known_findings) if not attempts else []
-            prompt = brief(text, the_plan.kind, s.workdir, [*history, *attempts], s.dead, s.options.verify,
-                           s.writes and not s.declared_read_only, [*s.context, *reviewed, *s.aside, *later],
-                           s.options.surfaces)
-            role_text = s.briefing.system_prompt if s.briefing else ""
-            hints = t.selection.system_prompt()
-            if s.options.trunk_for and (role_text or hints):
-                # Later steps fork this session, and a fork keeps the system prompt its first
-                # request recorded: its role and hints go in its brief, so a fork reads one role.
-                prompt = "\n\n".join(p for p in (role_text and "Your role for this step:\n" + role_text, hints,
-                                                  prompt) if p)
-            # Only the first try forks the trunk; a later one goes on from its own attempts.
-            t.branch = s.forking if s.forking is not None and not attempts else None
-            if t.branch is not None and not trunks.same_model(t.branch, s.cell.model):
-                # A fix forks its author only on the author's model: another model never inherits an approach.
-                say(f"locks: #{task['id']} starts fresh, not as a fork of step {t.branch.get('step')!r}: it starts on "
-                    f"{s.cell}, and that step wrote on {t.branch.get('cell')}")
-                t.branch = None
-            # Only the first try forks the session that sent it, and only on the model it ran on.
-            t.host_branch = s.host_forking if s.host_forking is not None and not attempts and t.branch is None else None
-            if t.host_branch is not None and not host_fork.same_model(t.host_branch, s.cell.model):
-                say(f"locks: #{task['id']} starts fresh, not as a fork of the session that sent it: it starts on "
-                    f"{s.cell}, and that session ran on "
-                    f"{t.host_branch.get('model') or 'a model its transcript does not name'}")
-                t.host_branch = None
-            t.spec = launch.LaunchSpec(
-                model_id=models.pinned(s.cell.model),
-                permission_mode=s.run_mode,
-                prompt=prompt,
-                cell=s.cell,
-                launch_dir=s.launch_dir,
-                workdir=s.workdir if s.workdir != s.launch_dir else None,
-                max_turns=s.turns,
-                timeout_s=launch.timeout_for(s.turns),
-                # A reading worker's answer is its deliverable: kept whole in a `locks-report` block
-                # (an internal role, the surveyor, has a report shape of its own).
-                report=the_plan.kind in READ_ONLY_KINDS
-                and (the_plan.role is None or the_plan.role.name not in roles.INTERNAL),
-                disallowed_tools=tuple(dict.fromkeys([*(() if s.writes else launch.WRITE_TOOLS),
-                                                      *(the_plan.role.disallowed_tools if the_plan.role else ())])),
-                # The person's rules, for this run and for this repository, the
-                # tools of every MCP server locks itself hands this worker (a
-                # capability it was given and then refused is no capability), and
-                # reading the skill folders of its role.
-                allowed_tools=tuple(dict.fromkeys([*s.options.allow_tools, *grants.granted(key), *s.project_allowed,
-                                                   *(f"mcp__{name}" for name in t.selection.servers),
-                                                   *(roles.read_rules(s.briefing) if s.briefing else ()),
-                                                   *(f"Read(/{Path(d).resolve()}/**)" for d in t.selection.read_dirs)])),  # noqa: E501
-                extra_dirs=(*(tuple(s.workspace.repo_dir / rel for rel in s.workspace.links
-                                    if (s.workspace.repo_dir / rel).is_dir()) if s.workspace else ()),
-                            *(Path(d).expanduser().resolve() for d in s.options.add_dirs)),
-                mcp_servers=t.selection.servers,
-                append_system_prompt="" if s.options.trunk_for else "\n\n".join(p for p in (role_text, hints) if p),
-                env={**s.run_env, "LOCKS_WORKER_TASK": str(task["id"]), "LOCKS_WORKER_ATTEMPT": str(t.nth)},
-                criteria=criteria_mod.ids(text),
-                judging=not s.writes or s.declared_read_only or s.deciding is not None,
-                verdicts=tuple(s.deciding.get("ids") or ()) if s.deciding else (),
-                verdict_words=ledger_mod.WORDS.get(s.deciding["role"], ()) if s.deciding else (),
-                parts=s.options.parts,
-                # Kept only in a worktree, where its directory is the task's: a session in the
-                # person's checkout would be one of theirs.
-                persist_session=s.workspace is not None,
-                resume_session=t.branch["session"] if t.branch else t.host_branch["session"] if t.host_branch else s.resume,  # noqa: E501
-                resume_cost_usd=session_cost(store, t.branch["session"] if t.branch else s.resume)
-                if not t.host_branch else host_fork.session_cost(t.host_branch),
-                fork_session=bool(t.branch) or bool(t.host_branch) or t.fork,
-                session_copy=t.host_branch["path"] if t.host_branch else "",
-                # A fork of the trunk is told it is a new worker, and its role: its system prompt is
-                # the trunk's record. Its brief follows.
-                resume_prompt=(trunks.note(t.branch, role=role_text, capabilities=hints, workdir=s.workdir,
-                                           base=s.workspace.base if s.workspace else None) if t.branch
-                               else host_fork.note(role=role_text, capabilities=hints, workdir=s.workdir)
-                               if t.host_branch
-                               else launch.DEEPER_PROMPT if t.fork
-                               else _reshape_prompt([*history, *attempts], s.base_commit)
-                               if s.decision is not None and s.decision.reshape
-                               else launch.INTERRUPTED_PROMPT if s.interrupted and s.decision is None
-                               else launch.CONTINUE_PROMPT),
-                resume_note=prompt if t.branch or t.host_branch
-                else "\n\n".join(s.resumed_with) if s.interrupted and s.decision is None
-                else continuation_note([*history, *attempts][-1]) if s.resume and (history or attempts) else "",
-            )
-            store.update_task(task["id"], current_cell=s.cell.label)
-            say(f"locks: #{task['id']} attempt {t.nth} at {s.cell.label}")
-            # With no worktree, where each checkout the run may change stood when it started: what the
-            # worker wrote is read in them (`isolate.moved_in_place`) as a worktree is read against its
-            # base. Taken once, at the first attempt: a later one starts on its earlier attempts' work,
-            # which is the task's own and no more the person's.
-            if s.in_place and s.started_at is None:
-                s.started_at = isolate.stand(repo_dir, in_place_checkouts(repo_dir))
-            places = s.started_at or []
-            store.add_event(task["id"], "attempt_started", seq=t.nth, cell=s.cell.label,
-                            **({"suspended_s": asleep} if (asleep := suspend.suspended()) is not None else {}),
-                            **({"base": s.workspace.base, "links": list(s.workspace.links)} if s.workspace else {}),
-                            **({"places": places} if places else {}),
-                            model=t.spec.model_id or s.cell.model, permission_mode=s.run_mode,
-                            **({"project_allowed": list(s.project_allowed)} if s.project_allowed else {}),
-                            max_turns=s.turns, capabilities=list(t.selection.names),
-                            since_start_s=round(time.monotonic() - clock, 2), brief_chars=len(t.spec.prompt),
-                            **({"role": the_plan.role.name, "team": the_plan.team,
-                                "skills": list(s.briefing.skills)} if s.briefing else {}),
-                            **({"resumed": s.resume} if s.resume else {}), **({"fresh": s.fresh} if s.fresh else {}),
-                            **({"after_death": True} if s.resume and s.interrupted and s.decision is None else {}),
-                            **({"forked_trunk": {k: t.branch.get(k) for k in ("task", "step", "session")}}
-                               if t.branch else {}),
-                            **({"forked_host": t.host_branch["session"]} if t.host_branch else {}))
-            if s.resume and s.interrupted and s.decision is None:
-                say(f"locks: #{task['id']} attempt {t.nth} goes on in the session of the attempt whose worker died "
-                    f"({s.resume})")
-            elif s.resume:
-                say(f"locks: #{task['id']} attempt {t.nth} continues attempt {t.nth - 1}'s session ({s.resume})"
-                    + (f" at {s.cell.label}" if t.fork else ""))
-            elif s.fresh:
-                say(f"locks: #{task['id']} attempt {t.nth} starts fresh: {s.fresh}")
-            mark = time.monotonic()
-            t.raced, t.raced_first = None, False
-            if s.racing and the_plan.race is not None and s.workspace is not None:
-                s.racing = False
-                store.add_event(task["id"], "attempt_started", seq=t.nth + 1, cell=the_plan.race.label, race_of=t.nth,
-                                model=models.pinned(the_plan.race.model) or the_plan.race.model, max_turns=s.turns,
-                                since_start_s=round(time.monotonic() - clock, 2))
-                say(f"locks: #{task['id']} attempt {t.nth} races {the_plan.race.label} beside {s.cell.label}")
-                t.raced = _race(launcher, t.spec, s.cell, the_plan.race, s.workspace, s.options.verify, s.baseline)
-            if t.raced is not None:
-                # What follows (the independent check, the next attempt) works in the task's worktree,
-                # which holds the kept try's work: the spec keeps its place, with the kept try's cell.
-                t.result = t.raced.result
-                t.spec = dataclasses.replace(t.spec, cell=t.raced.cell, model_id=t.raced.spec.model_id,
-                                             permission_mode=t.raced.spec.permission_mode)
-                if t.raced.cell != s.cell:
-                    # The higher rung's try goes on: the start's is recorded before it.
-                    _record_raced(store, task["id"], t.raced, s.turns, t.selection.names, report, first=True, ran_as=t.nth)  # noqa: E501
-                    attempts.append(_raced_attempt(t.raced, s.turns))
-                    t.nth, t.raced_first = t.nth + 1, True
-                s.cell = t.raced.cell
-            else:
-                t.result = launcher(t.spec)
-            if t.result.fresh:
-                say(f"locks: #{task['id']} attempt {t.nth} started fresh: {t.result.fresh}")
-            keep_session_cost(store, t.result)
-            s.session = WorkerSession(t.result.session_id if t.spec.persist_session else "", t.spec.model_id or s.cell.model,  # noqa: E501
-                                      s.cell, t.nth)
-            t.worker_s = time.monotonic() - mark
+            t = _attempt_spec(s)
+            _start(s, t)
             # Out of turns (or time) before its own check: whatever the check finds next,
             # the work had no room to finish, and room is what the next attempt gets.
             t.outgrew = t.result.failure is Failure.TURNS_EXHAUSTED
@@ -2119,6 +1951,197 @@ def _ground(s: _Run) -> None:
         # The parts' branches are joined before any worker: one is needed only for a conflict,
         # or for a check that fails on the joined work.
         s.joined, s.ready = _integrate(store, task["id"], workspace, options, report, context, say, s.baseline)
+
+
+def _attempt_spec(s: _Run) -> _Try:
+    """One attempt's launch spec: the capabilities handed, the brief, the session it continues or forks."""
+    t = _Try()
+    text, repo_dir, store, registry, the_plan = s.text, s.repo_dir, s.store, s.registry, s.the_plan
+    task, key, report, say, history = s.task, s.key, s.report, s.say, s.history
+    known_findings, attempts, changed, options = s.known_findings, s.attempts, s.changed, s.options
+    workspace, writes, declared_read_only, context = s.workspace, s.writes, s.declared_read_only, s.context
+    workdir, run_mode, project_allowed, launch_dir = s.workdir, s.run_mode, s.project_allowed, s.launch_dir
+    dead, resumed_with, forking, host_forking = s.dead, s.resumed_with, s.forking, s.host_forking
+    run_env, briefing, deciding, base_commit, cell = s.run_env, s.briefing, s.deciding, s.base_commit, s.cell
+    turns, decision, aside, resume, interrupted = s.turns, s.decision, s.aside, s.resume, s.interrupted
+    _check_cancel(store, task["id"])
+    t.selection = _equip(_with_role(caps.select(
+        registry, the_plan.kind, failed_before=bool(attempts), workdir=workdir,
+        paths=touched_paths(text, options, [*changed, *(isolate.changed(workspace) if workspace else ())]),
+        reading=not writes or declared_read_only,
+        asked=asks_to_browse(text, options)), the_plan.role, registry, workdir), the_plan, repo_dir,
+        workdir)
+    # A tool that acts answers to the loop the task is a round of, or to none.
+    t.selection = caps.for_loop(t.selection, options.loop, home())
+    # Numbered as the store numbers it: a resumed task's attempts go on from its last, and
+    # from one whose worker died too (`Store.next_attempt`), so its calls stay its own.
+    t.nth = store.next_attempt(task["id"])
+    if not report.cells:
+        report.first_attempt = t.nth
+    t.fork = bool(resume) and decision is not None and decision.move is Move.MORE_EFFORT
+    # A later attempt also reads the notes anchored to the files the work changed so far, which
+    # the first brief could not name (`notes.anchored_to`).
+    later = _later_notes(store, key, the_plan, [*changed, *(isolate.changed(workspace) if workspace
+                                                             else ())],
+                         repo_dir, base_commit) if attempts else []
+    # The notes this attempt's brief carried, the only ones its `notes_used` may name.
+    t.briefed_notes = {int(n["id"]) for n in the_plan.notes} | {
+        int(m) for line in later for m in re.findall(r"^- #(\d+) ", line)}
+    # The blockers a `review` stop kept reach this run's first worker; a later one is told
+    # what its own attempts met (`failed_output`, a correction's blockers).
+    reviewed = review_context(known_findings) if not attempts else []
+    prompt = brief(text, the_plan.kind, workdir, [*history, *attempts], dead, options.verify,
+                   writes and not declared_read_only, [*context, *reviewed, *aside, *later],
+                   options.surfaces)
+    role_text = briefing.system_prompt if briefing else ""
+    hints = t.selection.system_prompt()
+    if options.trunk_for and (role_text or hints):
+        # Later steps fork this session, and a fork keeps the system prompt its first
+        # request recorded: its role and hints go in its brief, so a fork reads one role.
+        prompt = "\n\n".join(p for p in (role_text and "Your role for this step:\n" + role_text, hints,
+                                          prompt) if p)
+    # Only the first try forks the trunk; a later one goes on from its own attempts.
+    t.branch = forking if forking is not None and not attempts else None
+    if t.branch is not None and not trunks.same_model(t.branch, cell.model):
+        # A fix forks its author only on the author's model: another model never inherits an approach.
+        say(f"locks: #{task['id']} starts fresh, not as a fork of step {t.branch.get('step')!r}: it starts on "
+            f"{cell}, and that step wrote on {t.branch.get('cell')}")
+        t.branch = None
+    # Only the first try forks the session that sent it, and only on the model it ran on.
+    t.host_branch = host_forking if host_forking is not None and not attempts and t.branch is None else None
+    if t.host_branch is not None and not host_fork.same_model(t.host_branch, cell.model):
+        say(f"locks: #{task['id']} starts fresh, not as a fork of the session that sent it: it starts on "
+            f"{cell}, and that session ran on "
+            f"{t.host_branch.get('model') or 'a model its transcript does not name'}")
+        t.host_branch = None
+    t.spec = launch.LaunchSpec(
+        model_id=models.pinned(cell.model),
+        permission_mode=run_mode,
+        prompt=prompt,
+        cell=cell,
+        launch_dir=launch_dir,
+        workdir=workdir if workdir != launch_dir else None,
+        max_turns=turns,
+        timeout_s=launch.timeout_for(turns),
+        # A reading worker's answer is its deliverable: kept whole in a `locks-report` block
+        # (an internal role, the surveyor, has a report shape of its own).
+        report=the_plan.kind in READ_ONLY_KINDS
+        and (the_plan.role is None or the_plan.role.name not in roles.INTERNAL),
+        disallowed_tools=tuple(dict.fromkeys([*(() if writes else launch.WRITE_TOOLS),
+                                              *(the_plan.role.disallowed_tools if the_plan.role else ())])),
+        # The person's rules, for this run and for this repository, the
+        # tools of every MCP server locks itself hands this worker (a
+        # capability it was given and then refused is no capability), and
+        # reading the skill folders of its role.
+        allowed_tools=tuple(dict.fromkeys([*options.allow_tools, *grants.granted(key), *project_allowed,
+                                           *(f"mcp__{name}" for name in t.selection.servers),
+                                           *(roles.read_rules(briefing) if briefing else ()),
+                                           *(f"Read(/{Path(d).resolve()}/**)" for d in t.selection.read_dirs)])),
+        extra_dirs=(*(tuple(workspace.repo_dir / rel for rel in workspace.links
+                            if (workspace.repo_dir / rel).is_dir()) if workspace else ()),
+                    *(Path(d).expanduser().resolve() for d in options.add_dirs)),
+        mcp_servers=t.selection.servers,
+        append_system_prompt="" if options.trunk_for else "\n\n".join(p for p in (role_text, hints) if p),
+        env={**run_env, "LOCKS_WORKER_TASK": str(task["id"]), "LOCKS_WORKER_ATTEMPT": str(t.nth)},
+        criteria=criteria_mod.ids(text),
+        judging=not writes or declared_read_only or deciding is not None,
+        verdicts=tuple(deciding.get("ids") or ()) if deciding else (),
+        verdict_words=ledger_mod.WORDS.get(deciding["role"], ()) if deciding else (),
+        parts=options.parts,
+        # Kept only in a worktree, where its directory is the task's: a session in the
+        # person's checkout would be one of theirs.
+        persist_session=workspace is not None,
+        resume_session=t.branch["session"] if t.branch else t.host_branch["session"] if t.host_branch else resume,
+        resume_cost_usd=session_cost(store, t.branch["session"] if t.branch else resume)
+        if not t.host_branch else host_fork.session_cost(t.host_branch),
+        fork_session=bool(t.branch) or bool(t.host_branch) or t.fork,
+        session_copy=t.host_branch["path"] if t.host_branch else "",
+        # A fork of the trunk is told it is a new worker, and its role: its system prompt is
+        # the trunk's record. Its brief follows.
+        resume_prompt=(trunks.note(t.branch, role=role_text, capabilities=hints, workdir=workdir,
+                                   base=workspace.base if workspace else None) if t.branch
+                       else host_fork.note(role=role_text, capabilities=hints, workdir=workdir)
+                       if t.host_branch
+                       else launch.DEEPER_PROMPT if t.fork
+                       else _reshape_prompt([*history, *attempts], base_commit)
+                       if decision is not None and decision.reshape
+                       else launch.INTERRUPTED_PROMPT if interrupted and decision is None
+                       else launch.CONTINUE_PROMPT),
+        resume_note=prompt if t.branch or t.host_branch
+        else "\n\n".join(resumed_with) if interrupted and decision is None
+        else continuation_note([*history, *attempts][-1]) if resume and (history or attempts) else "",
+    )
+    return t
+
+
+def _start(s: _Run, t: _Try) -> None:
+    """Run the attempt: record that it started, race it if due, and launch the worker."""
+    repo_dir, store, launcher, the_plan, task = s.repo_dir, s.store, s.launcher, s.the_plan, s.task
+    report, say, clock, attempts, options = s.report, s.say, s.clock, s.attempts, s.options
+    workspace, run_mode, project_allowed, briefing = s.workspace, s.run_mode, s.project_allowed, s.briefing
+    baseline, turns, decision, resume, fresh = s.baseline, s.turns, s.decision, s.resume, s.fresh
+    interrupted, in_place = s.interrupted, s.in_place
+    store.update_task(task["id"], current_cell=s.cell.label)
+    say(f"locks: #{task['id']} attempt {t.nth} at {s.cell.label}")
+    # With no worktree, where each checkout the run may change stood when it started: what the
+    # worker wrote is read in them (`isolate.moved_in_place`) as a worktree is read against its
+    # base. Taken once, at the first attempt: a later one starts on its earlier attempts' work,
+    # which is the task's own and no more the person's.
+    if in_place and s.started_at is None:
+        s.started_at = isolate.stand(repo_dir, in_place_checkouts(repo_dir))
+    places = s.started_at or []
+    store.add_event(task["id"], "attempt_started", seq=t.nth, cell=s.cell.label,
+                    **({"suspended_s": asleep} if (asleep := suspend.suspended()) is not None else {}),
+                    **({"base": workspace.base, "links": list(workspace.links)} if workspace else {}),
+                    **({"places": places} if places else {}),
+                    model=t.spec.model_id or s.cell.model, permission_mode=run_mode,
+                    **({"project_allowed": list(project_allowed)} if project_allowed else {}),
+                    max_turns=turns, capabilities=list(t.selection.names),
+                    since_start_s=round(time.monotonic() - clock, 2), brief_chars=len(t.spec.prompt),
+                    **({"role": the_plan.role.name, "team": the_plan.team,
+                        "skills": list(briefing.skills)} if briefing else {}),
+                    **({"resumed": resume} if resume else {}), **({"fresh": fresh} if fresh else {}),
+                    **({"after_death": True} if resume and interrupted and decision is None else {}),
+                    **({"forked_trunk": {k: t.branch.get(k) for k in ("task", "step", "session")}}
+                       if t.branch else {}),
+                    **({"forked_host": t.host_branch["session"]} if t.host_branch else {}))
+    if resume and interrupted and decision is None:
+        say(f"locks: #{task['id']} attempt {t.nth} goes on in the session of the attempt whose worker died "
+            f"({resume})")
+    elif resume:
+        say(f"locks: #{task['id']} attempt {t.nth} continues attempt {t.nth - 1}'s session ({resume})"
+            + (f" at {s.cell.label}" if t.fork else ""))
+    elif fresh:
+        say(f"locks: #{task['id']} attempt {t.nth} starts fresh: {fresh}")
+    mark = time.monotonic()
+    t.raced, t.raced_first = None, False
+    if s.racing and the_plan.race is not None and workspace is not None:
+        s.racing = False
+        store.add_event(task["id"], "attempt_started", seq=t.nth + 1, cell=the_plan.race.label, race_of=t.nth,
+                        model=models.pinned(the_plan.race.model) or the_plan.race.model, max_turns=turns,
+                        since_start_s=round(time.monotonic() - clock, 2))
+        say(f"locks: #{task['id']} attempt {t.nth} races {the_plan.race.label} beside {s.cell.label}")
+        t.raced = _race(launcher, t.spec, s.cell, the_plan.race, workspace, options.verify, baseline)
+    if t.raced is not None:
+        # What follows (the independent check, the next attempt) works in the task's worktree,
+        # which holds the kept try's work: the spec keeps its place, with the kept try's cell.
+        t.result = t.raced.result
+        t.spec = dataclasses.replace(t.spec, cell=t.raced.cell, model_id=t.raced.spec.model_id,
+                                     permission_mode=t.raced.spec.permission_mode)
+        if t.raced.cell != s.cell:
+            # The higher rung's try goes on: the start's is recorded before it.
+            _record_raced(store, task["id"], t.raced, turns, t.selection.names, report, first=True, ran_as=t.nth)
+            attempts.append(_raced_attempt(t.raced, turns))
+            t.nth, t.raced_first = t.nth + 1, True
+        s.cell = t.raced.cell
+    else:
+        t.result = launcher(t.spec)
+    if t.result.fresh:
+        say(f"locks: #{task['id']} attempt {t.nth} started fresh: {t.result.fresh}")
+    keep_session_cost(store, t.result)
+    s.session = WorkerSession(t.result.session_id if t.spec.persist_session else "", t.spec.model_id or s.cell.model,
+                              s.cell, t.nth)
+    t.worker_s = time.monotonic() - mark
 
 
 def _close(s: _Run) -> None:

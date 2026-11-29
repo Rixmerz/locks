@@ -1954,9 +1954,9 @@ yields the default kind, not a guess.
   dropped.
 - A role is not a subagent: it adds identity and instructions, never a dial.
   It names no model, no effort and no tool to add; it may take tools away,
-  carry or point at skills, and name capabilities, which come only from the
+  carry or point at skills (a reading role's system prompt is bounded at 6,000 chars: it points at every skill by path, `tests/test_roles.py`), and name capabilities, which come only from the
   person's registry and adopted neighbours. The bundled writing roles carry no
-  `engineering-baseline` (the reading roles and the verifier do): the same hidden tests passed 26% and 39%
+  `engineering-baseline` (the verifier does; the reading roles offer it by path): the same hidden tests passed 26% and 39%
   sooner without it (`bench/speed/versus.py`, AA; its `-baseline` arm puts it back). Its text goes in
   `--append-system-prompt`, never `--agent`, which would replace Claude
   Code's system prompt and locks' tool list.

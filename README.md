@@ -1229,7 +1229,7 @@ worker's system prompt (`--append-system-prompt`), beside Claude Code's own.
 | Role | Kind | Carries |
 |---|---|---|
 | `answerer` | chat | — |
-| `researcher` | explore | engineering-baseline |
+| `researcher` | explore | — (engineering-baseline by path) |
 | `docs-writer` | docs | ponytail |
 | `tester` | test | ponytail; the browser capability |
 | `refactorer` | refactor | ponytail, architecture |
@@ -1238,10 +1238,13 @@ worker's system prompt (`--append-system-prompt`), beside Claude Code's own.
 | `feature-builder` | feature | ponytail, architecture |
 | `debugger` | debug-repro | ponytail |
 | `investigator` | debug-unclear | ponytail |
-| `reviewer` | review-routine | engineering-baseline, security-baseline, ponytail |
-| `security-auditor` | review-critical | **Cloudflare's security-audit**, security-baseline, engineering-baseline |
-| `architect` | plan | architecture, engineering-baseline |
+| `reviewer` | review-routine | — (ponytail, engineering-baseline, security-baseline by path) |
+| `security-auditor` | review-critical | — (**Cloudflare's security-audit**, security-baseline, engineering-baseline by path) |
+| `architect` | plan | — (architecture, engineering-baseline by path) |
 | `frontier` | frontier | architecture, security-baseline |
+
+A reading role (explore, review, plan, chat) carries no skill text: its system prompt stays under 6,000
+characters and names its skills by path, to be read when they apply.
 
 The roles that write code are also told where each language's rules are
 (`python-rules`, `typescript-rules` and twelve more) and read the one for the

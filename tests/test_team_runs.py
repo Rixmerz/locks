@@ -143,7 +143,7 @@ def test_roles_and_team_commands(capsys, git_repo):
     assert [r["name"] for r in json.loads(capsys.readouterr().out)["roles"]] == ["tester"]
     assert cli.main(["roles", "show", "security-auditor"]) == 0
     out = capsys.readouterr().out
-    assert "skills        security-audit" in out and "in teams      locks" in out
+    assert "on_demand     security-audit" in out and "in teams      locks" in out
     assert cli.main(["roles", "show", "tester", "--full", "--json"]) == 0
     assert "## Skill `ponytail`" in json.loads(capsys.readouterr().out)["system_prompt"]
     assert cli.main(["roles", "copy", "reviewer", "strict", "--description", "no mercy"]) == 0
@@ -228,7 +228,7 @@ def test_the_teams_view_shows_every_team_its_roles_and_who_uses_it(git_repo):
     loose = next(r for r in view["roles"] if r["name"] == "loose")
     assert loose["teams"] == [] and loose["scope"] == "user"
     auditor = next(r for r in view["roles"] if r["name"] == "security-auditor")
-    assert "security-audit" in auditor["carried"] and auditor["teams"] == ["locks"]
+    assert "security-audit" in auditor["on_demand"] and auditor["carried"] == [] and auditor["teams"] == ["locks"]
     assert "security-audit" in view["skills"]
     assert api.teams_view()["here"] is None
 

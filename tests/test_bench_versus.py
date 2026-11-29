@@ -52,9 +52,11 @@ def fake_locks(monkeypatch: pytest.MonkeyPatch, where: Path, briefed: list[int],
     monkeypatch.setattr(subprocess, "run", run)
 
 
-def test_the_bundled_implementer_carries_no_baseline_but_a_reading_role_does():
-    assert BASELINE not in roles.brief(roles.load().get("implementer")).system_prompt
-    assert BASELINE in roles.brief(roles.load().get("reviewer")).system_prompt
+def test_no_bundled_role_carries_the_baseline_whole_but_the_reading_ones_offer_it_by_path():
+    assert f"## Skill `{BASELINE}`" not in roles.brief(roles.load().get("implementer")).system_prompt
+    for name in ("reviewer", "researcher"):
+        prompt = roles.brief(roles.load().get(name)).system_prompt
+        assert f"## Skill `{BASELINE}`" not in prompt and f"- `{BASELINE}`:" in prompt
 
 
 def test_baseline_shadows_the_writing_roles_and_changes_only_their_skills(_isolated_home):

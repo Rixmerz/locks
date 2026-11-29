@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- The reading kinds' system prompt is no longer four times the writing kinds': `explore` carried the whole `engineering-baseline` (18,706 chars against ~4,800 for `implement`), `review` it plus `security-baseline`, `plan` it plus `architecture`, and the security auditor 22,000 chars of method. The reading roles now offer those skills by path (read when they apply) and carry none, so a default task's prompt is 2,000 to 4,500 chars; a test bounds it at 6,000. What the worker needs is a file read away, and the auditor's role text tells it to read `security-audit` first.
 - The worker's brief no longer reads the project's pre-approved shell rules as a closed list ("in these forms only" made a worker limit itself to `make`/`pytest`): it says they are pre-approved in addition to its normal tools, not a limit on them. (The plan/stderr line `allowed for this project:` is printed by `orchestrate.py` and keeps its wording.)
 - Files that exist only because locks' own check ran (created by it, untracked before it and tracked nowhere: a coverage report, a log, a build's output) are no longer committed with the work: they are removed from the worktree and said ("made by the check itself, not committed"; a `check_made` event). A tracked file the check rewrote is still committed as the check's output.
 - The plan's "allowed for this project" line now lists the rules the launch applies, the detected check's included, as stderr and `project_allowed` do. `locks spend` leaves out a section with no row.

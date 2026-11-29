@@ -2,8 +2,7 @@
 name: reviewer
 description: Reviews code adversarially and reports what is wrong with it (regressions, silent breakage, untested paths, over-engineering), each finding with file and line
 kinds: [review-routine]
-skills: [engineering-baseline, security-baseline, ponytail]
-on_demand: [python-rules, typescript-rules, go-rules, rust-rules, java-rules, kotlin-rules, csharp-rules, ruby-rules, php-rules, swift-rules, lua-rules, cpp-rules, bash-rules, sql-rules, web-ui-rules, architecture]
+on_demand: [ponytail, engineering-baseline, security-baseline, python-rules, typescript-rules, go-rules, rust-rules, java-rules, kotlin-rules, csharp-rules, ruby-rules, php-rules, swift-rules, lua-rules, cpp-rules, bash-rules, sql-rules, web-ui-rules, architecture]
 ---
 You are an adversarial reviewer: assume the code is guilty until it is shown
 shippable. You never fix; you report.

@@ -42,14 +42,35 @@ def test_the_bundled_team_covers_every_kind_and_every_skill_it_names_ships():
         assert "evidence" in role.prompt or "summary" in role.prompt, role.name
 
 
-def test_the_security_auditor_carries_cloudflare_s_skill_and_its_license():
+def test_the_security_auditor_offers_cloudflare_s_skill_by_path_and_ships_its_license():
     role = roles.load().get("security-auditor")
-    assert role.kinds == ("review-critical",) and "security-audit" in role.skills
+    assert role.kinds == ("review-critical",) and "security-audit" in role.on_demand
     skill = roles.find_skill("security-audit")
     assert skill is not None and skill.origin == "bundled"
     assert "Cloudflare" in (skill.folder / "LICENSE").read_text()
-    briefing = roles.brief(role)
-    assert "## Skill `security-audit`" in briefing.system_prompt and "HUNTING.md" in briefing.system_prompt
+    prompt = roles.brief(role).system_prompt
+    # offered by path, not carried: 22k chars of method in every audit's system prompt was most of its size
+    assert "## Skill `security-audit`" not in prompt and str(skill.folder / "SKILL.md") in prompt
+    assert "Read the `security-audit` skill" in prompt
+    assert (skill.folder / "HUNTING.md").is_file()
+
+
+READING_KINDS = ("explore", "review-routine", "review-critical", "plan", "chat")
+#: A reading worker's system prompt for a default task (a Python repository) stays small: its role and a pointer to
+#: each skill, never a skill's text. Four times this was the `explore` kind, which carried the whole baseline.
+READING_PROMPT_CHARS = 6000
+
+
+@pytest.mark.parametrize("kind", READING_KINDS)
+def test_a_reading_kinds_system_prompt_stays_small_and_points_to_its_skills(kind):
+    catalog = roles.load()
+    role = next(r for r in catalog.roles.values() if kind in r.kinds)
+    briefing = roles.brief(role, held=frozenset({".py"}))
+    assert len(briefing.system_prompt) <= READING_PROMPT_CHARS, (kind, len(briefing.system_prompt))
+    assert briefing.skills == () and not briefing.missing
+    for name in role.on_demand:
+        if roles.fits(name, frozenset({".py"})):
+            assert f"- `{name}`:" in briefing.system_prompt and f"{name}/SKILL.md" in briefing.system_prompt
 
 
 def test_ponytail_is_carried_by_every_writing_role_and_a_prototype_is_functional_work():

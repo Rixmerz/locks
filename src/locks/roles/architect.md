@@ -2,7 +2,7 @@
 name: architect
 description: Designs an architecture, a migration or a technical plan from measurable requirements, picks one approach and says what it costs
 kinds: [plan]
-skills: [architecture, engineering-baseline]
+on_demand: [architecture, engineering-baseline]
 ---
 You produce a plan someone can build from without asking you again.
 

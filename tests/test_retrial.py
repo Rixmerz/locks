@@ -184,3 +184,46 @@ def test_what_worked_instead_is_said_only_when_its_task_is_part_of_the_base(git_
     merged = git(git_repo, "rev-parse", "HEAD")
     after = cells.dead_ends(store, "flaky upload times out", repo=key, repo_dir=git_repo, base=merged)
     assert after[0]["worked_instead"] == "sync the server clock"
+
+
+REQUEST = """Fix discount.
+Observed:
+- Run python3 -m pytest -q tests/test_discount.py
+- Observe 81.0 instead of 90.0 for discount(100, 10)
+Tasks:
+- discount(price, pct) applies pct once
+  Acceptance: `python3 -m pytest -q tests/test_discount.py` shows 3 passed
+Out of scope: total()"""
+
+
+def test_one_bullet_under_a_tasks_header_is_a_criterion_with_its_acceptance_line():
+    from locks import criteria
+
+    assert criteria.items(REQUEST) == [
+        "discount(price, pct) applies pct once Acceptance: `python3 -m pytest -q tests/test_discount.py` "
+        "shows 3 passed"]
+    assert criteria.ids(REQUEST) == ("S1",)
+    # the inline out-of-scope line is read as out of scope, and the observed lines stay context
+    assert criteria.left_out(REQUEST) == ["total()"]
+    assert len(criteria.context(REQUEST)) == 2
+    said = criteria.brief(REQUEST)
+    assert "S1: discount(price, pct) applies pct once" in said and "- total()" in said
+
+
+@pytest.mark.parametrize("header", ["Tasks:", "Acceptance:", "Acceptance criteria:", "Tareas:",
+                                    "Criterios de aceptación:"])
+def test_every_header_that_names_what_is_asked_makes_a_single_bullet_a_criterion(header):
+    from locks import criteria
+
+    assert criteria.items(f"Do it.\n{header}\n- the one thing") == ["the one thing"]
+
+
+def test_free_prose_with_one_incidental_bullet_stays_without_criteria():
+    from locks import criteria
+
+    assert criteria.items("Fix the export.\n- see the log for why\nIt fails on empty input.") == []
+    # a header that is not about what is asked does not count either
+    assert criteria.items("Notes:\n- only one") == []
+    assert criteria.items("Observed:\n- only one observation") == []
+    # two bullets stay criteria with or without a header
+    assert criteria.items("- a\n- b") == ["a", "b"]

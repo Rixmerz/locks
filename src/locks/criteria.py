@@ -47,6 +47,21 @@ _EVIDENCE = re.compile(
     r"pasos (?:para|de) reproduc\w+|evidencia|contexto|antecedentes|registros?|entorno|"
     r"lo que (?:vi|observe|encontre))\b", re.IGNORECASE)
 _HEADER_WORDS = 7
+#: A header (folded) that says what lists under it is what the task asks for: the request's own tasks or its
+#: acceptance. Its items are criteria even when there is one (`items`); in free prose one bullet is not a list.
+_TASKS = re.compile(
+    r"^(?:the |my |our |these |mis |las |los |el |la )?(?:tasks?|acceptance(?: criteria)?|criteria|requirements?|"
+    r"deliverables?|to ?do|goals?|objectives?|tareas?|criterios(?: de aceptacion)?|aceptacion|requisitos|"
+    r"entregables?|objetivos?)$", re.IGNORECASE)
+#: An out-of-scope line that carries its items on the same line, not bulleted: "Out of scope: total()".
+_INLINE_OUT = re.compile(r"^\s*(?:out of scope|fuera de(?:l)? alcance)\s*:\s*(?P<rest>\S.*)$", re.IGNORECASE)
+
+
+def _is_tasks(line: str) -> bool:
+    """A header line ending in ":" that names what the request asks for (`_TASKS`): "Tasks:", "Acceptance:"."""
+    head = fold(line.strip().lstrip("#*_ ").rstrip(":*_ "))
+    return line.rstrip().rstrip("*_").endswith(":") and len(head.split()) <= _HEADER_WORDS and bool(
+        _TASKS.match(head))
 
 
 def _is_evidence(line: str) -> bool:
@@ -58,13 +73,19 @@ def _is_evidence(line: str) -> bool:
 
 
 def _split(text: str) -> tuple[list[str], list[str], list[str]]:
-    """(in scope, out of scope, context): the listed items; the ones under a line that puts them out of
+    return _parse(text)[:3]
+
+
+def _parse(text: str) -> tuple[list[str], list[str], list[str], bool]:
+    """(in scope, out of scope, context, declared): the listed items; the ones under a line that puts them out of
     scope (a line ending in ':') or marked so themselves set apart; the ones under a header that marks them
     as evidence, reproduction or background. An indented line right under an item continues it. A quoted
     line (it starts with `>`) is context a step was handed, never the step's own words: it is no item and
-    no header."""
+    no header. `declared` says an in-scope item stands under a header that names what is asked (`_TASKS`), which
+    makes even one of them a criterion; an `Out of scope: x` line (not bulleted) puts x out of scope."""
     kept, left, context = [], [], []
-    mode = ""  # "" | "out" | "context": what the items under the last header are
+    declared = False
+    mode = ""  # "" | "out" | "context" | "tasks": what the items under the last header are
     open_item: tuple[list[str], int] | None = None  # the list and index of the item a continuation joins
     for line in text.splitlines():
         if line.lstrip().startswith(">"):
@@ -76,22 +97,28 @@ def _split(text: str) -> tuple[list[str], list[str], list[str]]:
             elif open_item is not None and line[:1].isspace():
                 target, at = open_item
                 target[at] = f"{target[at]} {line.strip()}"
+            elif (inline := _INLINE_OUT.match(line)) is not None:
+                left.append(inline.group("rest").strip())
+                open_item = (left, len(left) - 1)
             else:
                 open_item = None
                 mode = "out" if line.rstrip().endswith(":") and _OUT_OF_SCOPE.search(line) else \
-                    "context" if _is_evidence(line) else ""
+                    "context" if _is_evidence(line) else "tasks" if _is_tasks(line) else ""
             continue
         item = match.group("text").strip()
         target = left if mode == "out" or _ITEM_OUT_OF_SCOPE.search(item) else context if mode == "context" else kept
+        declared = declared or (target is kept and mode == "tasks")
         target.append(item)
         open_item = (target, len(target) - 1)
-    return kept, left, context
+    return kept, left, context, declared
 
 
 def items(text: str) -> list[str]:
-    """The request's listed items in scope, verbatim, when it lists two or more."""
-    found = _split(text)[0]
-    return found if len(found) >= 2 else []
+    """The request's listed items in scope, verbatim, when it lists two or more, or one under a header that
+    names what is asked ("Tasks:", "Acceptance:"): in free prose one bullet is incidental, under such a header
+    it is the whole request."""
+    found, _, _, declared = _parse(text)
+    return found if len(found) >= 2 or (found and declared) else []
 
 
 def left_out(text: str) -> list[str]:

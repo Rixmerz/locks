@@ -1394,7 +1394,9 @@ See [`src/locks/skills/README.md`](src/locks/skills/README.md) and
   instead of climbing again. `locks show <id>` keeps what the check printed for
   each attempt that failed it, and the next attempt's brief gets it too.
 - **Criteria.** A request that lists items is checked item by item: `S1..Sn`,
-  the person's own words, in every brief. A pass answers each one.
+  the person's own words, in every brief. A pass answers each one. Two bullets make a list; one bullet does only
+  under a header that says what is asked (`Tasks:`, `Acceptance:`), its indented line staying with it, and an
+  `Out of scope: x` line puts x out of scope.
 - **Findings.** Reviews report records: where, what, how it is known
   (`evidence_class`) and whether the change caused it (`cause`). A
   pre-existing problem is reported and never blocks.

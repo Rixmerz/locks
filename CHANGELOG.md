@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- A request with a single bullet under a `Tasks:` / `Acceptance:` (or `Tareas:`, `Criterios:`) header is one criterion, its indented line kept with it, instead of no criteria and an unchecked acceptance; one incidental bullet in free prose still is none. An unbulleted `Out of scope: x` line is read as out of scope.
 - A task that ends `done` while locks' check still fails as it did at the base no longer reads "done"/"passed" beside the failing check: the run output, `locks show`, `locks stats` and the ending notice say "done, check still failing as at the base", and the `finished` event carries `check_state: "failing_at_base"` (the stored status stays `done`; a run still exits 0). "its 1 failure here were all there" now agrees ("was").
 - A note about the code (any topic but business, conventions and environment) that a task wrote on a branch not yet merged into where the next task starts is no longer briefed to it, as the primer already did; the plan says which notes it left out. The same test now covers the notes a later attempt adds and the "what worked instead" of a dead end.
 - A task whose last attempt ran out of turns when the attempts ceiling ended the run is a `turns` stop, not an `attempts` one: the reason says the caller's cap stopped it when its turns were below the kind's default, and the suggested resume carries `--max-turns` (the resume-turns rule) with no `--start` climb. A plain `locks resume` after it takes more turns and continues the session when one was kept, instead of reusing the starved `max_turns`.

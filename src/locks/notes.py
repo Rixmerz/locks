@@ -536,12 +536,16 @@ def recall_arm(store: Store, repo: str | None, task_id: int) -> tuple[str, str]:
                          pooled=recall_trial(store, None))
 
 
-def anchored_to(store: Store, project: str, paths: Iterable[str], skip: Iterable[int] = ()) -> list[dict]:
+def anchored_to(store: Store, project: str, paths: Iterable[str], skip: Iterable[int] = (),
+                repo_dir: Path | None = None, base: str | None = None) -> list[dict]:
     """The live notes anchored to these paths, but the ones in `skip`: what a later attempt's brief
-    adds once the work changed files the first brief could not name."""
+    adds once the work changed files the first brief could not name. Only those that hold at `base`
+    (`holding`) when it is given."""
     skipped = {int(i) for i in skip}
     ids = [i for i in store.notes_at(project, paths) if i not in skipped]
     rows = [n for n in store.notes(project, states=LIVE, ids=ids) if n.get("kind") != CONSTRAINT]
+    if base:
+        rows = holding(store, rows, repo_dir, base)[0]
     return expand(store, [int(n["id"]) for n in rows], {int(n["id"]): "about a file the work changed" for n in rows})
 
 
@@ -851,6 +855,33 @@ def unmerged(found: Sequence[dict], repo_dir: Path | None, base: str | None = No
             known[sha] = done.returncode == 1  # 1: not an ancestor; anything else (128: unknown) says nothing
         out.append({**note, "unmerged": True} if shas and all(known[s] for s in shas) else note)
     return out
+
+
+#: The topics whose notes hold whatever branch they were found on: the domain, how the work is done here,
+#: how it is run. A note under any other topic (the code's state, a decision, a topic a person added)
+#: describes a tree, and is briefed only where the work it was found on is part of the tree the task starts from.
+PERMANENT_TOPICS = frozenset({"business", "conventions", "environment"})
+
+
+def holding(store: Store, found: Sequence[dict], repo_dir: Path | None,
+            base: str | None) -> tuple[list[dict], list[dict]]:
+    """The notes a brief at `base` may carry and the ones left out. What a task wrote of the code while its
+    branch waits to be merged describes a tree `base` does not have (`cells.holds`, the primer's rule): a note
+    of a state is carried only once its task's tip is part of `base`, or the task kept no work, or a person
+    wrote it. A note of a permanent topic (`PERMANENT_TOPICS`) and a constraint go with any branch."""
+    from locks import cells
+
+    known: dict[tuple[int, str], bool] = {}
+    kept: list[dict] = []
+    left: list[dict] = []
+    for note in found:
+        task = note.get("task_id")
+        if (not base or task is None or note.get("kind") == CONSTRAINT or note.get("topic") in PERMANENT_TOPICS
+                or cells.holds(store, repo_dir, base, int(task), known)):
+            kept.append(note)
+        else:
+            left.append(note)
+    return kept, left
 
 
 def constraints(store: Store, project: str) -> list[dict]:

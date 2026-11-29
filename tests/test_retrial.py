@@ -10,7 +10,7 @@ from locks.matrix import turns_for
 from locks.orchestrate import Options, run
 from locks.store import Store
 
-from .test_orchestrate import Script, bad, kind, ok
+from .test_orchestrate import Script, bad, kind
 
 OUT = WorkerResult(False, Failure.TURNS_EXHAUSTED, "ran out of turns without a verdict", cost_usd=0.1,
                    session_id="sess-1")
@@ -101,3 +101,86 @@ def test_a_resume_names_its_attempts_by_the_store_and_counts_the_task_s_not_the_
     assert second.stop.reason.startswith("2 attempts without a pass (this run's limit is 1)")
     assert stops.attempts_said(1) == "1 attempt without a pass"
     assert stops.recovered("failed", result="1 attempt without a pass; ...").cause == "attempts"
+
+
+def _unmerged_branch(git_repo, store, text="pricing.py rates now applied once"):
+    """A done task whose branch holds work the checkout does not have, and a note it filed about the code."""
+    from locks import repo
+
+    from .conftest import git
+
+    a = store.create_task("fix pricing", status="done", source="queue", repo=repo.key(git_repo))
+    git(git_repo, "checkout", "-q", "-b", f"locks/task-{a['id']}")
+    (git_repo / "pricing.py").write_text("RATE = 1\n")
+    git(git_repo, "add", "-A")
+    git(git_repo, "commit", "-q", "-m", "apply the rate once")
+    git(git_repo, "checkout", "-q", "main")
+    key = repo.key(git_repo)
+    note = store.add_note(key, "code", text, text + " in calc/pricing.py total and discount", author="worker",
+                          filed_by="haiku", task_id=a["id"], state="candidate")
+    fact = store.add_note(key, "environment", "run pricing tests from the root",
+                          "run the pricing tests from the repository root", author="worker", filed_by="haiku",
+                          task_id=a["id"], state="candidate")
+    return a, note, fact
+
+
+def test_a_note_of_the_code_written_on_unmerged_work_is_not_briefed_until_it_is_merged(git_repo, store):
+    from locks import notes
+
+    from .conftest import git
+
+    a, note, fact = _unmerged_branch(git_repo, store)
+    from locks import repo
+
+    key = repo.key(git_repo)
+    human = store.add_note(key, "code", "by a person", "a person wrote it", author="person", filed_by="person")
+    rows = store.notes(key, ids=[human])
+    key_rows = [dict(n) for n in sorted(store.notes(key, ids=[note, fact]), key=lambda n: n["id"])]
+    base = git(git_repo, "rev-parse", "HEAD")
+    kept, left = notes.holding(store, key_rows, git_repo, base)
+    # the state of the code is left out; a permanent fact (environment) goes with any branch
+    assert [n["id"] for n in left] == [note] and [n["id"] for n in kept] == [fact]
+    assert notes.holding(store, [*rows], git_repo, base)[1] == []  # a person's note has no task: always kept
+    git(git_repo, "merge", "-q", "--no-ff", f"locks/task-{a['id']}", "-m", "merge a")
+    merged = git(git_repo, "rev-parse", "HEAD")
+    assert [n["id"] for n in notes.holding(store, key_rows, git_repo, merged)[0]] == [note, fact]
+    # the old base still does not have it, and a task that kept no work describes what it read
+    assert [n["id"] for n in notes.holding(store, key_rows, git_repo, base)[1]] == [note]
+    reading = [{**key_rows[0], "task_id": store.create_task("r2", status="done", source="queue", repo="x")["id"]}]
+    assert notes.holding(store, reading, git_repo, base)[1] == []
+
+
+def test_a_plan_leaves_such_a_note_out_and_says_so(git_repo, store, monkeypatch):
+    from locks import planning, repo
+
+    _a, note, _fact = _unmerged_branch(git_repo, store, "pricing rates applied once in total and discount")
+    monkeypatch.setenv("LOCKS_NOTES", "on")
+    got = planning.plan("fix pricing rates applied once in total and discount", git_repo, store,
+                        Options(kind="implement", notes=True), {})
+    ids = [int(n["id"]) for n in got.notes]
+    assert note not in ids and repo.key(git_repo)
+    assert any(f"#{note}" in r and "not merged" in r for r in got.reasons)
+
+
+def test_what_worked_instead_is_said_only_when_its_task_is_part_of_the_base(git_repo, store):
+    from locks import cells, repo
+
+    from .conftest import git
+
+    key = repo.key(git_repo)
+    a = store.create_task("fix", status="done", source="queue", repo=key)
+    git(git_repo, "checkout", "-q", "-b", f"locks/task-{a['id']}")
+    (git_repo / "fix.py").write_text("x = 1\n")
+    git(git_repo, "add", "-A")
+    git(git_repo, "commit", "-q", "-m", "the fix")
+    git(git_repo, "checkout", "-q", "main")
+    problem = store.open_problem("flaky upload times out", repo=key, symptom="upload times out")
+    store.add_fix(problem, "raise the client timeout", "failed", repo=key, why="still times out")
+    store.add_fix(problem, "sync the server clock", "worked", repo=key, task_id=a["id"])
+    base = git(git_repo, "rev-parse", "HEAD")
+    before = cells.dead_ends(store, "flaky upload times out", repo=key, repo_dir=git_repo, base=base)
+    assert before and before[0]["tried"] == "raise the client timeout" and before[0]["worked_instead"] == ""
+    git(git_repo, "merge", "-q", "--no-ff", f"locks/task-{a['id']}", "-m", "merge")
+    merged = git(git_repo, "rev-parse", "HEAD")
+    after = cells.dead_ends(store, "flaky upload times out", repo=key, repo_dir=git_repo, base=merged)
+    assert after[0]["worked_instead"] == "sync the server clock"

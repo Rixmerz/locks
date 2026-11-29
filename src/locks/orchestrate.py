@@ -1049,7 +1049,8 @@ def run(
         # cell: the failures of its area, of its role, and the shared ones.
         reach = cells.of_request(text, the_plan.kind, touched_paths(text, options))
         dead = cells.dead_ends(store, cells.memory_text(store, task), repo=key, areas=reach,
-                               role=the_plan.role.name if the_plan.role is not None else None)
+                               role=the_plan.role.name if the_plan.role is not None else None,
+                               repo_dir=repo_dir, base=workspace.base if workspace else options.base or _head(repo_dir))
         if dead:
             # What the workers are shown, kept as shown: the memory grows after the run.
             store.add_event(task["id"], "dead_ends", shown=dead)
@@ -1330,7 +1331,8 @@ def run(
             # A later attempt also reads the notes anchored to the files the work changed so far, which
             # the first brief could not name (`notes.anchored_to`).
             later = _later_notes(store, key, the_plan, [*changed, *(isolate.changed(workspace) if workspace
-                                                                     else ())]) if attempts else []
+                                                                     else ())],
+                                 repo_dir, base_commit) if attempts else []
             # The notes this attempt's brief carried, the only ones its `notes_used` may name.
             briefed_notes = {int(n["id"]) for n in the_plan.notes} | {
                 int(m) for line in later for m in re.findall(r"^- #(\d+) ", line)}
@@ -2199,14 +2201,16 @@ def _cancelled(store: Store, task_id: int, attempt: int | None) -> stops.Stop:
                       "(a closed terminal, or the process was killed)", attempt=attempt)
 
 
-def _later_notes(store: Store, key: str | None, the_plan: Plan, changed: Sequence[str]) -> list[str]:
+def _later_notes(store: Store, key: str | None, the_plan: Plan, changed: Sequence[str],
+                 repo_dir: Path | None = None, base: str | None = None) -> list[str]:
     """The lines of the notes anchored to files the work changed that its first brief did not
     carry (or left out on trial). Never fails a run."""
     if not key or not changed or not config.enabled("notes", os.environ):
         return []
     try:
         found = notes.anchored_to(store, key, changed,
-                                  skip=[*(int(n["id"]) for n in the_plan.notes), *the_plan.withheld])
+                                  skip=[*(int(n["id"]) for n in the_plan.notes), *the_plan.withheld],
+                                  repo_dir=repo_dir, base=base)
     except sqlite3.Error:
         return []
     return notes.brief_lines(found) if found else []

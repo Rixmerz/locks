@@ -2179,6 +2179,8 @@ class Store:
                     "tried": fix["description"],
                     "why": fix["why"] or ("believed to work, then the problem came back" if disproved else ""),
                     "worked_instead": holding[-1]["description"] if holding else "",
+                    # The task that fix was found by: what it says holds only where that task's work is.
+                    "worked_task": holding[-1].get("task_id") if holding else None,
                     "disproved_on": fix["invalidated_on"] if disproved else None,
                     **({"scope": found} if found else {}),
                 })

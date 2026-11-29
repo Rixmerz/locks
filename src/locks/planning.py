@@ -281,6 +281,12 @@ def plan(text: str, repo_dir: Path, store: Store, options: Options, registry: Ma
             side, side_why = notes.recall_arm(store, key, int(hashlib.sha256(text.encode()).hexdigest()[:8], 16))
             recalled = {notes.RECALL_KEY: side, "recall_why": side_why}
             found = mixed if side == "fused" else found
+        # What a task wrote of the code on a branch not merged where this one starts describes a tree
+        # the worker does not have: left out, and said (the primer's rule, `cells.holds`).
+        found, unheld = notes.holding(store, found, repo_dir, options.base or "HEAD")
+        if unheld:
+            neighbour_notes.append(f"notes: {len(unheld)} left out, written on work not merged where this task "
+                                   "starts (" + ", ".join(f"#{n['id']}" for n in unheld) + ")")
         known = notes.unmerged([n for n in found if n.get("kind") != notes.CONSTRAINT], repo_dir, options.base)
         # A worker's candidate note goes without in turn, so it is weighed against its absence (`notes.arms`).
         known, withheld = notes.arms(store, known)

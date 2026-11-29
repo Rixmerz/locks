@@ -1624,8 +1624,12 @@ yields the default kind, not a guess.
   `LOCKS_NOTE_TRIALS=off`.
 - A note whose anchors were all written at commits outside the history a task starts from
   (its base, else HEAD: a worker's note about its own change, filed while its branch waits
-  to be merged) is marked so in that task's brief (`notes.unmerged`), never dropped: what it
-  says of the code may not be there yet.
+  to be merged) is marked so in that task's brief (`notes.unmerged`): what it says of the code may not be there yet.
+  Before that mark, the primer's rule applies to every memory a brief draws from an earlier task: a note of a state
+  (any topic but `notes.PERMANENT_TOPICS`: business, conventions, environment; constraints and a person's notes are
+  exempt) is left out, and the plan says which, while its task's branch is not part of the base the worker starts from
+  (`notes.holding`, on `cells.holds`: the tip as the ending kept it, or no work kept); the same for the notes a later
+  attempt adds (`notes.anchored_to`) and for the fix a dead end says worked instead (`cells.dead_ends`, `worked_task`).
 - A note's anchor is reviewed only against this checkout's history: a change
   on a branch not merged yet is not a change. A run files what its worker learned after its
   `finished` event and the workflow's advance (a `notes_filed` event times it): no ending and no

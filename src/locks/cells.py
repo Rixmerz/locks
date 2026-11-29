@@ -177,9 +177,12 @@ def whole_line(d: Mapping[str, Any]) -> str:
 
 
 def dead_ends(store: Store, text: str, *, repo: str | None, role: str | None = None,
-              areas: Sequence[str] = (), shared_only: bool = False, limit: int = 5) -> list[dict]:
+              areas: Sequence[str] = (), shared_only: bool = False, limit: int = 5,
+              repo_dir: Path | None = None, base: str | None = None) -> list[dict]:
     """The dead ends a worker (or, `shared_only`, the orchestrating session) is shown: a
-    strict match of the work's own text, kept to its cell, each with its scope."""
+    strict match of the work's own text, kept to its cell, each with its scope. With the checkout and the
+    `base` the worker starts from, what worked instead is said only when the task that found it is part of
+    `base` (`holds`): a fix on a branch not merged there is no fix of the tree the worker has."""
     def keep(problem: Mapping[str, Any]) -> str | None:
         found = scope(problem, role=role, areas=areas)
         if shared_only:
@@ -191,7 +194,12 @@ def dead_ends(store: Store, text: str, *, repo: str | None, role: str | None = N
             # orchestrating session still hears them all.
             return None
         return found
-    return shown(store.dead_ends(text, repo=repo, limit=limit, strict=True, scope=keep))
+    found = store.dead_ends(text, repo=repo, limit=limit, strict=True, scope=keep)
+    if base:
+        known: dict[tuple[int, str], bool] = {}
+        found = [{**d, "worked_instead": ""} if d.get("worked_instead") and d.get("worked_task") is not None
+                 and not holds(store, repo_dir, base, int(d["worked_task"]), known) else d for d in found]
+    return shown(found)
 
 
 def recent_shared(store: Store, *, repo: str | None, limit: int = 5) -> list[dict]:

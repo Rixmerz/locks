@@ -49,9 +49,10 @@ def proj(tmp_path):
 
 def test_preflight_says_what_it_could_not_tell_once_each(proj, penv):
     result = preflight.check("$(which tool) run; $(which tool) run", proj, env=penv)
-    assert result.ok
+    assert result.ok and result.status == "unknown"
     lines = result.plan_lines()
-    assert len(lines) == 1 and lines[0].startswith("preflight could not tell, and goes on: ")
+    assert len(lines) == 1
+    assert lines[0].startswith("preflight unknown (not a pass, not a stop; it goes on), it could not tell: ")
     # the same unknown twice is said once
     assert lines[0].count("substitution") == 1
 

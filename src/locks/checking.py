@@ -65,8 +65,8 @@ def _preflight(command: str, workdir: Path, task: Mapping[str, Any], store: Stor
                              installing=installing)
     for line in flight.plan_lines():
         say(f"locks: #{task['id']} {line}")
-    store.add_event(task["id"], "preflight", ok=flight.ok, blockers=[b.line() for b in flight.blockers],
-                    unknown=flight.unknown, warnings=flight.warnings)
+    store.add_event(task["id"], "preflight", ok=flight.ok, status=flight.status,
+                    blockers=[b.line() for b in flight.blockers], unknown=flight.unknown, warnings=flight.warnings)
     if not flight.ok:
         say(f"locks: #{task['id']} {flight.reason()}")
     return flight

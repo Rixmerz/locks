@@ -187,6 +187,34 @@ def test_an_empty_check_and_a_broken_preflight_say_nothing_stops(project, env, m
     assert result.ok and "preflight itself failed" in result.unknown[0]
 
 
+def test_an_inconclusive_probe_is_its_own_state_neither_ok_nor_failed(project, env, monkeypatch):
+    """`ok` only says nothing stops the check; what it could not tell is `unknown`, in the line and in `status`."""
+    assert preflight.check("sh -c true", project, env=env).status == "ok"
+    with monkeypatch.context() as patched:
+        patched.setattr(preflight, "_programs", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
+        unknown = preflight.check("missing-tool", project, env=env)
+    assert unknown.ok and unknown.status == "unknown" and not unknown.blockers
+    [line] = unknown.plan_lines()
+    assert line.startswith("preflight unknown") and "not a pass" in line and "could not tell" in line
+    failed = preflight.check("no-such-tool-anywhere --run", project, env=env)
+    assert not failed.ok and failed.status == "failed"
+
+
+def test_the_preflight_event_carries_the_state_beside_ok(git_repo, store):
+    from locks.orchestrate import Options, run
+
+    from .test_orchestrate import Script, kind, ok
+
+    run("fix the total", git_repo, store, Options(verify="$(which tool) run"), registry={},
+        launcher=Script(ok("fixed")), classifier=kind("implement"))
+    [event] = store.events_of(1, "preflight")
+    assert event["data"]["ok"] is True and event["data"]["status"] == "unknown" and event["data"]["unknown"]
+    run("fix the total", git_repo, store, Options(verify="no-such-tool-anywhere --run"), registry={},
+        launcher=Script(ok("fixed")), classifier=kind("implement"))
+    [event] = store.events_of(2, "preflight")
+    assert event["data"]["ok"] is False and event["data"]["status"] == "failed"
+
+
 def test_the_stop_has_its_cause_and_words():
     stop = stops.Stop("preflight", "the check cannot run here")
     assert stop.status == "blocked" and stop.who == "environment"

@@ -313,7 +313,7 @@ yields the default kind, not a guess.
   what it cannot tell (a substitution, a `cd`, a workspace flag, a path or script the request may
   add (named outside an invocation: a request that quotes its check's `npm run build` adds no `build`), dependencies the worker installs, a dependency's tool in a script) is said, never a stop,
   and a `.venv` importing the package from elsewhere is a warning that says the package here goes first
-  on PYTHONPATH (`runtime.env_for`). Ports stay `locks.services`'.
+  on PYTHONPATH (`runtime.env_for`). Ports stay `locks.services`'. `Result.ok` only means no blocker; `Result.status` is `failed` / `unknown` (nothing stops it but something could not be told: its own line, "preflight unknown", never read as a pass) / `ok`, and the `preflight` event carries both.
 - A request that opens with a verb of change is never read as a read-only
   kind unless a tag says so, and is read as `test` only when its
   first change is about tests: a fix that asks for its own tests is the fix. A clause may open

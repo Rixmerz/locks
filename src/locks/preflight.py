@@ -61,7 +61,16 @@ class Result:
 
     @property
     def ok(self) -> bool:
+        """Nothing found that stops the check: it does NOT say the check was proved able to run. A probe that
+        could not tell leaves `ok` true (it fails open, never a stop); read `status` for the three states."""
         return not self.blockers
+
+    @property
+    def status(self) -> str:
+        """`failed` (a blocker: the check cannot start), `unknown` (no blocker, but something could not be
+        told, so it is neither a pass nor a failure), or `ok` (everything it looked at checked out; warnings
+        do not change that, they are said apart)."""
+        return "failed" if self.blockers else "unknown" if self.unknown else "ok"
 
     def reason(self) -> str:
         """The stop's reason: every blocker, each with its fix."""
@@ -71,7 +80,8 @@ class Result:
     def plan_lines(self) -> list[str]:
         lines = [f"preflight: {w}" for w in self.warnings]
         if self.unknown:
-            lines.append("preflight could not tell, and goes on: " + "; ".join(dict.fromkeys(self.unknown)))
+            lines.append("preflight unknown (not a pass, not a stop; it goes on), it could not tell: "
+                         + "; ".join(dict.fromkeys(self.unknown)))
         return lines
 
 

@@ -244,3 +244,67 @@ def test_a_found_command_that_cannot_start_here_is_left_out_and_said(git_repo, s
     assert report.status == "done" and not report.check
     assert any("`make test` (the Makefile's test target) was found but cannot start here (`make` is not on the PATH)"
                in r and "worker's word only" in r for r in report.plan.reasons)
+
+
+# --- seams with the permissions and brief work --------------------------------------------------------
+
+
+def test_a_detected_check_s_program_is_allowed_at_launch_as_a_given_one_is(git_repo, store, detecting, no_verifier):
+    _commit(git_repo, {"tests/test_a.py": "def test_a(): ...\n"})
+    found = Script(ok(), write="app.py")
+    report = run("fix the greeting", git_repo, store, registry={}, launcher=found, classifier=kind("implement"))
+    assert report.detected.startswith("python3 -m pytest -q")
+    given = Script(ok(), write="app.py")
+    run("fix the greeting", git_repo, store, Options(verify="python3 -m pytest -q"), registry={}, launcher=given,
+        classifier=kind("implement"))
+    assert "Bash(python3 -m pytest:*)" in found.specs[0].allowed_tools
+    assert found.specs[0].allowed_tools == given.specs[0].allowed_tools
+    started = store.events_of(report.task_id, "attempt_started")[0]["data"]
+    assert "Bash(python3 -m pytest:*)" in started["project_allowed"]
+    # And off, nothing is allowed on a check that was never found.
+    off = Script(ok(), write="app.py")
+    run("fix the greeting", git_repo, store, Options(no_project_allow=True), registry={}, launcher=off,
+        classifier=kind("implement"))
+    assert "Bash(python3 -m pytest:*)" not in off.specs[0].allowed_tools
+
+
+def test_a_detected_check_is_briefed_and_run_once_when_a_criterion_names_its_result(git_repo, store, detecting,
+                                                                                    no_verifier):
+    _commit(git_repo, {"tests/test_a.py": "def test_a(): ...\n"})
+    script = Script(ok(), write="app.py")
+    request = "Fix the greeting:\n- say hello\n- the suite reports 12 passing tests"
+    report = run(request, git_repo, store, registry={}, launcher=script, classifier=kind("implement"))
+    prompt = script.specs[0].prompt
+    assert "it is checked by running: python3 -m pytest -q" in prompt
+    assert "run it once before you start, to see what is true now" in prompt
+    assert report.check == "python3 -m pytest -q" and "detected" in report.checked_text()
+
+
+def test_show_prints_the_refusal_warnings_and_the_verdict(store, capsys):
+    task = store.create_task("fix it", status="done", source="locks", kind="implement")
+    store.add_event(task["id"], "finished", status="done",
+                    warnings=["the worker was refused Bash(curl:*), no rule can name it"],
+                    verdict={"criteria": [], "check": None, "independent": {"ran": False, "why": "x"},
+                             "no_check": orchestrate.UNCHECKED})
+    assert cli.main(["show", str(task["id"])]) == 0
+    out = capsys.readouterr().out
+    assert "⚠ the worker was refused Bash(curl:*)" in out
+    assert "verdict: UNCHECKED: the worker's word only" in out
+
+
+def test_every_setting_the_plugin_offers_is_a_known_one_and_the_new_ones_are_switched(monkeypatch):
+    from pathlib import Path
+
+    from locks import config
+
+    from .conftest import SWITCHES
+
+    manifest = json.loads((Path(__file__).resolve().parents[1] / ".claude-plugin" / "plugin.json").read_text())
+    offered = set(manifest["userConfig"])
+    for key in ("project_allow", "detect_check", "check_proof"):
+        assert key in config.DEFAULTS and key in offered, key
+    assert set(config.DEFAULTS) <= offered
+    # `project_allow` stays on in tests on purpose (the permission tests read the rules it applies); the
+    # settings that find a check or run it at the base are off until a test asks.
+    assert {"LOCKS_DETECT_CHECK", "LOCKS_CHECK_PROOF"} <= set(SWITCHES) and "LOCKS_PROJECT_ALLOW" not in SWITCHES
+    assert "LOCKS_RESIDENT" not in SWITCHES and "resident" not in config.DEFAULTS

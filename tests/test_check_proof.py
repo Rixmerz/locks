@@ -148,7 +148,9 @@ def test_needs_verifier_answers_only_the_heuristic_tiers_with_a_proof():
     assert firm.firm and risk.needs_verifier(firm, cheap=False, proven=True)
     assert risk.needs_verifier(risk.of_request("audit it", "review-critical"), cheap=False, proven=True)
     assert risk.needs_verifier(risk.of_change(risk.Risk("medium"), None), cheap=False, proven=True)
-    assert risk.needs_verifier(risk.Risk("medium"), cheap=True, proven=True)  # a cheap cell is no heuristic
+    # a cheap cell's medium change is read when it is code, unless the check proved the fix
+    assert risk.needs_verifier(risk.Risk("medium", code=True), cheap=True)
+    assert not risk.needs_verifier(risk.Risk("medium", code=True), cheap=True, proven=True)
 
 
 # --- task 7: the check locks finds -------------------------------------------------------------------

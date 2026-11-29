@@ -144,13 +144,13 @@ def test_risk_starts_from_the_request_and_only_rises_with_the_change():
     assert risk.of_change(risk.Risk("medium"), ["db/migrations/0002.sql"]).tier == "high"
     assert risk.of_change(risk.Risk("medium"), None).tier == "high"
     docs = risk.of_change(risk.Risk("medium"), ["README.md"])
-    assert docs.tier == "medium" and "documentation only" in docs.reasons[-1]
+    assert docs.tier == "passive" and docs.reasons == [risk.DOCS_ONLY]
     high = risk.Risk("high")
     high.raise_to("passive", "x")
     assert high.tier == "high"
     assert risk.needs_verifier(risk.Risk("high"), cheap=False)
-    assert risk.needs_verifier(risk.Risk("medium"), cheap=True) and not risk.needs_verifier(risk.Risk("medium"),
-                                                                                             cheap=False)
+    medium = risk.Risk("medium", code=True)
+    assert risk.needs_verifier(medium, cheap=True) and not risk.needs_verifier(medium, cheap=False)
 
 
 def _areas(text: str) -> set[str]:
@@ -507,14 +507,18 @@ def test_an_undecided_check_or_a_fail_without_findings(git_repo, store, verifier
 def test_no_check_for_a_change_without_risk_or_a_reading_task(git_repo, store, verifier_on):
     script = Script(passing(), write="notes.md")
     run("rename the docs heading", git_repo, store, registry={}, launcher=script, classifier=kind("refactor"))
-    assert len(script.specs) == 1  # documentation only: medium, from a strong cell
+    assert len(script.specs) == 1  # documentation only: passive, whatever cell wrote it
     script = Script(passing())
     run("review the cart", git_repo, store, registry={}, launcher=script, classifier=kind("review-routine"))
     assert len(script.specs) == 1
-    script = Script(passing(), check("pass"), write="notes.md")
+    script = Script(passing(), write="notes.md")
     run("rename the docs heading", git_repo, store, Options(start=Cell("haiku", "medium")), registry={},
         launcher=script, classifier=kind("refactor"))
-    assert len(script.specs) == 2 and script.specs[1].cell == Cell("sonnet", "high")  # a cheap cell's pass
+    assert len(script.specs) == 1  # documentation only is passive on a cheap cell too
+    script = Script(passing(), check("pass"), write="notes.py")
+    run("rename the helper", git_repo, store, Options(start=Cell("haiku", "medium")), registry={},
+        launcher=script, classifier=kind("refactor"))
+    assert len(script.specs) == 2 and script.specs[1].cell == Cell("sonnet", "high")  # a cheap cell's code pass
 
 
 def _lay(root, files):
@@ -1164,7 +1168,7 @@ def test_the_verdict_names_the_independent_check_or_why_it_did_not_run(git_repo,
     calm = run("Explain the cache in the docs", git_repo, store, registry={},
                launcher=Script(ok(), check("pass"), write="NOTES.md"), classifier=kind("docs"))
     independent = store.final_event(calm.task_id)["data"]["verdict"]["independent"]
-    assert independent.get("ran") or independent["why"].startswith("its risk")
+    assert not independent["ran"] and independent["why"].startswith("risk passive: nothing that runs changed")
 
 
 def _beside(cost=0.05):

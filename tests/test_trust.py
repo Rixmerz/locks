@@ -266,6 +266,14 @@ def test_a_plan_on_trial_starts_on_the_probation_cell_and_climbs_into_the_ladder
 
 # --- the orchestrator: a sampled pass, and a correction's re-check of what changed --------------------
 
+def _covered(root):
+    """A test the repository holds that imports `app`: a change to app.py is code a test covers (medium)."""
+    (root / "tests").mkdir(exist_ok=True)
+    (root / "tests" / "test_app.py").write_text("import app\n")
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "a test"], cwd=root, check=True)
+
+
 def test_a_qualified_cell_s_pass_the_sampling_does_not_draw_goes_unchecked_and_says_so(git_repo, store, monkeypatch):
     from locks import repo
 
@@ -275,7 +283,8 @@ def test_a_qualified_cell_s_pass_the_sampling_does_not_draw_goes_unchecked_and_s
     monkeypatch.setenv("LOCKS_VERIFIER", "on")
     monkeypatch.setenv("LOCKS_TRUST", "on")
     monkeypatch.setattr(trust, "due", lambda repo_, task_id, every: False)
-    script = Script(passing(), write="notes.txt")  # no code: the risk stays medium
+    _covered(git_repo)  # code a test of the repository references: the risk stays medium, a cheap cell's
+    script = Script(passing(), write="app.py")
     report = run("rename the helper in app.py", git_repo, store, Options(start=HAIKU), registry={},
                  launcher=script, classifier=kind("implement"), adapters=[])
     assert report.status == "done" and len(script.specs) == 1  # no verifier was launched
@@ -285,7 +294,7 @@ def test_a_qualified_cell_s_pass_the_sampling_does_not_draw_goes_unchecked_and_s
     assert card["ran"] is False and card["sampled"] is True and "not sampled" in card["why"]
     # the next one drawn is checked, and its check names the cell it read
     monkeypatch.setattr(trust, "due", lambda repo_, task_id, every: True)
-    script = Script(passing(), check("pass"), write="notes.txt")
+    script = Script(passing(), check("pass"), write="app.py")
     report = run("rename the other helper in app.py", git_repo, store, Options(start=HAIKU), registry={},
                  launcher=script, classifier=kind("implement"), adapters=[])
     verified, = store.events_of(report.task_id, "verified")

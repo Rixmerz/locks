@@ -286,7 +286,7 @@ def _links(plan: Plan, changed: Sequence[str], workdir: Path | None, base: str |
 def _risk_of_change(plan: Plan, changed: Sequence[str] | None, workdir: Path | None, base: str | None) -> None:
     """The tier raised by what an attempt changed (`risk_mod.of_change`), and to high when it wrote a spec
     that no code links: the report calls that a blocker, and only the independent check can block."""
-    risk_mod.of_change(plan.risk, changed, workdir)
+    risk_mod.of_change(plan.risk, changed, workdir, base)
     if changed and config.enabled("ui_check", os.environ) and any(caps.renders(p) for p in changed):
         # Compiling and passing its tests says nothing of how it looks: only the independent check renders it.
         plan.risk.raise_to("high", "it changes rendered UI: the independent check renders and measures it",
@@ -329,7 +329,7 @@ def _ahead(result: launch.WorkerResult, *, options: Options, verifying: bool,
         return None
     so_far = list(isolate.changed(workspace))
     _risk_of_change(plan, so_far, workdir, base)
-    if not so_far or not risk_mod.needs_verifier(plan.risk, cheap=_cheap(cell)):
+    if not so_far or not risk_mod.needs_verifier(plan.risk, cheap=_cheap(cell), ahead=True):
         return None
     if store is not None and task is not None and not _sampling(store, task, plan, cell, options, corrections,
                                                                 ledger).check:
@@ -599,7 +599,9 @@ def _independent_check(result: launch.WorkerResult, *, text: str, kind: str, cel
                                changed=changed, risk=risk, ledger=ledger, registry=registry, rules=rules, rows=rows,
                                running=ahead.running if ahead is not None else "", impact=impact, index=index,
                                since=since, generated=generated, instruction=instruction)
-    say(f"locks: #{task_id} attempt {nth} passed; risk {risk.tier}: an independent check at {vcell.label}"
+    needed, rule = risk_mod.verifier_rule(risk, cheap=_cheap(cell))
+    say(f"locks: #{task_id} attempt {nth} passed; an independent check at {vcell.label}: "
+        + (rule if needed else "a re-read of the work it already read, after a correction or for ledger rows")
         + (" (it ran beside locks' check)" if ahead is not None else ""))
     mark = time.monotonic()
     beside = ahead is not None and set(changed) <= {*ahead.changed, *ahead.tolerated} and ahead.since == since

@@ -160,8 +160,9 @@ def test_a_plan_s_risks_reach_the_check_of_the_work_after_it(git_repo, store: St
     from .test_checking import check
 
     seen: list[dict] = []
+    # code (a prose file changes nothing a check could read), so the cheap cell's pass is read
     flow.work(store, runner=_runner([ok("Two steps.\nRisks:\n- the totals cache keeps old values"), ok("built"),
-                                     check("pass")], seen))
+                                     check("pass")], seen, suffix=".py"))
     assert workflows.status(store, started["id"])["state"] == "done"
     assert "the plan before this work named a risk: the totals cache keeps old values" in seen[2]["prompt"]
 

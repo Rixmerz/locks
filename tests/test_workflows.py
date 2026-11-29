@@ -20,8 +20,9 @@ def _no_critique(monkeypatch):
 
 
 
-def _worker(results, seen):
-    """A launcher that writes one file per writing attempt and records what each attempt saw."""
+def _worker(results, seen, suffix=".txt"):
+    """A launcher that writes one file per writing attempt (a prose file, or code with `suffix=".py"`) and
+    records what each attempt saw."""
     results = list(results)
 
     def launch(spec):
@@ -29,14 +30,14 @@ def _worker(results, seen):
         seen.append({"prompt": spec.prompt, "files": files, "dir": spec.target_dir,
                      "reads_only": "Edit" in spec.disallowed_tools})
         if "Edit" not in spec.disallowed_tools:
-            (spec.target_dir / f"step{len(seen)}.txt").write_text("work\n")
+            (spec.target_dir / f"step{len(seen)}{suffix}").write_text("work\n")
         return results.pop(0)
 
     return launch
 
 
-def _runner(results, seen):
-    launch = _worker(results, seen)
+def _runner(results, seen, suffix=".txt"):
+    launch = _worker(results, seen, suffix)
 
     def runner(text, where, store, options, **kw):
         return run(text, where, store, options, registry={}, launcher=launch, classifier=kind("implement"),

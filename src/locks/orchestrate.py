@@ -1661,13 +1661,18 @@ def run(
             if result.passed and verifying:
                 so_far = list(isolate.changed(workspace)) if workspace else sorted({*changed, *result.changed_paths})
                 _risk_of_change(the_plan, so_far if (workspace or base_commit) else None, workdir, base_commit)
-                needed = bool(so_far) and risk_mod.needs_verifier(the_plan.risk, cheap=_cheap(cell))
+                needed, rule = risk_mod.verifier_rule(the_plan.risk, cheap=_cheap(cell))
+                needed = needed and bool(so_far)
+                if not so_far:
+                    rule = "it changed nothing, so there is nothing to read"
                 if needed and baseline is not None and not report.preexisting \
-                        and (baseline.proof or {}).get("state") == PROOF_FIXED \
-                        and not risk_mod.needs_verifier(the_plan.risk, cheap=_cheap(cell), proven=True):
-                    # Its risk is only the heuristic's (words, paths) and locks' check failed at the base and
-                    # passes now: that proof answers it, and no model reads the pass again.
-                    needed, report.proven = False, True
+                        and (baseline.proof or {}).get("state") == PROOF_FIXED:
+                    # Its risk is only the heuristic's (words, paths), or a cheap cell's medium change, and locks'
+                    # check failed at the base and passes now: that proof answers it, and no model reads it again.
+                    still, proved = risk_mod.verifier_rule(the_plan.risk, cheap=_cheap(cell), proven=True)
+                    if not still:
+                        needed, report.proven, rule = False, True, proved
+                report.verifier_rule = rule
                 sampled = _sampling(store, task, the_plan, cell, options, corrections, ledger) if needed else None
                 if sampled is not None and not sampled.check:
                     # Its cell's record earned skip-lot sampling (`locks.trust`): locks' own check read this pass.
@@ -1682,8 +1687,8 @@ def run(
                                 "generated": list(report.check_output), "instruction": instruction}
                     store.add_event(task["id"], "verifier_deferred", seq=nth, risk=the_plan.risk.tier,
                                     **({"sampled": sampled.why} if sampled is not None and sampled.why else {}))
-                    say(f"locks: #{task['id']} attempt {nth} passed; risk {the_plan.risk.tier}: its independent "
-                        "check runs after its ending")
+                    say(f"locks: #{task['id']} attempt {nth} passed; its independent check runs after its ending: "
+                        f"{rule}")
                 elif needed:
                     store.add_event(task["id"], "stage", seq=nth, stage="verifier")
                     # The check reads: what it writes in the work it reads is put back (`_read_only`).

@@ -232,6 +232,12 @@ class Risk:
     #: words, a heuristic; a check that failed before the work and passes after it answers those
     #: (`needs_verifier`). Kept in the process only: what the events keep is the tier and the reasons.
     firm: list[str] = field(default_factory=list)
+    #: What the changed files held, read by `of_change`: code that is not a test and not only comments (a
+    #: cheap cell's medium change is read by the independent check only then, `verifier_rule`).
+    code: bool = False
+    #: The tier and reasons a documentation-only change replaced (`of_change`), put back when a later attempt's
+    #: files are not documentation only. Kept in the process only.
+    before: tuple[str, list[str], list[str]] | None = None
 
     def raise_to(self, tier: str, reason: str, *, firm: bool = False) -> None:
         if TIERS.index(tier) > TIERS.index(self.tier):
@@ -387,13 +393,106 @@ def covering(root: Path, code: Sequence[str]) -> dict[str, str]:
     return found
 
 
-def of_change(risk: Risk, changed: Sequence[str] | None, root: Path | None = None) -> Risk:
+#: What a documentation-only change is said to be, whether it is prose files or only comments in code files: the
+#: one reason, wherever it is read.
+DOCS_ONLY = "it changed documentation only (prose files, or comments and docstrings in code): no behaviour changed"
+
+#: The comment markers of a line of source, by extension: a diff whose every changed line is blank or starts with
+#: one is comments only. A trailing comment after code is code, and a block comment's inner line without `*` is
+#: not told from code here (`_comment_only_lines` says no): cheaply decidable only.
+_LINE_COMMENTS = {
+    **dict.fromkeys((".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".kt", ".cs", ".swift", ".c", ".cc",
+                     ".cpp", ".h", ".hpp", ".vue", ".svelte", ".php"), ("//", "/*", "*", "*/")),
+    **dict.fromkeys((".rb", ".sh"), ("#",)), ".lua": ("--",), ".sql": ("--",), ".py": ("#",),
+}
+
+
+def _git_out(root: Path, *args: str) -> str | None:
+    try:
+        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=20,
+                              check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def _without_docstrings(source: str) -> str | None:
+    """The Python AST of `source` with every docstring removed, as a string; None when it does not parse."""
+    import ast
+
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return None
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            body = node.body
+            if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
+                    and isinstance(body[0].value.value, str):
+                node.body = body[1:] or [ast.Pass()]
+    return ast.dump(tree, annotate_fields=False, include_attributes=False)
+
+
+def _comment_only_lines(root: Path, base: str, path: str, markers: tuple[str, ...]) -> bool:
+    diff = _git_out(root, "diff", "-U0", "--no-color", base, "--", path)
+    if not diff:
+        return False
+    lines = [ln[1:].strip() for ln in diff.splitlines()
+             if ln[:1] in "+-" and not ln.startswith(("+++", "---"))]
+    return bool(lines) and all(not ln or ln.startswith(markers) for ln in lines)
+
+
+def comments_only(root: Path, base: str, path: str) -> bool:
+    """Whether the change to a code file since `base` touches only comments and docstrings: for Python, its AST
+    without docstrings equals the base's; for the languages of `_LINE_COMMENTS`, every changed line of the diff
+    is blank or a comment line. False when it cannot be told (a new or deleted file, an unreadable one, another
+    language): fail toward checking."""
+    suffix = PurePosixPath(path).suffix.lower()
+    if suffix == ".py":
+        old = _git_out(root, "show", f"{base}:{path}")
+        try:
+            new = (root / path).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return False
+        before, after = (_without_docstrings(old) if old is not None else None), _without_docstrings(new)
+        return before is not None and before == after
+    markers = _LINE_COMMENTS.get(suffix)
+    return markers is not None and _comment_only_lines(root, base, path, markers)
+
+
+def documentation_only(changed: Sequence[str], root: Path | None, base: str | None) -> bool:
+    """Whether every changed file is prose (`_DOCS`) or a code file whose change is comments and docstrings only
+    (`comments_only`, which needs the checkout and the base the work started from)."""
+    if not changed:
+        return False
+    for path in changed:
+        suffix = PurePosixPath(path).suffix.lower()
+        if suffix in _DOCS:
+            continue
+        if suffix not in _CODE or root is None or not base or not comments_only(root, base, path):
+            return False
+    return True
+
+
+def of_change(risk: Risk, changed: Sequence[str] | None, root: Path | None = None,
+              base: str | None = None) -> Risk:
     """The tier raised by what an attempt changed. None means it could not be read. Code changed with no
     test changed beside it is high only when no test of the repository covers it (`covering`, read from
     `root`); a change every file of which a test already references is medium. With no `root` a test must
-    be among the changed files."""
+    be among the changed files. A change that is documentation only (`documentation_only`: prose, or comments
+    and docstrings in code, compared with `base`) is passive with the one reason `DOCS_ONLY`, unless a reason
+    no check answers (`Risk.firm`) stands: the one place a tier is lowered, and put back when a later
+    attempt's files are not documentation only."""
+    if risk.before is not None:
+        risk.tier, risk.reasons, risk.firm = risk.before[0], list(risk.before[1]), list(risk.before[2])
+        risk.before = None
+    risk.code = False
     if changed is None:
         risk.raise_to("high", "what changed could not be read", firm=True)
+        return risk
+    if not risk.firm and documentation_only(changed, root, base):
+        risk.before = (risk.tier, list(risk.reasons), list(risk.firm))
+        risk.tier, risk.reasons = "passive", [DOCS_ONLY]
         return risk
     for area, patterns in _PATHS:
         hit = next((p for p in changed if _matches(p, patterns)), None)
@@ -401,6 +500,7 @@ def of_change(risk: Risk, changed: Sequence[str] | None, root: Path | None = Non
             risk.raise_to("high", f"it changed {area} ({hit})")
     code = [p for p in changed if PurePosixPath(p).suffix.lower() in _CODE and not _TEST.search(p)]
     tests = [p for p in changed if _TEST.search(p)]
+    risk.code = bool(code)
     if code and not tests:
         covered = covering(root, code) if root is not None else {}
         bare = [p for p in code if p not in covered]
@@ -418,17 +518,38 @@ def of_change(risk: Risk, changed: Sequence[str] | None, root: Path | None = Non
         risk.raise_to("medium", "it changed code and its tests")
     if len(code) >= WIDE_FILES:
         risk.raise_to("high", f"it changed {len(code)} files of code, a broad change", firm=True)
-    if changed and all(PurePosixPath(p).suffix.lower() in _DOCS for p in changed):
-        risk.reasons.append("it changed documentation only")
     return risk
 
 
-def needs_verifier(risk: Risk, *, cheap: bool, proven: bool = False) -> bool:
-    """A change high in risk is verified, a medium one when a cheap cell made it. `proven`: locks' own check
-    failed before the work and passes after it. That answers a tier the heuristic alone raised (the
-    request's words, a path's area) and nothing else: changed code no test covers, a change that could not
-    be read, a broad one, rendered UI, a spec no code names, a kind that asks for it (`Risk.firm`), and a
-    task with no such proof, are still checked."""
+def needs_verifier(risk: Risk, *, cheap: bool, proven: bool = False, ahead: bool = False) -> bool:
+    """Whether a passing change is read again by the independent check. High: yes, unless `proven` (locks' own
+    check failed before the work and passes after it) and the tier is the heuristic's alone (no `Risk.firm`
+    reason: changed code no test covers, a change that could not be read, a broad one, rendered UI, a spec no
+    code names, a kind that asks). Medium: only when a cheap cell made it, `proven` does not answer it
+    (the check did not prove the fix) and the change is code (`Risk.code`, not a test or documentation).
+    `ahead`: asked before locks' check has run, when nothing is proven yet: a cheap cell's medium change
+    never starts one beside it. Passive: never."""
+    return verifier_rule(risk, cheap=cheap, proven=proven, ahead=ahead)[0]
+
+
+def verifier_rule(risk: Risk, *, cheap: bool, proven: bool = False, ahead: bool = False) -> tuple[bool, str]:
+    """`needs_verifier`'s answer and the rule that gave it, in the words the run prints when it runs or skips
+    the independent check."""
     if risk.tier == "high":
-        return not (proven and not risk.firm)
-    return risk.tier == "medium" and cheap
+        if proven and not risk.firm:
+            return False, ("risk high from the request's words and paths alone, and locks' check failed at the "
+                           "base and passes now: that proof stands in for it")
+        return True, "risk high: its independent check always runs"
+    if risk.tier == "medium":
+        if not cheap:
+            return False, "risk medium on a cell above the cheap ones: locks' check stands for the pass"
+        if not risk.code:
+            return False, "risk medium on a cheap cell, but the change is not code (tests, config, docs)"
+        if proven:
+            return False, ("risk medium on a cheap cell, but locks' check failed at the base and passes now: it "
+                           "proved the fix")
+        if ahead:
+            return False, "risk medium on a cheap cell: asked only once locks' check has said whether it proved the fix"
+        return True, ("risk medium on a cheap cell: its change is code and locks' check did not prove the fix, "
+                      "so it is read")
+    return False, "risk passive: nothing that runs changed, so nothing is read"

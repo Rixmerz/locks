@@ -1413,8 +1413,9 @@ See [`src/locks/skills/README.md`](src/locks/skills/README.md) and
   a passing check; those failures predate the work). With no check at all the
   pass is marked "unchecked: the worker's word only".
 - **Independent verifier.** A high-risk pass, or a medium one a cheap cell
-  made (not one only the request's words or paths made high, once the check
-  proved the fix), is re-checked by another cell that sees the request and the diff, not
+  made that is code and that locks' own check did not prove (not one only the
+  request's words or paths made high, once the check proved the fix; never a
+  change that is documentation only, comments and docstrings included), is re-checked by another cell that sees the request and the diff, not
   the worker's summary, at high effort on the work's model. It measures what
   it reports (layout-inspector, when the work had it), never judges taste. A
   blocker that persists, or progress (every earlier blocker fixed and a new one

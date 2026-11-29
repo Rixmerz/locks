@@ -202,8 +202,14 @@ def test_the_cell_a_check_or_a_sampled_pass_names_is_the_one_trust_reads_back(gi
 
     monkeypatch.setenv("LOCKS_VERIFIER", "on")
     haiku = Cell("haiku", "high")
+    import subprocess
+
+    (git_repo / "tests").mkdir()
+    (git_repo / "tests" / "test_notes.py").write_text("import notes\n")  # code a test covers: medium, read
+    subprocess.run(["git", "add", "-A"], cwd=git_repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "a test"], cwd=git_repo, check=True)
     report = run("rename the helper in notes", git_repo, store, Options(start=haiku), registry={},
-                 launcher=Script(passing(), check("pass"), write="notes.txt"), classifier=kind("implement"),
+                 launcher=Script(passing(), check("pass"), write="notes.py"), classifier=kind("implement"),
                  adapters=[])
     found, = trust.inspections(store, None)
     assert (found.task, found.cell, found.outcome) == (report.task_id, "haiku/high", "clean")

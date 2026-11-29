@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from locks import cli, orchestrate, stops
+from locks import risk as risk_mod
 from locks.escalate import Failure
 from locks.launch import WorkerResult
 from locks.matrix import turns_for
@@ -266,3 +267,172 @@ def test_a_pass_that_merely_mentions_a_mismatch_later_stays_a_pass(git_repo, sto
     report = run("fix discount", git_repo, store, registry={}, launcher=Script(said, write="calc.py"),
                  classifier=kind("implement"))
     assert report.status == "done"
+
+
+# --- the late independent check is proportionate ---------------------------------------------------------
+
+
+def _py_repo(tmp_path, source):
+    import subprocess
+
+    from .conftest import git
+
+    root = tmp_path / "docs-repo"
+    (root / "calc").mkdir(parents=True)
+    (root / "calc" / "pricing.py").write_text(source)
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "base"], cwd=root, check=True)
+    return root, git(root, "rev-parse", "HEAD")
+
+
+PRICING = '''"""Prices."""
+
+
+def discount(price, pct):
+    """Apply pct once."""
+    return price * (1 - pct / 100)
+'''
+
+
+def test_a_docstring_or_comment_only_change_in_python_is_passive_with_one_reason(tmp_path):
+    from locks import risk
+
+    root, base = _py_repo(tmp_path, PRICING)
+    (root / "calc" / "pricing.py").write_text(PRICING.replace('"""Apply pct once."""',
+                                                              '"""Take pct percent off price, once."""')
+                                              .replace("    return", "    # the rate is a percentage\n    return"))
+    got = risk.of_change(risk.Risk("medium"), ["calc/pricing.py"], root, base)
+    assert got.tier == "passive" and got.reasons == [risk.DOCS_ONLY]
+    assert not risk.verifier_rule(got, cheap=True)[0]
+    # a change of behaviour next to the docstring is code again
+    (root / "calc" / "pricing.py").write_text(PRICING.replace("pct / 100", "pct / 10"))
+    code = risk.of_change(got, ["calc/pricing.py"], root, base)
+    assert code.tier != "passive" and risk.DOCS_ONLY not in code.reasons and code.code
+    # a file that does not parse is code, and a base that cannot be read says nothing
+    (root / "calc" / "pricing.py").write_text("def broken(:\n")
+    assert risk.of_change(risk.Risk("medium"), ["calc/pricing.py"], root, base).tier != "passive"
+    assert risk.of_change(risk.Risk("medium"), ["calc/pricing.py"], root, None).tier != "passive"
+
+
+def test_a_comments_only_diff_in_another_language_is_passive_and_prose_files_always_are(tmp_path):
+    import subprocess
+
+    from locks import risk
+
+    root = tmp_path / "js"
+    root.mkdir()
+    (root / "a.ts").write_text("export const a = 1\n// old note\n")
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "base"], cwd=root, check=True)
+    base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True).stdout.strip()
+    (root / "a.ts").write_text("export const a = 1\n// a better note\n/** and a doc */\n")
+    assert risk.of_change(risk.Risk("medium"), ["a.ts"], root, base).reasons == [risk.DOCS_ONLY]
+    (root / "a.ts").write_text("export const a = 2 // changed\n// old note\n")
+    changed = risk.of_change(risk.Risk("medium"), ["a.ts"], root, base)
+    assert changed.tier != "passive" and changed.code and risk.DOCS_ONLY not in changed.reasons
+    docs = risk.of_change(risk.Risk("medium"), ["README.md", "docs/guide.rst"])
+    assert docs.tier == "passive" and docs.reasons == [risk.DOCS_ONLY]
+    assert risk.of_change(risk.Risk("high"), ["README.md"]).tier == "passive"  # words alone raised it, not a firm one
+    firm = risk.of_request("audit it", "review-critical")
+    assert risk.of_change(firm, ["README.md"]).tier == "high"
+
+
+def test_a_cheap_cell_s_medium_change_is_read_only_when_it_is_code_and_the_check_did_not_prove_it():
+    from locks import risk
+
+    code = risk.Risk("medium", code=True)
+    prose = risk.Risk("medium")  # tests, config: no code
+    assert risk.verifier_rule(code, cheap=True)[0]                      # cheap + green or no check: read
+    assert not risk.verifier_rule(code, cheap=True, proven=True)[0]     # cheap + fixed: the proof stands
+    assert not risk.verifier_rule(prose, cheap=True)[0]                 # cheap + not code
+    assert not risk.verifier_rule(code, cheap=False)[0]                 # a cell above the cheap ones
+    assert not risk.verifier_rule(code, cheap=True, ahead=True)[0]      # never started beside the check
+    assert risk.verifier_rule(risk.Risk("high"), cheap=False)[0]
+    for case, word in ((dict(cheap=True), "did not prove the fix"), (dict(cheap=True, proven=True), "proved the fix"),
+                       (dict(cheap=False), "above the cheap ones")):
+        assert word in risk.verifier_rule(code, **case)[1]
+    assert "not code" in risk.verifier_rule(prose, cheap=True)[1]
+
+
+def _tested(root):
+    import subprocess
+
+    (root / "tests").mkdir(exist_ok=True)
+    (root / "tests" / "test_app.py").write_text("import app\n")
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "a test"], cwd=root, check=True)
+
+
+@pytest.fixture
+def _verifier(monkeypatch):
+    monkeypatch.setenv("LOCKS_VERIFIER", "on")
+    monkeypatch.setenv("LOCKS_CHECK_PROOF", "on")
+
+
+def test_a_cheap_cell_s_fix_that_the_check_proved_is_not_read_again_and_the_reason_says_why(
+        git_repo, store, _verifier):
+    from locks.matrix import Cell
+
+    from .test_checking import passing
+
+    _tested(git_repo)
+    script = Script(passing(), write="app.py")
+    report = run("fix the greeting", git_repo, store, Options(verify="grep -q attempt app.py",
+                                                              start=Cell("haiku", "high")),
+                 registry={}, launcher=script, classifier=kind("implement"))
+    assert report.status == "done" and report.proof == "fixed" and len(script.specs) == 1 and report.proven
+    why = store.final_event(report.task_id)["data"]["verdict"]["independent"]["why"]
+    assert "risk medium on a cheap cell" in why and "proved the fix" in why
+
+
+def test_a_cheap_cell_s_code_that_the_check_only_found_green_is_read_and_the_line_names_the_rule(
+        git_repo, store, _verifier):
+    from locks.matrix import Cell
+
+    from .test_checking import check, passing
+
+    _tested(git_repo)
+    lines = []
+    script = Script(passing(), check("pass"), write="app.py")
+    report = run("fix the greeting", git_repo, store, Options(verify="test -f app.py", start=Cell("haiku", "high")),
+                 registry={}, launcher=script, classifier=kind("implement"), progress=lines.append)
+    assert report.proof == "green" and len(script.specs) == 2
+    assert any("an independent check at" in ln and "did not prove the fix" in ln for ln in lines)
+
+
+def test_a_cheap_cell_s_change_that_is_not_code_gets_no_independent_check(git_repo, store, _verifier):
+    from locks.matrix import Cell
+
+    from .test_checking import passing
+
+    script = Script(passing(), write="settings.json")
+    report = run("fix the greeting", git_repo, store, Options(verify="true", start=Cell("haiku", "high")),
+                 registry={}, launcher=script, classifier=kind("implement"))
+    assert report.status == "done" and len(script.specs) == 1
+    assert "not code" in store.final_event(report.task_id)["data"]["verdict"]["independent"]["why"]
+
+
+def test_a_docstring_only_run_on_a_cheap_cell_is_passive_and_unread(git_repo, store, _verifier):
+    import subprocess
+
+    from locks.matrix import Cell
+
+    from .test_checking import passing
+
+    (git_repo / "app.py").write_text('"""Greets."""\n\n\ndef hi():\n    """Say hi."""\n    return "hi"\n')
+    subprocess.run(["git", "add", "-A"], cwd=git_repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "a module"], cwd=git_repo, check=True)
+
+    def edit(spec):
+        (spec.target_dir / "app.py").write_text(
+            '"""Greets."""\n\n\ndef hi():\n    """Say hi to whoever is there."""\n    return "hi"\n')
+        return passing()
+
+    report = run("document hi in app.py", git_repo, store, Options(start=Cell("haiku", "medium")), registry={},
+                 launcher=edit, classifier=kind("implement"))
+    assert report.status == "done" and report.plan.risk.tier == "passive"
+    assert report.plan.risk.reasons == [risk_mod.DOCS_ONLY]
+    why = store.final_event(report.task_id)["data"]["verdict"]["independent"]["why"]
+    assert why.startswith("risk passive") and f"risk passive: {risk_mod.DOCS_ONLY}" in report.text()

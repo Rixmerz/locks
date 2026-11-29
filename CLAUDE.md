@@ -509,8 +509,16 @@ yields the default kind, not a guess.
   code; a design `token`, a chart library `migrated` or a label `truncated` is
   none unless a word of the area's own sense is near, `risk._SENSES`; a word
   inside a path or an environment variable's name is never read); "parallel" is never read away, since a missed concurrency request skips
-  the verifier and an extra one only costs a check. A high change, or a medium one a cheap cell made, is checked by the
-  independent verifier before it passes: another cell, read-only, given the
+  the verifier and an extra one only costs a check. A change that is documentation only (prose files, or only
+  comments and docstrings in code: the Python AST without docstrings equals the base's, or a comments-only line
+  diff in the languages `risk._LINE_COMMENTS` names; `risk.documentation_only`) is passive with the one reason
+  `risk.DOCS_ONLY` and no independent check, unless a `Risk.firm` reason stands: the only place a tier is lowered
+  (`Risk.before` puts it back when a later attempt's files are not documentation only). A high change, or a medium
+  one a cheap cell made that is code (`Risk.code`: not a test, not documentation) and that locks' own check did not
+  prove (`proof` is not `fixed`), is checked by the
+  independent verifier before it passes (it is never started beside locks' check for a cheap cell's medium change:
+  nothing is proven yet, `needs_verifier(ahead=True)`); the line that runs or skips it names the rule
+  (`risk.verifier_rule`, kept as `Report.verifier_rule` and the verdict card's `independent.why`): another cell, read-only, given the
   request verbatim and the diff, never the worker's summary; it runs at high
   effort on the work's model (never Haiku), and keeps only the capabilities
   that measure (`plugins.MEASURES`, `Capability.measures`), plus any its change touches, and the

@@ -286,6 +286,8 @@ class Report:
     detected: str = ""
     #: The independent check was left out because locks' check proved the fix (`needs_verifier`'s `proven`).
     proven: bool = False
+    #: The rule (`risk.verifier_rule`) that ran the independent check or left it out, in its words.
+    verifier_rule: str = ""
     #: The store's number of the run's first attempt: a resume's attempts go on from the task's last, not from 1.
     first_attempt: int = 1
     #: Why the passing worker never ran its own check (out of turns, refused), when locks' passed in its place.
@@ -488,10 +490,12 @@ def verdict_card(store: Store, task_id: int, report: Report, options: Options, v
         independent = {"ran": False, "why": "it changed nothing to check, or the verifier is off"}
     elif report.proven:
         independent = {"ran": False, "proven": True,
-                       "why": f"its risk ({report.plan.risk.tier}) comes from the request's words and paths alone, "
-                              "and locks' check failed at the base and passes now: that proof stands in for it"}
+                       "why": report.verifier_rule or f"its risk ({report.plan.risk.tier}) comes from the request's "
+                       "words and paths alone, and locks' check failed at the base and passes now: that proof "
+                       "stands in for it"}
     else:
-        independent = {"ran": False, "why": f"its risk ({report.plan.risk.tier}) does not call for one"}
+        independent = {"ran": False, "why": report.verifier_rule
+                       or f"its risk ({report.plan.risk.tier}) does not call for one"}
     return {
         "criteria": [{"id": str(c.get("id")), "met": bool(c.get("met")),
                       "evidence": " ".join(str(c.get("evidence") or "").split())[:CRITERION_EVIDENCE]}

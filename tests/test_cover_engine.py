@@ -1148,9 +1148,9 @@ class _Index:
 
 
 def _adopt_all(monkeypatch):
-    from locks import orchestrate
+    from locks import planning
 
-    monkeypatch.setattr(orchestrate, "adopted", lambda options, adapters: list(adapters or ()))
+    monkeypatch.setattr(planning, "adopted", lambda options, adapters: list(adapters or ()))
 
 
 def test_orchestrate_an_index_cannot_raise_a_start_past_the_top_of_its_ladder(git_repo, store, monkeypatch):
@@ -1262,7 +1262,7 @@ def test_orchestrate_a_plan_says_recipes_a_bypassed_check_an_old_base_and_notes_
 @pytest.mark.usefixtures("no_verifier")
 def test_orchestrate_a_race_whose_rung_only_met_the_environment_goes_on_from_the_start(git_repo, store,
                                                                                       monkeypatch):
-    from locks import orchestrate
+    from locks import planning
     from locks.escalate import Failure
     from locks.launch import WorkerResult
     from locks.orchestrate import run
@@ -1270,7 +1270,7 @@ def test_orchestrate_a_race_whose_rung_only_met_the_environment_goes_on_from_the
     from .test_race import RUNG, START
 
     t = _orch()
-    monkeypatch.setattr(orchestrate, "race_cell", lambda *a, **kw: (RUNG, "its first try races (test)"))
+    monkeypatch.setattr(planning, "race_cell", lambda *a, **kw: (RUNG, "its first try races (test)"))
     seen = []
 
     def launcher(spec):

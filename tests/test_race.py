@@ -8,7 +8,7 @@ import time
 
 import pytest
 
-from locks import analysis, isolate, launch, orchestrate, repo, standards
+from locks import analysis, isolate, launch, orchestrate, planning, repo, standards
 from locks import racing as racing_mod
 from locks.escalate import Failure
 from locks.launch import WorkerResult
@@ -42,7 +42,7 @@ class Racing:
 @pytest.fixture
 def racing(monkeypatch):
     """The plan races START against RUNG, whatever the history says."""
-    monkeypatch.setattr(orchestrate, "race_cell", lambda *a, **kw: (RUNG, "its first try races (test)"))
+    monkeypatch.setattr(planning, "race_cell", lambda *a, **kw: (RUNG, "its first try races (test)"))
 
 
 def ok(summary="done"):

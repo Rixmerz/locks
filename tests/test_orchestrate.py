@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from locks import __version__, ci, launch, orchestrate, roles
+from locks import __version__, ci, launch, orchestrate, planning, roles
 from locks import capabilities as caps
 from locks.classify import Classification
 from locks.escalate import MAX_TURNS_CEILING, Failure
@@ -1052,7 +1052,7 @@ def test_the_plan_names_the_rules_workers_here_were_refused_before(git_repo, sto
     note = next(r for r in dry.plan.reasons if r.startswith("workers here were refused before"))
     assert note.startswith("workers here were refused before: Bash(make lint:*) ×2.")
     # work since ages them out
-    monkeypatch.setattr(orchestrate, "REFUSALS_WINDOW", 1)
+    monkeypatch.setattr(planning, "REFUSALS_WINDOW", 1)
     later = store.create_task("later", status="done", source="locks", repo=str(git_repo.resolve()))
     store.add_event(later["id"], "attempt_finished", seq=1)
     dry = run("next", git_repo, store, Options(dry_run=True), registry={}, classifier=kind("implement"))
@@ -2579,8 +2579,8 @@ def test_the_kind_and_the_neighbours_indexes_are_found_side_by_side(git_repo, st
         spans["classify"] = (start, time.monotonic())
         return Classification("implement", "medium", "rule", "test")
 
-    monkeypatch.setattr(orchestrate, "_bring_current", indexing)
-    monkeypatch.setattr(orchestrate, "adopted", lambda options, adapters: list(adapters or ()))
+    monkeypatch.setattr(planning, "_bring_current", indexing)
+    monkeypatch.setattr(planning, "adopted", lambda options, adapters: list(adapters or ()))
     found = orchestrate.plan("Rename the helper in notes", git_repo, store, Options(), {}, classifier=classifying,
                              adapters=[Neighbour()])
     # The waits overlap, measured on themselves: wall time around plan() also counts the git work

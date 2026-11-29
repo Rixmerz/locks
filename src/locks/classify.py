@@ -141,8 +141,10 @@ _CHANGE = re.compile(
     r"|escribe|escribir|write|registra|registrar|register|modifica|modificar|modify|edita|editar|edit"
     r"|arregla|arreglar|fix|refactoriza|refactorizar|refactor|elimina|eliminar|borra|borrar|delete|remove"
     r"|actualiza|actualizar|update|genera|generar|generate|migra|migrar|migrate|renombra|renombrar|rename"
-    r"|construye|construir|build|cambia|cambiar|change|corrige|corregir|correct|repara|reparar|repair"
-    r"|ajusta|ajustar|adjust|reemplaza|reemplazar|replace|patch)\b"
+    r"|construye|construir|build"
+    # Verbs a change may open with, unless what follows says it changes nothing ("Change nothing.").
+    r"|(?:cambia|cambiar|change|corrige|corregir|correct|repara|reparar|repair|ajusta|ajustar|adjust"
+    r"|reemplaza|reemplazar|replace|patch)(?!\s+(?:nothing|anything|nada|ninguno|none)\b))\b"
 )
 #: Kinds whose worker cannot write. `plan` is not here: "crea un plan" is a plan.
 _READING = frozenset({"chat", "explore", "review-routine", "review-critical"})

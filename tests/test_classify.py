@@ -228,3 +228,12 @@ def test_a_fix_that_asks_for_its_test_is_the_fix_never_the_test_kind(text):
 ])
 def test_a_request_for_tests_stays_the_test_kind(text):
     assert by_rules(text).kind == "test"
+
+
+def test_a_change_verb_that_changes_nothing_is_no_order_to_change():
+    from locks.classify import opens_with_change
+
+    assert not opens_with_change("Change nothing.")
+    got = classify("Read-only audit: list the call sites of the importer. Change nothing.", use_model=False)
+    assert got.kind.startswith("review"), got
+    assert opens_with_change("Change total() to skip refunds")

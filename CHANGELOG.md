@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- An out-of-turns summary no longer says "used all 2 turns" for a count that is not 2. The CLI counts the turn that hits `--max-turns` too (measured: cap 4 ends at `num_turns` 5, cap 2 at 3; the cap itself is passed as given), so the summary says what it counted beside what it allows.
 - A change that asks for its own test is the change, in any wording: "change total() ... add a regression test" was kind `test` because `change` was not a verb of change. `change`, `correct`, `repair`, `adjust`, `replace`, `patch` and their Spanish forms now are; "write tests for X" and "add tests covering Y" stay `test`.
 - A primer states only what is true on the base the worker starts from: what a task found on a branch not yet merged into that base (`cells.holds`) is no longer briefed to other tasks (a worker was told the Makefile existed when it was only on `locks/task-8`). It reaches them once the branch is part of their base's history.
 - No task starts in another task's session. The resident workers (`locks.resident`, the `resident` setting) are removed: a task forked the last worker of its role from an unrelated task and inherited its context. A worker's session is now only an earlier attempt of its own task, the orchestrating session's under `--fork-session`, or a workflow step's trunk. A `resident` key in a person's config is ignored.

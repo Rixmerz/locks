@@ -4295,7 +4295,9 @@ def brief(
             files = "<the test files of what you changed>" if near[0] == "pytest" else "<the files you changed>"
             parts.append(f"While you work, run only the tests near your change ({near[1].format(files=files)}): "
                          f"the full `{verify}` is slow, and locks runs it when you are done. Do not run it yourself "
-                         "before you report: locks runs it as soon as you do, and hands you its failures to fix.")
+                         "before you report: locks runs it as soon as you do, and hands you its failures to fix."
+                         + (" The one exception: when a criterion names a result of it (a count of passing tests), "
+                            "run it once before you start, to see what is true now." if wanted else ""))
     return "\n\n".join(parts)
 
 

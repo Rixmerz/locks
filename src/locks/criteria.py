@@ -177,8 +177,10 @@ def sections(text: str) -> tuple[str, str, str]:
     if found:
         lines = "\n".join(f"S{i}: {item}" for i, item in enumerate(found, 1))
         wanted = ("The request's criteria, in the person's words. Check each one; a pass says for every one "
-                  "whether it is met and what shows it, in `criteria`. A number or state one asks for that the "
-                  "repository contradicts is reported as a mismatch, never met by adding work:\n" + lines)
+                  "whether it is met and what shows it, in `criteria`. Before you build to a number or a state one "
+                  "names (a count of passing tests, a file), run its command once, or look, to see what is true "
+                  "now: one the repository contradicts is reported as a mismatch, never met by adding "
+                  "work:\n" + lines)
     left = ""
     if outside:
         left = ("Out of scope, as the request says: do not do these, and they are no criteria of yours:\n"

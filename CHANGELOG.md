@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-11-29
+
 ### Fixed
 
 - A task whose surfaces hold a Prisma schema (`prisma/schema.prisma`) now also gets the folder its generator's `output` names (e.g. `generated/prisma`), when that folder exists in the repository: a repository that type-checks against a committed client failed the attempt for the very change the task asked for (`surfaces.with_generated_client`, applied when the run is prepared and when the dispatcher judges which tasks may run side by side). Nothing is added with no `output`, an `output` outside the repository, or no such folder.

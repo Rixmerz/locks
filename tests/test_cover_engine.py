@@ -1097,10 +1097,13 @@ def test_orchestrate_a_late_check_that_fails_without_a_finding_still_reopens_the
     from .test_checking import check, passing
 
     t = _orch()
-    script = t.Script(passing(), check("fail", (), summary="the total is still wrong"), write="app.py")
+    # asked once more for findings and empty again: the summary fallback stays
+    empty = check("fail", (), summary="the total is still wrong")
+    script = t.Script(passing(), empty, empty, write="app.py")
     report = run("fix the cart total", git_repo, store, Options(verify="true"), registry={}, launcher=script,
                  classifier=t.kind("implement"))
     assert report.status == "done" and report.late_check
+    assert len(script.specs) == 3
     verified = store.last_event(report.task_id, "verified")["data"]
     # a failing verdict with no finding is read as one blocker in its own words, never as a pass
     assert verified["blocking"] == 1 and verified["passed"] is False

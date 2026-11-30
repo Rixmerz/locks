@@ -31,7 +31,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from locks import after, config, legacy
+from locks import after, config, legacy, surfaces
 from locks.classify import ask_haiku
 from locks.isolate import PATHLIKE
 from locks.matrix import turns_for
@@ -103,11 +103,14 @@ class Decision:
 
 
 def declared_surfaces(task: Mapping[str, Any]) -> tuple[str, ...]:
-    """The surfaces a task was queued with (`--surface`, a workflow step's)."""
+    """The surfaces a task was queued with (`--surface`, a workflow step's), with the folder of the client a
+    Prisma schema in them generates, as its run will hold them (`surfaces.with_generated_client`): two tasks
+    that both write that client are never judged apart."""
     try:
-        return tuple(json.loads(task.get("options") or "{}").get("surfaces") or ())
+        declared = tuple(json.loads(task.get("options") or "{}").get("surfaces") or ())
     except ValueError:
         return ()
+    return surfaces.with_generated_client(declared, Path(task["cwd"])) if task.get("cwd") else declared
 
 
 #: A clause that tells what not to touch: the paths it names are no surface of the task.
@@ -155,8 +158,6 @@ def names_touch(named: Sequence[str], theirs: Sequence[str]) -> bool:
     """Whether what one task names may be what another names or declares: surfaces that may
     touch, or a bare file name ("launch.py") on one side that is the name of a file on the other
     ("src/locks/launch.py"), since a request often names a file without its folder."""
-    from locks import surfaces
-
     if not surfaces.disjoint(named, theirs):
         return True
     bare = lambda xs: {x for x in xs if "/" not in x and "*" not in x}  # noqa: E731

@@ -1014,6 +1014,11 @@ def _prepare(text: str, repo_dir: Path, store: Store, options: Options | None, *
     registry = registry if registry is not None else caps.load_all(home() / "capabilities.json")
     launcher = launcher or launch.run
     repo_dir = repo_dir.resolve()
+    widened = surfaces_mod.with_generated_client(options.surfaces, repo_dir)
+    if widened != tuple(options.surfaces):
+        options = dataclasses.replace(options, surfaces=widened)
+        if progress:
+            progress(f"locks: surfaces also hold {widened[-1]}, the client the Prisma schema generates")
     the_plan = plan(text, repo_dir, store, options, registry, classifier=classifier, adapters=adapters,
                     say=progress)
     # The checks the extensions this task took add to a writing task's (`locks.extensions`); the tools of one
@@ -1724,6 +1729,15 @@ def _own_check(s: _Run, t: _Try) -> None:
         say(f"locks: #{task['id']} attempt {t.nth} answered pass but starts with MISMATCH: read as a "
             "spec_bug, not as a pass")
         t.result = dataclasses.replace(t.result, passed=False, failure=Failure.SPEC_BUG, verdict="fail")
+    elif t.result.passed and (found := launch.mismatch_line(t.result.summary)) and not t.spec.judging:
+        # A line of its summary after the first opens with MISMATCH: the pass stands as answered, and the
+        # decision it leaves is said on the report, kept on the task and named by the ending notice
+        # (`hooks._open_decision`), never lost in a long summary.
+        store.add_event(task["id"], "mismatch", seq=t.nth, verdict=t.result.verdict or "pass", at="line",
+                        line=clip(found, 300), summary=clip(t.result.summary, 500))
+        line = f"attempt {t.nth} passed with a decision open (the verdict stands as it answered): {clip(found, 300)}"
+        report.warnings.append(line)
+        say(f"locks: #{task['id']} {line}")
     mark = time.monotonic()
     # What locks' own check writes in the worktree is the check's output, not the
     # worker's: it is committed with the work, and said, since a check that rewrites

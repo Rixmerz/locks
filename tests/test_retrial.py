@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from locks import cli, orchestrate, stops
+from locks import cli, hooks, orchestrate, stops
 from locks import risk as risk_mod
 from locks.escalate import Failure
 from locks.launch import WorkerResult
@@ -267,6 +267,21 @@ def test_a_pass_that_merely_mentions_a_mismatch_later_stays_a_pass(git_repo, sto
     report = run("fix discount", git_repo, store, registry={}, launcher=Script(said, write="calc.py"),
                  classifier=kind("implement"))
     assert report.status == "done"
+
+
+@pytest.mark.usefixtures("no_verifier")
+def test_a_mismatch_line_after_the_account_is_recorded_and_said_and_the_pass_stands(git_repo, store):
+    said = WorkerResult(True, None, "Fixed it and tested it.\n\n" + MISMATCH, evidence="3 passed", cost_usd=0.1)
+    report = run("fix discount", git_repo, store, registry={}, launcher=Script(said, write="calc.py"),
+                 classifier=kind("implement"), session_id="s-1")
+    assert report.status == "done"
+    event = store.last_event(report.task_id, "mismatch")["data"]
+    assert event["verdict"] == "pass"
+    assert event["at"] == "line" and event["line"].startswith("MISMATCH: acceptance asks for 3 passed")
+    assert any("decision open" in w and "MISMATCH:" in w for w in report.warnings)
+    # the session that sent it hears the decision on a line of its own, the pass standing
+    notice, _ = hooks.endings(store, "s-1")
+    assert notice and "decision open (the pass stands): MISMATCH: acceptance asks for 3 passed" in notice
 
 
 # --- the late independent check is proportionate ---------------------------------------------------------

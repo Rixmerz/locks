@@ -32,7 +32,9 @@ def install(plugin: str, version: str, *, manifest: dict | None = None, files: d
     return root
 
 
-LAYOUT = {"mcpServers": {"layout-inspector": {"command": "uv", "args": [
+# The command is an absolute path that exists wherever the suite runs: `capabilities.runnable` leaves out a
+# server whose bare command (`uv`) is not on the PATH, and CI's runners have none.
+LAYOUT = {"mcpServers": {"layout-inspector": {"command": sys.executable, "args": [
     "run", "--frozen", "--project", "${CLAUDE_PLUGIN_ROOT}", "layout-inspector-mcp"], "env": {}}}}
 
 

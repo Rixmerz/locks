@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Three tests that hand layout-inspector to a worker (`test_a_worker_gets_the_installed_neighbour_and_reads_its_skill` and the two layout-inspector tests of `tests/test_tracer.py`) failed on CI runners with no `uv` on the PATH, since `capabilities.runnable` left their fake server out; the fake plugin's server now runs the test interpreter by absolute path, so they pass whatever the machine has installed.
+
 ## [1.2.0] - 2026-11-29
 
 ### Fixed

@@ -279,6 +279,8 @@ def test_a_mismatch_line_after_the_account_is_recorded_and_said_and_the_pass_sta
     assert event["verdict"] == "pass"
     assert event["at"] == "line" and event["line"].startswith("MISMATCH: acceptance asks for 3 passed")
     assert any("decision open" in w and "MISMATCH:" in w for w in report.warnings)
+    # kept on the ending, which `locks show` prints its warnings from
+    assert any("decision open" in w for w in store.last_event(report.task_id, "finished")["data"]["warnings"])
     # the session that sent it hears the decision on a line of its own, the pass standing
     notice, _ = hooks.endings(store, "s-1")
     assert notice and "decision open (the pass stands): MISMATCH: acceptance asks for 3 passed" in notice

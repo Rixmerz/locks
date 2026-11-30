@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-11-30
+
+### Fixed
+
+- A session on a million-token window was never advised to compact: worth, pressing and urgent compared only a share of the window (50%, 80%, 90%), so a context of 398,466 tokens was 40% and no `compaction_decided` event came for nineteen hours. Each level now fires at the lower of its share and a token count: 150,000, 300,000 and 400,000 (`compaction.WORTH_TOKENS`, `PRESSING_TOKENS`, `URGENT_TOKENS`), set from the session's environment with `LOCKS_COMPACT_WORTH_TOKENS`, `LOCKS_COMPACT_PRESSING_TOKENS` and `LOCKS_COMPACT_URGENT_TOKENS`. A 200k window is unchanged, since its shares are the lower. Each reason names the rule that fired, `(rule: share)` or `(rule: tokens)`.
+
 ## [1.2.0] - 2026-11-29
 
 ### Fixed

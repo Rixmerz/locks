@@ -259,7 +259,11 @@ Claude Code compacts when the context crosses a threshold: often in the middle
 of work, and often after the prompt cache went cold, so the summary request
 pays for the whole history again. At the end of every turn the Stop hook asks
 whether *now* is a better moment, with no model: the context is at least half
-the model's window (read from the transcript's last usage), a natural break
+the model's window (read from the transcript's last usage) or 150,000 tokens,
+whichever is lower (`LOCKS_COMPACT_WORTH_TOKENS`; the advice no longer waits
+for a break from 80% or 300,000 tokens, `LOCKS_COMPACT_PRESSING_TOKENS`, and is
+now whatever holds it back from 90% or 400,000, `LOCKS_COMPACT_URGENT_TOKENS`;
+each reason says which rule fired), a natural break
 just happened (work the session sent ended and was reported, or a branch was
 merged), no run of this session holds the checkout, the last turn ended while
 the cache is warm (an hour when the session's own cache writes say so, five

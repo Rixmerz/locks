@@ -70,6 +70,15 @@ PRESSING_SHARE = 0.8
 #: a few turns away, and a cold cache or a run holding the checkout costs less than losing the
 #: moment (issue #124).
 URGENT_SHARE = 0.9
+#: The same three levels as token counts: each fires at the lower of its share and its count, since a
+#: share of a million-token window is a context so large that no advice came (a session reached
+#: 398,466 tokens of 1,000,000 and was never told). On a 200k window every share is the lower, so
+#: nothing changes there. Each is overridable from the session's environment (`FLOOR_ENVS`, a
+#: positive token count; anything else is ignored).
+WORTH_TOKENS = 150_000
+PRESSING_TOKENS = 300_000
+URGENT_TOKENS = 400_000
+FLOOR_ENVS = ("LOCKS_COMPACT_WORTH_TOKENS", "LOCKS_COMPACT_PRESSING_TOKENS", "LOCKS_COMPACT_URGENT_TOKENS")
 #: A decision that says "not now" is recorded at most once in this many seconds per session.
 QUIET_S = 10 * 60
 #: A model's context window, unless the transcript shows a larger one.
@@ -191,14 +200,34 @@ class Context:
     auto_off: bool = False
     #: The largest context known for the session: the tail's and the remembered one.
     peak: int = 0
+    #: The token counts worth, pressing and urgent fire at (`floors`).
+    floors: tuple[int, int, int] = (WORTH_TOKENS, PRESSING_TOKENS, URGENT_TOKENS)
 
     def shares(self) -> tuple[float, float, float]:
-        """Worth, pressing and urgent, each kept below where the harness compacts by itself."""
+        """Worth, pressing and urgent: each the lower of its share and its token count as a share."""
+        a, b, c = (min(share, floor / self.window) for share, floor in
+                   zip(self.base_shares(), self.floors, strict=True))
+        return a, b, c
+
+    def by_tokens(self, level: int) -> bool:
+        """Whether level 0 (worth), 1 (pressing) or 2 (urgent) fires on its token count, not its share."""
+        return self.floors[level] / self.window < self.base_shares()[level]
+
+    def base_shares(self) -> tuple[float, float, float]:
+        """Worth, pressing and urgent as shares, each kept below where the harness compacts by itself."""
         if self.auto_off or self.auto_share is None:
             return WORTH_SHARE, PRESSING_SHARE, URGENT_SHARE
         urgent = max(MIN_SHARE, min(URGENT_SHARE, self.auto_share - URGENT_GAP))
         pressing = max(MIN_SHARE, min(PRESSING_SHARE, self.auto_share - PRESSING_GAP, urgent))
         return max(MIN_SHARE, min(WORTH_SHARE, pressing - (PRESSING_SHARE - WORTH_SHARE))), pressing, urgent
+
+
+def floors(env: Mapping[str, str] | None) -> tuple[int, int, int]:
+    """The token counts of worth, pressing and urgent: each `FLOOR_ENVS` override that is a positive
+    number, else its default."""
+    a, b, c = (int(_positive((env or {}).get(name)) or default) for name, default in
+               zip(FLOOR_ENVS, (WORTH_TOKENS, PRESSING_TOKENS, URGENT_TOKENS), strict=True))
+    return a, b, c
 
 
 def _tail(transcript: Path, size: int = TAIL_BYTES) -> list[dict[str, Any]]:
@@ -316,7 +345,8 @@ def read_context(transcript: Path, *, model_hint: str | None = None,
     window = window_of(model_hint or model, peak, env)
     share, off = auto_share(env, window, [t for trigger, t in bounds if trigger == "auto"])
     return Context(tokens=tokens, model=model, window=window, ttl_s=ttl, ttl_known=known,
-                   last_turn_at=last, turn_started=started, auto_share=share, auto_off=off, peak=peak)
+                   last_turn_at=last, turn_started=started, auto_share=share, auto_off=off, peak=peak,
+                   floors=floors(env))
 
 
 def read_session_context(store: Store, session_id: str | None, transcript: Path, *,
@@ -399,18 +429,23 @@ def decide(signals: Signals, at: datetime) -> Decision:
     auto = (" (the harness compacts by itself near "
             f"{c.auto_share:.0%})" if c.auto_share is not None else " (the harness's own compaction is off)"
             if c.auto_off else "")
+    def fires_at(level: int, share_at: float) -> str:
+        return (f"{c.floors[level]:,} tokens (rule: tokens)" if c.by_tokens(level)
+                else f"{share_at:.0%} (rule: share)")
+
     size = f"context {c.tokens:,} tokens of {c.window:,} ({share:.0%}){auto}"
     if share < worth_at:
-        return Decision(False, (f"{size}: under the {worth_at:.0%} worth compacting",), tokens=c.tokens,
+        return Decision(False, (f"{size}: under the {fires_at(0, worth_at)} worth compacting",), tokens=c.tokens,
                         window=c.window, auto_share=c.auto_share)
-    held = [f"{size}: at least {worth_at:.0%}, worth compacting"]
+    held = [f"{size}: at least {fires_at(0, worth_at)}, worth compacting"]
     not_held = []
     running = signals.running if share >= min(RUNNING_SHARE, pressing) else ()
     if signals.breaks:
         held.append("a natural break: " + "; ".join(signals.breaks[:3]))
     elif share >= pressing and not c.auto_off:
-        held.append(f"no natural break, but from {pressing:.0%} the harness's own compaction is near: "
-                    "better now, at a moment locks can see")
+        near = ("a context this large is pressing" if c.by_tokens(1)
+                else "the harness's own compaction is near")
+        held.append(f"no natural break, but from {fires_at(1, pressing)} {near}: better now, at a moment locks can see")
     elif running:
         held.append("work this session sent still runs (" + ", ".join(f"#{n}" for n in running[:3])
                     + "): decide now whether to compact before its ending or after it, before the harness "
@@ -440,7 +475,7 @@ def decide(signals: Signals, at: datetime) -> Decision:
     warm, cold = cost(c.model, c.tokens)
     extra = {"auto_share": c.auto_share, "running": running}
     if not_held and share >= urgent and not c.auto_off:
-        held.append(f"from {urgent:.0%} it is now whatever else holds it back")
+        held.append(f"from {fires_at(2, urgent)} it is now whatever else holds it back")
         not_held = [f"(overridden) {r}" for r in not_held]
         return Decision(True, (*held, *not_held), worth=True, tokens=c.tokens, window=c.window,
                         ttl_s=c.ttl_s, age_s=age, warm_until=warm_until, warm_usd=warm, cold_usd=cold, **extra)

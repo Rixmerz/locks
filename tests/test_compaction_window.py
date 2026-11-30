@@ -81,3 +81,55 @@ def test_running_reads_the_session_s_queued_and_running_work(store: Store):
     store.create_task("two", status="done", source="locks", session_id="s")
     b = store.create_task("three", status="queued", source="queue", session_id="s")
     assert compaction.running(store, "s") == (a["id"], b["id"])
+
+
+M = compaction.WINDOW_1M
+
+
+def _said(decided: compaction.Decision) -> str:
+    return " | ".join(decided.because)
+
+
+def test_a_million_token_window_at_398k_is_worth_and_pressing_by_tokens():
+    """A session reached 398,466 tokens of 1,000,000 (40%) and was never advised to compact."""
+    decided = compaction.decide(ready(breaks=(), tokens=398_466, window=M), NOW)
+    assert decided.worth
+    assert decided.now
+    said = _said(decided)
+    assert "at least 150,000 tokens (rule: tokens), worth compacting" in said
+    assert "from 300,000 tokens (rule: tokens) a context this large is pressing" in said
+    assert "whatever else holds it back" not in said  # urgent waits for 400,000
+
+
+def test_a_million_token_window_is_urgent_from_400k():
+    decided = compaction.decide(ready(breaks=(), tokens=400_000, window=M, last_turn_at=None), NOW)
+    assert decided.now
+    assert "from 400,000 tokens (rule: tokens) it is now whatever else holds it back" in _said(decided)
+
+
+def test_a_million_token_window_at_120k_is_not_worth():
+    decided = compaction.decide(ready(tokens=120_000, window=M), NOW)
+    assert not decided.worth
+    assert not decided.now
+    assert "under the 150,000 tokens (rule: tokens) worth compacting" in _said(decided)
+
+
+def test_a_200k_window_is_unchanged_and_the_share_rule_fires():
+    assert compaction.Context(window=200_000).shares() == (0.5, 0.8, 0.9)
+    decided = compaction.decide(ready(tokens=150_000), NOW)
+    assert decided.now
+    assert "at least 50% (rule: share), worth compacting" in _said(decided)
+    pressing = compaction.decide(ready(breaks=(), tokens=172_000), NOW)
+    assert "from 80% (rule: share) the harness's own compaction is near" in _said(pressing)
+    assert "under the 50% (rule: share)" in _said(compaction.decide(ready(tokens=90_000), NOW))
+
+
+def test_the_token_floors_are_read_from_the_environment(tmp_path):
+    assert compaction.floors(None) == (150_000, 300_000, 400_000)
+    env = {"LOCKS_COMPACT_WORTH_TOKENS": "100000", "LOCKS_COMPACT_PRESSING_TOKENS": "nope",
+           "LOCKS_COMPACT_URGENT_TOKENS": "-5"}
+    assert compaction.floors(env) == (100_000, 300_000, 400_000)
+    path = write(tmp_path, [assistant(120_000, NOW)])
+    found = compaction.read_context(path, model_hint="opus[1m]", env=env)
+    assert found.floors == (100_000, 300_000, 400_000)
+    assert compaction.worth(found)

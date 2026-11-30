@@ -709,7 +709,9 @@ def test_the_largest_context_a_session_showed_is_remembered_and_never_lowered(st
     assert old.window == compaction.WINDOW and compaction.worth(old)
     found = compaction.read_session_context(store, "s1", later)
     assert found.window == compaction.WINDOW_1M and found.peak == 761_750
-    assert not compaction.worth(found) and found.tokens == 178_973
+    assert found.tokens == 178_973
+    assert compaction.worth(found)  # 18% of 1M, but past the 150,000-token floor
+    assert found.by_tokens(0)
     assert store.meta(compaction.PEAK_META + "s1") == "761750"  # a compaction never lowers it
     assert compaction.read_session_context(store, "s1", later).window == compaction.WINDOW_1M
 

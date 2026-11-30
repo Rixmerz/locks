@@ -11,8 +11,6 @@
 - Three tests that hand layout-inspector to a worker (`test_a_worker_gets_the_installed_neighbour_and_reads_its_skill` and the two layout-inspector tests of `tests/test_tracer.py`) failed on CI runners with no `uv` on the PATH, since `capabilities.runnable` left their fake server out; the fake plugin's server now runs the test interpreter by absolute path, so they pass whatever the machine has installed.
 
 
-### Fixed
-
 - A task whose surfaces hold a Prisma schema (`prisma/schema.prisma`) now also gets the folder its generator's `output` names (e.g. `generated/prisma`), when that folder exists in the repository: a repository that type-checks against a committed client failed the attempt for the very change the task asked for (`surfaces.with_generated_client`, applied when the run is prepared and when the dispatcher judges which tasks may run side by side). Nothing is added with no `output`, an `output` outside the repository, or no such folder.
 - A `MISMATCH:` line after the first line of a pass summary is no longer lost: the `mismatch` event is recorded (`at: line`, the line quoted), and the report, stderr, `locks show` and the ending notice say the decision it leaves open (`launch.mismatch_line`, `hooks._open_decision`); the pass stands as the worker answered. A summary that starts with it ends as before.
 - An independent check that answers `fail` with no findings is asked once more, in a session of its own, for structured findings (`verifying._refound`) before a blocker is built from its summary; when the second answer is also empty, the summary fallback stays. Findings with a place and a cause feed the role's lessons; the one built from a summary cannot.

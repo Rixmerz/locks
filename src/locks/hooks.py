@@ -1005,6 +1005,7 @@ def endings(store: Store, session_id: str, *, claim: str | None = None) -> tuple
                          + ", ".join(f"{folder}/" for folder in sorted(data["rebuilt"])) + "): rebuild after merging")
         # Said when it started, to a caller that may be gone by now: a queued step's above all.
         lines += [f"  it ran with a warning: {warning}" for warning in _warned(store, t["id"])]
+        lines += _open_decision(store, t)
         lines += _went_past(store, t)
         lines += _behind(store, t)
         lines += _found_before(store, t)
@@ -1515,6 +1516,18 @@ def _run_touched_specs(store: Store, ended: Mapping) -> bool:
         if finished and specs.touched((finished.get("data") or {}).get("changed") or ()):
             return True
     return False
+
+
+def _open_decision(store: Store, task: Mapping) -> list[str]:
+    """A pass whose summary had a later line that starts with MISMATCH: (`launch.mismatch_line`, a
+    `mismatch` event `at: line`): the pass stands, and the decision it left is the orchestrator's, said
+    on a line of its own so a long summary never hides it."""
+    if task["status"] != "done":
+        return []
+    data = (store.last_event(task["id"], "mismatch") or {}).get("data") or {}
+    if data.get("at") != "line" or not data.get("line"):
+        return []
+    return [f"  ⚠ decision open (the pass stands): {clip(str(data['line']), 300, one_line=True)}"]
 
 
 def _warned(store: Store, task_id: int) -> list[str]:

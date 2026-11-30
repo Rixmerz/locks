@@ -206,6 +206,7 @@ def _late_check(store: Store, task_id: int, *, text: str, kind: str, risk: risk_
             since = _stamp()
             verdict = launcher(check)
             verdict, retried = _roomier(verdict, check, launcher)
+            verdict = _refound(verdict, check, launcher)
             verdict, unread = _reread(verdict, check, launcher, store, task_id, deferred["nth"], since, _stamp())
             wall_s = time.monotonic() - mark
     except BaseException as exc:  # a detached check that stops on a signal still says so
@@ -447,6 +448,26 @@ def reask_lines(missing: Sequence[str], correct: Mapping[str, str]) -> str:
             + "\n".join(f"{cid}: {correct[cid]}" for cid in missing))
 
 
+#: What an independent check that answered `fail` and listed no finding is asked again: a blocker built
+#: from its summary has no place and no cause, so no role lesson can come of it.
+REFIND = ("You answered `fail` but listed no finding. Answer again with each problem you found as a record "
+          "in `findings`: where it is (a file and line), what is wrong, its evidence_class, its cause "
+          "(introduced, worsened or pre-existing) and the proof (the command or the hunk that shows it). "
+          "If on a second look the change is sound, answer `pass`.")
+
+
+def _refound(verdict: launch.WorkerResult, check: launch.LaunchSpec, launcher: Launcher
+             ) -> launch.WorkerResult:
+    """An independent check that failed the change and gave no finding is asked once more, in a session of
+    its own, for the findings (`REFIND`); both costs kept, the later answer standing. When the second also
+    gives none the verdict is as it was and `_judged` builds its blocker from the summary, as before."""
+    if verdict.passed or verdict.verdict != "fail" or verdict.failure is Failure.TURNS_EXHAUSTED \
+            or not _clean_answer(verdict):
+        return verdict
+    again = launcher(dataclasses.replace(check, prompt=check.prompt + "\n\n" + REFIND))
+    return dataclasses.replace(_merged(verdict, again), session_id=verdict.session_id)
+
+
 def _merged(first: launch.WorkerResult, again: launch.WorkerResult) -> launch.WorkerResult:
     """A check asked again for what it left unanswered: its criteria answered either time (the later
     answer wins), every finding of both, both costs; passed as the later answer says."""
@@ -628,6 +649,7 @@ def _independent_check(result: launch.WorkerResult, *, text: str, kind: str, cel
         again = launcher(dataclasses.replace(check, prompt=check.prompt + "\n\n" + reask_lines(missing, correct)))
         # Its reading is the first run's: the session stays the first's, whatever the re-ask did.
         verdict = dataclasses.replace(_merged(verdict, again), session_id=verdict.session_id)
+    verdict = _refound(verdict, check, launcher)
     # A clean answer that read no code decided nothing: it is run once more (`_reread`).
     verdict, unread = _reread(verdict, check, launcher, store, task_id, nth, ran_from, ran_to)
     wall_s = time.monotonic() - mark

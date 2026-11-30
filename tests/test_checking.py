@@ -504,10 +504,12 @@ def test_an_undecided_check_or_a_fail_without_findings(git_repo, store, verifier
     report = run("fix it", git_repo, store, registry={}, launcher=script, classifier=kind("implement"))
     assert report.status == "done"
     assert "independent check inconclusive: no browser" in store.attempts(report.task_id)[0]["evidence"]
-    script = Script(passing(), check("fail", summary="the totals are wrong"), passing(), check("pass"),
-                    write="app.py")
+    # asked once more for findings (spec 2); empty again, the summary builds the blocker the correction gets
+    script = Script(passing(), check("fail", summary="the totals are wrong"),
+                    check("fail", summary="the totals are wrong"), passing(), check("pass"), write="app.py")
     report = run("fix it", git_repo, store, registry={}, launcher=script, classifier=kind("implement"))
-    assert report.status == "done" and "the totals are wrong" in script.specs[2].prompt
+    assert report.status == "done" and "the totals are wrong" in script.specs[3].prompt
+    assert script.specs[2].prompt.endswith(verifying.REFIND)
 
 
 def test_no_check_for_a_change_without_risk_or_a_reading_task(git_repo, store, verifier_on):

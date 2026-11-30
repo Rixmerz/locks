@@ -175,6 +175,20 @@ WRITE_TOOLS: tuple[str, ...] = ("Edit", "Write", "NotebookEdit", "MultiEdit")
 _MISMATCH = re.compile(r"^\s*MISMATCH\s*:", re.IGNORECASE)
 
 
+#: A later line of a summary that opens the same way.
+_MISMATCH_LINE = re.compile(r"^[ \t]*(MISMATCH[ \t]*:.*)$", re.IGNORECASE | re.MULTILINE)
+
+
+def mismatch_line(summary: str) -> str:
+    """The later line that starts with `MISMATCH:` in a summary that does not start with it, "" when none
+    does. A worker that finished its work and wrote the mismatch after its account still reported one:
+    noted and said, the verdict it answered left as it was (`orchestrate._own_check`)."""
+    if mismatch(summary):
+        return ""
+    hit = _MISMATCH_LINE.search(summary or "")
+    return hit.group(1).strip() if hit else ""
+
+
 def mismatch(summary: str) -> bool:
     """Whether a worker's summary starts with `MISMATCH:`: what was asked against what is. The contract says
     to answer `fail` with `spec_bug`; a worker that wrote it and answered `pass` still reported one, and the

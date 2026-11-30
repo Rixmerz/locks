@@ -1438,7 +1438,8 @@ See [`src/locks/skills/README.md`](src/locks/skills/README.md) and
   44 px`) and the check has something to verify. `locks config verifier off`.
 - **Surfaces.** `locks run --surface 'src/api/**' "…"` bounds where a task
   writes; a change outside is undone and fails the attempt. Tasks with
-  disjoint surfaces run side by side in one repository.
+  disjoint surfaces run side by side in one repository. A Prisma schema in the
+  surfaces brings the generated client's folder (the generator's `output`).
 - **Dual review.** `locks workflow run dual-review` runs two blind reviews on
   different models. They do not vote, so there is no tie: their findings are
   added together. A finding only one saw and could only read from the code goes

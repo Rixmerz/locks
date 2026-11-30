@@ -14,9 +14,10 @@ judgment decides.
 """
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 _GLOB = re.compile(r"[*?\[]")
 MAX_SURFACES = 20
@@ -119,6 +120,35 @@ def failing_outside(surfaces: Sequence[str], failing: Iterable[str]) -> list[str
             return []
         files.append(path)
     return list(dict.fromkeys(files)) if surfaces else []
+
+
+_GENERATOR = re.compile(r"\bgenerator\s+\w+\s*\{([^}]*)\}")
+_OUTPUT = re.compile(r'^\s*output\s*=\s*"([^"]+)"', re.MULTILINE)
+
+
+def with_generated_client(surfaces: Sequence[str], repo_dir: Path) -> tuple[str, ...]:
+    """The surfaces plus the folder of Prisma's generated client when they hold the schema's folder
+    (`prisma/schema.prisma`) and the schema's generator names an `output` that exists in the repository:
+    a repository that type-checks against a committed client needs it written with its schema, and a
+    worker held out of it fails its attempt for the change the task asked for. Nothing is added with no
+    `output`, an `output` outside the repository or one not there. Only the repository's root `prisma/`
+    (ponytail: the default place; a schema elsewhere is named in the surfaces by the person)."""
+    if not surfaces or not allows(surfaces, "prisma/schema.prisma"):
+        return tuple(surfaces)
+    try:
+        text = (repo_dir / "prisma" / "schema.prisma").read_text(encoding="utf-8")
+        root = repo_dir.resolve()
+        for block in _GENERATOR.findall(text):
+            hit = _OUTPUT.search(block)
+            if hit is None:
+                continue
+            where = Path(os.path.normpath(root / "prisma" / hit.group(1)))
+            rel = where.relative_to(root).as_posix()
+            if where.is_dir() and rel != "." and f"{rel}/**" not in surfaces:
+                return (*surfaces, f"{rel}/**")
+    except (OSError, ValueError):  # no readable schema, or an output outside the repository: nothing is added
+        pass
+    return tuple(surfaces)
 
 
 def _prefix(surface: str) -> str:

@@ -7,6 +7,8 @@
 ### Fixed
 
 - A command run after a directory change (`cd backend && pytest`, `cd a; npm test`) is recorded as that command, not as `bash:cd`, so the check it runs is mined as a habit. `cd x || exit 1` and a lone `cd` stay `bash:cd`.
+- A habit hook kept working only until its plugin version was removed: `install` writes the launcher's path, which names the version folder, so after an update and a cleanup every edit ran a locks that was gone. SessionStart now points the checkout's habit hooks at the locks running (`habits.repoint`), and two hooks of one habit become one. Installing a habit whose id already has a hook replaces that hook instead of adding a second.
+- `.claude/settings.local.json` is no longer tracked: it held one machine's habit hook, a path no other checkout has.
 
 ## [1.2.1] - 2026-11-30
 

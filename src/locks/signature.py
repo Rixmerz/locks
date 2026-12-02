@@ -33,6 +33,10 @@ _WRAPPERS = frozenset({"sudo", "time", "env", "nice", "exec", "command", "nohup"
 _TIMED_WRAPPERS = frozenset({"timeout", "gtimeout"})
 #: hook-n-hooks' runner, which runs the command after its `--` and compacts its output.
 _HK = frozenset({"hk", "hk.exe"})
+#: A directory change before the command it runs there (`cd X && pytest`), joined so the second
+#: runs only after it (`&&`) or always (`;`); `||` runs the command only when `cd` failed.
+_CHDIR = frozenset({"cd", "pushd"})
+_CHDIR_THEN = frozenset({"&&", ";"})
 _DURATION = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
 _FILE_TOOLS = {"Read": "read", "Edit": "edit", "Write": "write", "MultiEdit": "edit", "NotebookEdit": "edit"}
 
@@ -67,6 +71,15 @@ def _bash_signature(command: str) -> str:
         if (i + 1 < len(tokens) and Path(tokens[i]).name in _HK and tokens[i + 1] == "run"
                 and "--" in tokens[i + 2:]):
             i = tokens.index("--", i + 2) + 1
+            continue
+        # `cd X && pytest` runs pytest: read as `cd`, the check after it was never mined as a habit.
+        if (i + 2 < len(tokens) and tokens[i] in _CHDIR and tokens[i + 2] in _CHDIR_THEN
+                and i + 3 < len(tokens)):
+            i += 3
+            continue
+        # `shlex` keeps a `;` glued to the directory (`cd a; pytest`).
+        if i + 2 < len(tokens) and tokens[i] in _CHDIR and tokens[i + 1].endswith(";"):
+            i += 2
             continue
         break
     if i >= len(tokens) or _TOKEN.search(tokens[i]) or "://" in tokens[i]:

@@ -621,6 +621,15 @@ def test_hook_n_hooks_runner_is_read_as_the_program_it_runs():
     assert signature._bash_signature("timeout 5") == "bash:unknown"
 
 
+def test_a_directory_change_before_a_command_is_read_as_the_command():
+    """`cd X && pytest` read as `bash:cd`, so the check after it was never mined."""
+    assert signature._bash_signature("cd backend && pytest -q") == "bash:pytest"
+    assert signature._bash_signature("cd a; cd b && npm test") == "bash:npm-test"
+    assert signature._bash_signature("cd /x && hk run -- ruff check .") == "bash:ruff-check"
+    assert signature._bash_signature("cd x || exit 1") == "bash:cd"
+    assert signature._bash_signature("cd backend") == "bash:cd"
+
+
 def test_a_release_that_only_bumps_the_version_sends_no_habit_back_to_review(tmp_path: Path):
     def write(version: str, width: int) -> str:
         (tmp_path / "pyproject.toml").write_text(

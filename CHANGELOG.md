@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A command run after a directory change (`cd backend && pytest`, `cd a; npm test`) is recorded as that command, not as `bash:cd`, so the check it runs is mined as a habit. `cd x || exit 1` and a lone `cd` stay `bash:cd`.
+
 ## [1.2.1] - 2026-11-30
 
 ### Fixed

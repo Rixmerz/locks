@@ -3901,6 +3901,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("extensions", help="tools other than locks' own brought into its flow: list, show, add, rm")
     ext_sub = p.add_subparsers(dest="ext_command")
+    ext_sub.add_parser("list", help="the installed extensions, the shipped ones and the adapters (the default)")
     q = ext_sub.add_parser("add", help="check an extension file and install it in the locks home")
     q.add_argument("file")
     for name in ("show", "rm"):

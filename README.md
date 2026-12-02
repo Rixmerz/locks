@@ -1198,7 +1198,7 @@ registry entry, each with its own skill to read first:
 
 | Plugin | When | What the worker does with it |
 |---|---|---|
-| [layout-inspector](https://github.com/Rixmerz/layout-inspector-mcp) | `ui`; any work, review or verifier whose files are rendered UI; after a failed `implement` or `feature` | measures the rendered page instead of judging it by eye, and measures again after the fix |
+| [layout-inspector](https://github.com/Rixmerz/layout-inspector) | `ui`; any work, review or verifier whose files are rendered UI; after a failed `implement` or `feature` | measures the rendered page instead of judging it by eye, and measures again after the fix |
 | [rastro](https://github.com/Rixmerz/rastro) | when the request asks to browse a page, a site or a running app, or the task has a `--service` | browses headless with a minimal view, cheap in tokens, and a trace of every effect; it does not judge layout |
 
 ```bash

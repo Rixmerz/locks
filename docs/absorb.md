@@ -76,7 +76,7 @@ installer with a kill switch, and a classifier backed by a local Laya model.
 | Record every tool call as a *signature* (`bash:pnpm-test` + an argument hash), never arguments, contents or prompts | **keep, always on** | `PreToolUse`/`PostToolUse` append to a per-machine log; workers record too |
 | Mine repeated sequences; gates are boolean, the score only ranks | **keep** | `locks habits` |
 | Per kind of task, the sequences that precede a pass | **new, from the same data** | a "known good sequence" line in the worker's brief: fewer turns |
-| Turn a sequence into a hook — only with a person's approval, behind a kill switch, demoted after three failures | **keep the rule exactly** | `locks habits propose`; installing is always a human command |
+| Turn a sequence into a hook — only with a person's approval, behind a kill switch, demoted after three failures | **keep the rule exactly** | `locks habits list` proposes them; installing is always a human command (`locks habits install`) |
 | The classifier on Laya | **drop** | rules + Haiku already route; Laya needs a 1–3 GB Python install, never fired in tasky's chain, and its own README says it is weak on bare commands |
 
 Recording is on everywhere because it records nothing sensitive; a

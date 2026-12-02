@@ -119,6 +119,8 @@ def test_add_checks_first_never_replaces_and_rm_removes(tmp_path: Path, capsys):
     assert cli.main(["extensions"]) == 0
     listed = capsys.readouterr().out
     assert "graph: tools, brief, criteria; when implement, touches src/**, needs graph.json — a code graph" in listed
+    # `list` is the spelling the docs and the integrate skill use
+    assert cli.main(["extensions", "list"]) == 0 and capsys.readouterr().out == listed
     assert cli.main(["extensions", "show", "graph"]) == 0 and '"name": "graph"' in capsys.readouterr().out
     assert cli.main(["extensions", "show", "nope"]) == 2
     (extensions.home_dir(home()) / "broken.json").write_text("{")

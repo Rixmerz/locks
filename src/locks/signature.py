@@ -31,6 +31,8 @@ _WRAPPERS = frozenset({"sudo", "time", "env", "nice", "exec", "command", "nohup"
 #: Wrappers that take a duration and flags before the program they run: `timeout 60 pytest` is pytest.
 #: Read as the program, the wrapper was mined as a habit of its own (`edit:.py → bash:timeout`).
 _TIMED_WRAPPERS = frozenset({"timeout", "gtimeout"})
+#: hook-n-hooks' runner, which runs the command after its `--` and compacts its output.
+_HK = frozenset({"hk", "hk.exe"})
 _DURATION = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
 _FILE_TOOLS = {"Read": "read", "Edit": "edit", "Write": "write", "MultiEdit": "edit", "NotebookEdit": "edit"}
 
@@ -52,12 +54,21 @@ _SEPARATORS = frozenset({"&&", "||", ";", "|"})
 def _bash_signature(command: str) -> str:
     tokens = _tokens(command)
     i = 0
-    while i < len(tokens) and (_ENV_ASSIGN.match(tokens[i]) or tokens[i] in _WRAPPERS
-                               or tokens[i] in _TIMED_WRAPPERS):
-        timed = tokens[i] in _TIMED_WRAPPERS
-        i += 1
-        while timed and i < len(tokens) and (tokens[i].startswith("-") or _DURATION.match(tokens[i])):
+    while True:
+        while i < len(tokens) and (_ENV_ASSIGN.match(tokens[i]) or tokens[i] in _WRAPPERS
+                                   or tokens[i] in _TIMED_WRAPPERS):
+            timed = tokens[i] in _TIMED_WRAPPERS
             i += 1
+            while timed and i < len(tokens) and (tokens[i].startswith("-") or _DURATION.match(tokens[i])):
+                i += 1
+        # hook-n-hooks rewrites a known command to `<path>/hk run [flags] -- <command>`, and
+        # PostToolUse sees the rewritten one: read it as the command it runs, or every check run
+        # under that plugin was `bash:hk`.
+        if (i + 1 < len(tokens) and Path(tokens[i]).name in _HK and tokens[i + 1] == "run"
+                and "--" in tokens[i + 2:]):
+            i = tokens.index("--", i + 2) + 1
+            continue
+        break
     if i >= len(tokens) or _TOKEN.search(tokens[i]) or "://" in tokens[i]:
         return "bash:unknown"
     program, rest = Path(tokens[i]).name, tokens[i + 1:]

@@ -608,6 +608,14 @@ def test_an_install_bare_in_one_text_is_read_from_the_text_that_quotes_it() -> N
 def test_a_timeout_wrapper_is_read_as_the_program_it_runs():
     """`timeout 60 pytest` was mined as a habit of `bash:timeout`, which no hook could ever run."""
     assert signature._bash_signature("timeout 580 python -m pytest -q") == "bash:pytest"
+
+
+def test_hook_n_hooks_runner_is_read_as_the_program_it_runs():
+    """hook-n-hooks rewrites a check to `hk run … -- <cmd>`, and PostToolUse sees that: it read as `bash:hk`."""
+    hk = "'/data/hk/bin/1.2.1/hk' run --filter pytest --session s1 -- .venv/bin/python -m pytest -q"
+    assert signature._bash_signature(hk) == "bash:pytest"
+    assert signature._bash_signature("hk run --piped -- ruff check .") == "bash:ruff-check"
+    assert signature._bash_signature("hk stats") == "bash:hk"
     assert signature._bash_signature("timeout -k 5 60s ruff check .") == "bash:ruff-check"
     assert signature._bash_signature("nohup npm test") == "bash:npm-test"
     assert signature._bash_signature("timeout 5") == "bash:unknown"

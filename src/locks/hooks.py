@@ -272,6 +272,16 @@ def _older_installs(root: Path, env: Mapping[str, str]) -> str | None:
     return "locks: " + " ".join(lines) + removal
 
 
+def _repoint_habits(top: Path, root: Path) -> None:
+    """This checkout's habit hooks run the locks now installed, not one an update removed (`habits.repoint`)."""
+    try:
+        from locks import habits
+
+        habits.repoint(top / ".claude" / "settings.local.json", habits.launcher())
+    except Exception:  # the session starts either way
+        note_error(root, "habit repoint")
+
+
 def _keep_old_command(root: Path) -> None:
     """The shim the old name's link command wrote runs the newest Locks from now on (`link.write_old`)."""
     try:
@@ -720,6 +730,7 @@ def session_start(
     if top is not None:
         _landed(store, top, root)
         flow.prune(store, [top])
+        _repoint_habits(top, root)
     _revive(store, root, {**os.environ, **env}, session_id)
     key = repo.key(cwd) if cwd else None
     shed_line = _shed_when_low(store, root)

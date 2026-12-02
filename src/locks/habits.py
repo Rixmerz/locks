@@ -828,9 +828,56 @@ def install(store: Store, candidate: Candidate, *, command: str, repo_dir: Path)
                                settings_path=str(settings), candidate=candidate.id)
     entry = {"matcher": "Edit|Write|MultiEdit",
              "hooks": [{"type": "command", "command": f'"{launcher()}" habit-run {habit_id}', "timeout": 120}]}
-    data.setdefault("hooks", {}).setdefault("PostToolUse", []).append(entry)
+    # A hook of the same id left by another locks (an older plugin, another machine's checkout)
+    # is this one now: kept, the edit would run two hooks, one of them a path that may not exist.
+    marker = f"habit-run {habit_id}"
+    hooks = [h for h in data.setdefault("hooks", {}).get("PostToolUse", [])
+             if not any(str(x.get("command", "")).endswith(marker) for x in h.get("hooks", []))]
+    data["hooks"]["PostToolUse"] = [*hooks, entry]
     _write_settings(settings, data)
     return habit_id, True
+
+
+#: A habit's hook command, as `install` writes it: the launcher's path, quoted, then the habit.
+_HABIT_HOOK = re.compile(r'^"(?P<launcher>[^"]+)" habit-run (?P<id>\d+)$')
+
+
+def repoint(settings: Path, to: Path) -> bool:
+    """Point the habit hooks of one settings file at `to`, the locks now running.
+
+    `install` writes the launcher's absolute path, which names the plugin's version folder: after
+    an update, and once old versions are removed, every habit hook ran a locks that is gone (exit
+    127 on each edit). Two hooks of one habit become one. True when the file changed."""
+    try:
+        data = _read_settings(settings)
+    except HabitError:
+        return False
+    hooks = data.get("hooks", {}).get("PostToolUse") if isinstance(data.get("hooks"), dict) else None
+    if not isinstance(hooks, list):
+        return False
+    seen: set[str] = set()
+    kept: list[Any] = []
+    changed = False
+    for group in hooks:
+        inner = group.get("hooks") if isinstance(group, dict) else None
+        found = [m for x in inner if isinstance(x, dict)
+                 and (m := _HABIT_HOOK.match(str(x.get("command", ""))))] if isinstance(inner, list) else []
+        if len(found) != 1 or len(inner) != 1:
+            kept.append(group)
+            continue
+        habit_id = found[0]["id"]
+        if habit_id in seen:
+            changed = True
+            continue
+        seen.add(habit_id)
+        if found[0]["launcher"] != str(to):
+            inner[0]["command"] = f'"{to}" habit-run {habit_id}'
+            changed = True
+        kept.append(group)
+    if changed:
+        data["hooks"]["PostToolUse"] = kept
+        _write_settings(settings, data)
+    return changed
 
 
 def uninstall(store: Store, habit_id: int) -> bool:

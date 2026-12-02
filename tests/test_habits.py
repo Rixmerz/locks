@@ -681,3 +681,24 @@ def test_the_listing_says_what_is_installed_and_offers_it_no_more(store: Store, 
 def test_a_wrapper_kept_as_the_program_is_no_habit(store: Store):
     _events(store, 3, ["edit:.py", "bash:timeout"])
     assert habits.candidates(store.tool_events()) == []
+
+
+def test_habit_hooks_follow_the_locks_now_installed(store: Store, tmp_path):
+    settings = tmp_path / "repo" / ".claude" / "settings.local.json"
+    settings.parent.mkdir(parents=True)
+    old = {"matcher": "Edit|Write|MultiEdit",
+           "hooks": [{"type": "command", "command": '"/gone/1.0.0/bin/locks" habit-run 1', "timeout": 120}]}
+    other = {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo mine"}]}
+    settings.write_text(json.dumps({"hooks": {"PostToolUse": [old, other, json.loads(json.dumps(old))]}}))
+    assert habits.repoint(settings, Path("/now/bin/locks"))
+    hooks = json.loads(settings.read_text())["hooks"]["PostToolUse"]
+    # one hook per habit, at the new path; the person's own hook stays as it was
+    assert [h["hooks"][0]["command"] for h in hooks] == ['"/now/bin/locks" habit-run 1', "echo mine"]
+    assert not habits.repoint(settings, Path("/now/bin/locks"))  # nothing left to change
+    # installing the same id again replaces the stale hook instead of adding a second one
+    settings.write_text(json.dumps({"hooks": {"PostToolUse": [old]}}))
+    cand = habits.Candidate(("edit:.py", "bash:ruff-check"), 3, 3, 1.0, 1, 9.0)
+    hid, _ = habits.install(store, cand, command="true", repo_dir=tmp_path / "repo")
+    assert hid == 1
+    commands = [h["hooks"][0]["command"] for h in json.loads(settings.read_text())["hooks"]["PostToolUse"]]
+    assert commands == [f'"{habits.launcher()}" habit-run 1']

@@ -43,7 +43,8 @@ def test_a_note_anchored_to_a_named_file_reaches_the_brief_and_a_loose_word_matc
 # --- the code index asked for the worker ---------------------------------------------------------
 
 
-def test_the_index_says_what_named_files_reach_before_the_worker_starts(git_repo, tmp_path, store: Store):
+def test_the_index_says_what_named_files_reach_before_the_worker_starts(git_repo, tmp_path, store: Store, monkeypatch):
+    monkeypatch.setenv("LOCKS_DOSSIER", "on")
     from .livespec_fixture import build
     from .test_livespec_adapter import adapter
 

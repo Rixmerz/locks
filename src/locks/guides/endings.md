@@ -57,6 +57,11 @@ branch is not their checkout: nothing is there until it is merged.
   work that passed its own check: read them (`locks show <id>`), then resume
   it for one more round with `--unattended`, or dismiss it with why
   (`locks dismiss <id> --why '<why>'`) when the blockers are wrong.
+- `blocked` by `review` from a late check (its reason says "run after it ended") — locks
+  already queued a fix for it (`#M` in the reason) and the session that sent the work hears
+  its ending: do not resume this one. When #M passes, its branch holds this task's work too:
+  merge that on the person's word. If the reason says the late check found problems again after
+  the automatic fix, it waits on the person: ask them whether to resume or dismiss.
 - `blocked` by `decision` (exit 4) — the work is done: it changed files, its
   check passed, and it is kept on its branch; the worker names one point that
   needs a design decision, quoted in the reason. It did not fail. Tell the

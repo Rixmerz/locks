@@ -633,7 +633,7 @@ locks resume 12 --allow "Bash(node:*)" --keep                  # …and every ta
 locks resume 12 --surface src/sync/clock.ts                    # …one its surfaces kept from the cause, with more
 locks show 12                                                  # attempts, moves, each run, failed check output, messages
 locks tasks --all --workers                                    # only work a worker ran, by project
-locks verdict 12 --wait                                        # a done task's late independent check: one line + JSON; exit 0 passed, 1 failed, 6 still running, 7 none
+locks verdict 12 --wait                                        # a done task's late independent check: one line + JSON; exit 0 passed, 1 failed (a fix is queued on its own), 6 still running, 7 none
 locks memory search "redirect query string"                    # dead ends, every repo
 locks memory record --problem "redirect drops query" --fix "use url_for(_external)" --outcome failed --why "..."
 ```

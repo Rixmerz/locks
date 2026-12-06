@@ -76,6 +76,7 @@ _CORE: tuple[Feature, ...] = (
     _e("independent-check", "checks", "the independent verifier read a change", "verified"),
     _e("verifier-sampling", "checks", "a pass let through unchecked by skip-lot sampling", "verifier_sampled"),
     _e("late-check", "checks", "the verifier reads the kept branch after the ending", "verifier_deferred"),
+    _e("late-fix", "checks", "a worker queued on its own to fix what a late check found", "late_fix"),
     _e("verifier-dropped", "checks", "a verifier's verdict dropped because the check failed beside it",
        "verifier_dropped"),
     _e("verifier-wrote", "checks", "what a read-only verifier wrote was put back", "verifier_wrote"),

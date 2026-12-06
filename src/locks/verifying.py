@@ -249,9 +249,28 @@ def _late_check(store: Store, task_id: int, *, text: str, kind: str, risk: risk_
     if not blockers or task.get("status") != "done":
         return
     say(f"locks: #{task_id} its late independent check found {len(blockers)} problem(s): it is open again")
+    _reopen(store, task, blockers, deferred["nth"], say)
+
+
+def _reopen(store: Store, task: Mapping[str, Any], blockers: Sequence[Mapping[str, Any]], nth: int,
+            say: Callable[[str], None]) -> None:
+    """The task a late check reopened as `review`: a worker is put on its findings at once (one automatic fix per
+    task, `dispatch.late_fix`), the stop that names it is recorded, then the dispatcher starts. The stop is
+    recorded first, so the session is handed the check's findings and the fix's number together; a second failure
+    (the task had its fix already) stops for the person."""
+    from locks import dispatch
+
+    task_id, text = int(task["id"]), findings_mod.text(blockers)
+    again = dispatch.fixed_before(store, task)
+    fix = dispatch.late_fix(store, task, text, os.environ)
+    reason = f"its independent check, run after it ended, found {len(blockers)} problem(s) in the change"
     stops.record(store, task_id, stops.Stop(
-        "review", f"its independent check, run after it ended, found {len(blockers)} problem(s) in the change",
-        attempt=deferred["nth"], account=clip(findings_mod.text(blockers), 2000)))
+        "review", reason + (f"; locks queued #{fix} to fix them" if fix else ""), attempt=nth,
+        account=clip(text, 2000), extra={"late": True, **({"fix": fix} if fix else {}),
+                                         **({"late_again": True} if again else {})}))
+    if fix:
+        say(f"locks: #{task_id} a worker fixes them as #{fix}")
+        dispatch.kick(task.get("cwd"), task.get("repo"), os.environ)
 
 
 def _impact(plan: Plan, changed: Sequence[str], repo_dir: Path, *, workdir: Path | None = None,

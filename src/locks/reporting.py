@@ -396,8 +396,8 @@ class Report:
             if self.late_check:
                 lines.append("its independent check is still running, after this ending: "
                              f"`{late_mod.command(self.task_id)}` returns its verdict (exit 0 passed, 1 failed, "
-                             "6 still running); a problem it shows reopens the task and reaches this session as a "
-                             "new ending")
+                             "6 still running); a problem it shows reopens the task, queues a fix "
+                             "worker for it on its own and reaches this session as a new ending")
         elif self.branch:
             then = ("decide the open point, then merge it" if self.stop is not None and self.stop.cause == "decision"
                     else f"or `locks resume {self.task_id}` once the block is cleared")
@@ -494,7 +494,8 @@ def verdict_card(store: Store, task_id: int, report: Report, options: Options, v
     elif store.last_event(task_id, "verifier_deferred") is not None:
         # The late check (`late_verifier`): it runs after this ending, on the kept branch.
         independent = {"ran": False, "late": True,
-                       "why": "it runs after this ending; a blocker it shows reopens the task as review"}
+                       "why": "it runs after this ending; a blocker it shows reopens the task as review "
+                              "and queues its fix"}
     elif options.reviewed_next:
         independent = {"ran": False, "why": "a blind review step of this workflow reads the change next"}
     elif not verifying:

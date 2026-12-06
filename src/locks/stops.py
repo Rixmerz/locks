@@ -308,6 +308,8 @@ def next_step(task_id: int, stop: Stop, *, resumable: bool = True) -> str | None
         return str(stop.extra.get("answer") or "") or None
     if not resumable or stop.cause in ("spec", "ladder", "missing_dir", "converged", "decision", "landed"):
         return None
+    if stop.cause == "review" and stop.extra.get("fix"):
+        return None  # locks queued the fix itself (`dispatch.late_fix`): a resume would start a second worker
     if stop.cause == "superseded" and stop.extra.get("retry"):
         return None  # its step was queued again: the retry is the one that goes on
     if (stop.cause in ("dismissed", "superseded") and stop.extra.get("was") == "replan"
@@ -336,7 +338,8 @@ def for_person(stop: Stop | None, *, tried: int = 0, limit: int | None = None) -
     nobody approved is refused (`limit`, `cli.UNATTENDED_ATTEMPTS`)."""
     if stop is None:
         return True
-    return stop.cause in PERSON_ONLY or (limit is not None and tried >= limit)
+    # A late check that failed again after its one automatic fix: only the person decides now.
+    return stop.cause in PERSON_ONLY or bool(stop.extra.get("late_again")) or (limit is not None and tried >= limit)
 
 
 def waits_on(store: Any, task: dict[str, Any]) -> str:
@@ -366,6 +369,13 @@ def what_to_do(stop: Stop) -> str:
         return (f"the work outgrew {MAX_TURNS_CEILING} turns, the most a worker gets, so more turns would not help: "
                 "split what is left into smaller tasks (`locks split`); a resume goes on from its kept work with "
                 "the same room")
+    if stop.cause == "review" and stop.extra.get("fix"):
+        return (f"locks started #{stop.extra['fix']} on its own to fix what the late check found (a worker is on "
+                f"it; do not resume this one): you hear of #{stop.extra['fix']}'s ending, and once it passes its "
+                "branch holds this task's work too: merge that one on the person's word")
+    if stop.cause == "review" and stop.extra.get("late_again"):
+        return ("its late independent check found problems again after locks' one automatic fix, so locks starts "
+                "no more: read them (`locks show`) and ask the person whether to resume it or dismiss it")
     if stop.cause == "turns" and stop.extra.get("capped"):
         return ("the turns it was allowed (a cap set on this run) ran out below what this kind of work starts "
                 "with, so the cap stopped it and the task is not shown to be too big: resume it with more turns "
@@ -537,6 +547,25 @@ def supersede(store: Any, task: dict[str, Any]) -> list[int]:
     return gone
 
 
+def landed_how(top: Path, branch: str) -> str | None:
+    """How a kept branch's work is already on the checkout's HEAD (`isolate.prunable`'s reasons: merged,
+    squash-merged), or None. "merged" says another branch holds its commits: only HEAD's history is the checkout's."""
+    from locks import isolate
+
+    why = isolate.prunable(top, branch)
+    return why if why == "squash-merged" or (why == "merged" and isolate.landed(top, branch)) else None
+
+
+def unheard_late(store: Any, task: dict[str, Any]) -> bool:
+    """Whether a task's latest ending is a late check's findings (`dispatch.late_fix`) that no session has
+    been handed yet: the `landed` sweep marks what it takes off the board as heard."""
+    stop, final = of(store, task), store.final_event(task["id"])
+    if stop is None or final is None or not stop.extra.get("late"):
+        return False
+    heard = store.last_event(task["id"], "reported")
+    return heard is None or int(heard["id"]) < int(final["id"])
+
+
 def landed(store: Any, top: Path) -> list[int]:
     """Tasks of this checkout that stopped short of a pass, whose kept branch's work is
     already on its HEAD (merged into it, or squash-merged: `isolate.prunable`'s reasons,
@@ -558,9 +587,10 @@ def landed(store: Any, top: Path) -> list[int]:
         if top_of is None or str(top_of.resolve()) != here:
             continue
         branch = isolate.branch_for(task_id)
-        why = isolate.prunable(top, branch)
-        # "merged" says another branch holds its commits: only HEAD's history is the checkout's.
-        if not (why == "squash-merged" or (why == "merged" and isolate.landed(top, branch))):
+        if unheard_late(store, task):
+            continue  # its late check's findings still wait to be heard: the sweep would take them off unheard
+        why = landed_how(top, branch)
+        if why is None:
             continue
         into = isolate.current_branch(top) or "HEAD"
         before = of(store, task)

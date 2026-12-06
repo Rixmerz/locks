@@ -565,7 +565,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
         # part of a workflow step it runs (without it, its step reads as this task alone and
         # the integrate after it drops every other part's branch).
         prior = json.loads(task["options"] or "{}")
-        kept = (options.stored() | {k: prior[k] for k in ("investigation", "part") if k in prior}
+        kept = (options.stored() | {k: prior[k] for k in ("investigation", "part", "late_fix_of") if k in prior}
                 | ({"allow_approval": True} if inherited else {}))
         store.update_task(args.id, options=json.dumps(kept), dispatched=0, cancel_requested=0)
         # It runs again: a lane paused on its stopping no longer waits on anyone, and

@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- A late independent check that fails now puts a worker on its findings without anyone noticing: locks queues one fix task for the reopened task, in the sending session's name, on the task's branch or, when that branch already landed, from the checkout's current one (`dispatch.late_fix`, a `late_fix` event). The session still hears the failed check, naming the fix, and the fix's own ending later; the stop offers no resume, since one would start a second worker. At most one automatic fix per task: a fix whose own late check fails, or a task that had its fix, stops for the person. No check runs less often; with `autowork` off the stop is as before.
+- The sweep for landed work no longer takes a task off the board while its late check's findings are still unheard.
+
 ## [1.2.2] - 2026-12-02
 
 ### Fixed

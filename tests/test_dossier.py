@@ -102,6 +102,7 @@ def test_the_none_arm_leaves_the_dossier_out_of_the_workers_brief_and_locks_stil
     from .livespec_fixture import build
 
     build(git_repo)
+    monkeypatch.setenv("LOCKS_DOSSIER", "on")
     monkeypatch.setenv("LOCKS_DOSSIER_TRIAL", "on")
     _fill(store, dossier_passes=3, none_passes=9)
     # `_fill` seeds repo "r"; the run's repository key is its own, so make its arms the lost trial there too.
@@ -119,6 +120,7 @@ def test_the_dossier_arm_briefs_the_dossier_and_keeps_its_size(git_repo, tmp_pat
     from .livespec_fixture import build
 
     build(git_repo)
+    monkeypatch.setenv("LOCKS_DOSSIER", "on")
     monkeypatch.setenv("LOCKS_DOSSIER_TRIAL", "on")
     monkeypatch.setattr(dossier, "arm", lambda *a, **k: ("dossier", "the dossier won its trial here"))
     assert MARKER in _prompt(git_repo, tmp_path, store)
@@ -131,8 +133,33 @@ def test_the_trial_off_briefs_the_dossier_and_draws_no_arm(git_repo, tmp_path, s
     from .livespec_fixture import build
 
     build(git_repo)
+    monkeypatch.setenv("LOCKS_DOSSIER", "on")
     monkeypatch.setenv("LOCKS_DOSSIER_TRIAL", "off")
     assert MARKER in _prompt(git_repo, tmp_path, store)
     report = _indexed_run(git_repo, tmp_path, store, "parse_amount rounds wrong", ["Read"], 1000)
     briefed = store.events_of(report.task_id, "briefed")[0]["data"]
     assert "dossier_arm" not in briefed and briefed["livespec_chars"] > 0
+
+
+def test_by_default_no_brief_carries_the_dossier_and_locks_still_reads_the_index(
+        git_repo, tmp_path, store, monkeypatch):
+    from .livespec_fixture import build
+
+    build(git_repo)
+    monkeypatch.setenv("LOCKS_DOSSIER_TRIAL", "off")  # even with no trial, the closed default withholds it
+    monkeypatch.delenv("LOCKS_DOSSIER", raising=False)  # the setting's own default, not the suite's "off"
+    assert MARKER not in _prompt(git_repo, tmp_path, store)
+    report = _indexed_run(git_repo, tmp_path, store, "parse_amount rounds wrong", ["Read"], 1000)
+    briefed = store.events_of(report.task_id, "briefed")[-1]["data"]
+    assert "livespec_chars" not in briefed and "dossier_arm" not in briefed
+    planned = store.events_of(report.task_id, "planned")[-1]["data"]
+    assert any("`dossier` is off" in r for r in planned["reasons"])  # locks read it, the brief has none
+
+
+def test_the_dossier_setting_turns_the_brief_back_on(git_repo, tmp_path, store, monkeypatch):
+    from .livespec_fixture import build
+
+    build(git_repo)
+    monkeypatch.setenv("LOCKS_DOSSIER_TRIAL", "off")
+    monkeypatch.setenv("LOCKS_DOSSIER", "on")
+    assert MARKER in _prompt(git_repo, tmp_path, store)

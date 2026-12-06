@@ -151,6 +151,10 @@ DEFAULTS: dict[str, Any] = {
     # the dossier or none in turns, and it stays only where its arm passed first tries no less often and
     # no slower (`locks.dossier`). Off: the dossier is always briefed.
     "dossier_trial": True,
+    # The trial above closed as "off" (1.2.3): with it, reading kinds passed 8/13 first tries against
+    # 11/12 without, and writing passes took a median 719 s against 389 s. So no brief carries the
+    # dossier unless this is on; on, `dossier_trial` decides per repository again.
+    "dossier": False,
     # A task a session sent is told which files that session already read, still unchanged, in its
     # repository: tried per repository and nature of work against its absence (`locks.read_handoff`)
     # and kept only where it won. Off: no brief names them.

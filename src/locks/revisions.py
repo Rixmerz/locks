@@ -12,9 +12,14 @@ No answer, or one that breaks the form, proposes nothing.
 
 A proposal is a candidate. The role's tasks in the repository alternate between it and the
 current lessons (none, or the ones adopted before) until each arm has `ROLE_TRIAL` first
-tries; then it is adopted only when its first tries passed no worse than `ROLE_MARGIN`
-below the current arm's and better on one measure at least (pass-first, attempts to pass,
-or verifier blockers per task), else it is dropped. An adopted revision is the role's
+tries; then it is adopted only when its first tries passed at least as often as the current
+arm's and it was better on one measure besides (pass-first, attempts to pass, or verifier
+blockers per task), else it is dropped: a quota met is no reason to keep a worse arm.
+A role is the person's, not a repository's, so a trial whose own arms are short is judged
+on every repository's tasks of the role since it opened (`pool`), once the lessons reached
+a worker here (`POOL_OWN_MIN` in each arm); the per-repository counts are kept beside the
+verdict. A trial that reached no verdict in `TRIAL_DAYS` closes as `no_verdict`, said, and
+never stays open. An adopted revision is the role's
 lessons here from then on, and the next candidate is tried against it. Once
 `REVERT_AFTER` first tries ran under it, it is judged once against the current arm of its
 trial: worse pass-first by more than `REVERT_MARGIN` reverts it, as a record of its own,
@@ -44,8 +49,6 @@ Ask = Callable[..., tuple[dict | None, float, str]]
 
 #: First tries of each arm a candidate's trial runs before it is judged.
 ROLE_TRIAL = 10
-#: A candidate is adopted only when its first tries pass no worse than this below the current arm's.
-ROLE_MARGIN = 0.1
 #: A measure counts as better only by more than this many tasks' worth over the smaller arm (first
 #: tries passed, attempts, blockers, each as a total): 82% against 80% over ten first tries is one
 #: task's noise, and a revision adopted on it was reverted the day after.
@@ -54,11 +57,14 @@ ADOPT_BY_TASKS = 1
 #: be than its trial's current arm before it is reverted.
 REVERT_AFTER = 10
 REVERT_MARGIN = 0.2
-#: A candidate whose trial has not filled its arms in this long is dropped for too few tasks here:
-#: a role that rarely works in a repository never holds a trial open for good. 14 days dropped 8 of 9
-#: candidates for too few tasks, their arms at 0 to 7 first tries of the 10 (#207, #208): the sample stays,
+#: A candidate whose trial reached no verdict in this long, its own arms and the role's pooled ones
+#: both, closes as `no_verdict`: a role that rarely works in a repository never holds a trial open for
+#: good. 14 days closed 8 of 9 candidates short of their 10 first tries (#207, #208): the sample stays,
 #: the window is what was short.
 TRIAL_DAYS = 30
+#: Tasks each arm must hold in the candidate's own repository before other repositories' tasks of the
+#: role count toward its verdict: the lessons must have reached a worker here.
+POOL_OWN_MIN = 1
 #: Dead ends and verifier blockers a role's workers met here since its last revision before the editor
 #: is asked for one: fewer is anecdote.
 MIN_EVIDENCE = 3
@@ -76,9 +82,9 @@ SEEN_KEY = "role_trials:seen"
 ARMS = ("candidate", "current")
 ADOPTED = "adopted"
 #: What a record of `role_revisions` says.
-RECORDS = ("proposed", "adopted", "dropped", "kept", "reverted")
+RECORDS = ("proposed", "adopted", "dropped", "no_verdict", "kept", "reverted")
 #: The verdict a trial gives, and the one an adopted revision gets after it ran a while.
-TRIAL_VERDICTS = ("adopted", "dropped")
+TRIAL_VERDICTS = ("adopted", "dropped", "no_verdict")
 JUDGED = ("kept", "reverted")
 #: Failures that say nothing of the work: a first try that ended only so is no sample.
 NO_VERDICT = frozenset({"environment", "permission"})
@@ -137,7 +143,7 @@ def takes(role: str | None) -> bool:
 
 def state(store: Store, repo: str, role: str) -> dict[str, Any]:
     """A role's revisions in a repository: every proposal with its verdicts (`trial`: adopted or
-    dropped; `judged`: kept or reverted), the candidate on trial (None: none), and the current
+    dropped or no_verdict; `judged`: kept or reverted), the candidate on trial (None: none), and the current
     lessons (the latest adopted revision not reverted; None: the role's own text alone)."""
     rows = store.role_revisions(repo=repo, role=role)
     proposals = [dict(r, trial=None, judged=None) for r in rows if r["record"] == "proposed"]
@@ -251,9 +257,10 @@ def under(store: Store, repo: str, revision_id: int, *, after: str = "") -> dict
 
 
 def verdict(cand: Mapping[str, Any], cur: Mapping[str, Any]) -> tuple[str, str]:
-    """A trial's verdict: `adopted` when the candidate's first tries passed no worse than
-    `ROLE_MARGIN` below the current arm's and it was better on one measure at least, by more
-    than `ADOPT_BY_TASKS` task of the smaller arm, else `dropped`; and why, in a sentence."""
+    """A trial's verdict: `adopted` when the candidate's first tries passed at least as often as
+    the current arm's and it was better on one measure at least, by more than `ADOPT_BY_TASKS`
+    task of the smaller arm, else `dropped`; and why, in a sentence. A better attempts or blockers
+    figure never buys a worse pass-first (#33 was adopted at 60% against 70%)."""
     rate_c, rate_0 = cand["pass_first"] or 0.0, cur["pass_first"] or 0.0
     # With the arms' sizes known, a difference one task would turn is none (`ADOPT_BY_TASKS`).
     sizes = [int(m["tasks"]) for m in (cand, cur) if m.get("tasks")]
@@ -269,10 +276,10 @@ def verdict(cand: Mapping[str, Any], cur: Mapping[str, Any]) -> tuple[str, str]:
     said = (f"first tries passed {rate_c:.0%} with it and {rate_0:.0%} without; attempts to pass "
             f"{cand['attempts_to_pass'] or '—'} against {cur['attempts_to_pass'] or '—'}; verifier blockers per task "
             f"{cand['blockers']} against {cur['blockers']}")
-    if rate_c >= rate_0 - ROLE_MARGIN and better:
+    if rate_c < rate_0:
+        return "dropped", f"pass-first worse than without it: {said}"
+    if better:
         return "adopted", f"better on {', '.join(better)}: {said}"
-    if rate_c < rate_0 - ROLE_MARGIN:
-        return "dropped", f"pass-first worse by more than {ROLE_MARGIN:.0%}: {said}"
     return "dropped", (f"better on no measure{' by more than one task of the arm' if floor else ''}: {said}")
 
 
@@ -281,31 +288,85 @@ def _record(store: Store, **row: Any) -> dict[str, Any]:
     return {**row, "id": store.add_role_revision(**row)}
 
 
+def pool(store: Store, repo: str, role: str, candidate: Mapping[str, Any]) -> dict[str, Any]:
+    """The candidate's arms read over every repository the role has revisions in: its own trial's
+    tasks here, and the tasks of the role that drew an arm of a trial there since this one opened
+    (their lessons are those repository's own: the question is whether a revision helps the role).
+    `arms` holds the pooled counts, `by_repo` each repository's, for the report."""
+    ids: dict[str, dict[str, list[int]]] = {}
+    for key in sorted({r["repo"] for r in store.role_revisions(role=role)} | {repo}):
+        for b in store.briefs(key):
+            data, arm = b["data"], b["data"].get("revision_arm")
+            if arm not in ARMS or b["status"] in _OPEN:
+                continue
+            mine = data.get("revision_trial") == candidate["id"] if key == repo else (
+                data.get("revision_trial") is not None and data.get("role") == role
+                and str(b["ts"]) > str(candidate["at"]))
+            if mine:
+                ids.setdefault(key, {a: [] for a in ARMS})[arm].append(b["task_id"])
+    ids.setdefault(repo, {a: [] for a in ARMS})
+    return {"arms": {arm: {**measure(store, [t for r in ids.values() for t in r[arm]]),
+                           "briefed": sum(len(r[arm]) for r in ids.values())} for arm in ARMS},
+            "by_repo": {key: {arm: measure(store, found[arm]) for arm in ARMS} for key, found in ids.items()}}
+
+
+def _close(store: Store, repo: str, role: str, candidate: Mapping[str, Any], record: str, evidence: Any,
+           reason: str, now: datetime | None) -> dict[str, Any]:
+    return _record(store, at=_stamp(now), repo=repo, role=role, record=record, revision=candidate["id"],
+                   hash=candidate["hash"], role_version=candidate["role_version"], lessons=candidate["lessons"],
+                   evidence=evidence, reason=reason)
+
+
+def _trial_verdict(store: Store, repo: str, role: str, candidate: Mapping[str, Any],
+                   now: datetime | None) -> dict[str, Any] | None:
+    """The candidate's verdict when it is due: on its own arms once each holds `ROLE_TRIAL` first
+    tries; else on the role's pooled arms once they do and each of its own holds `POOL_OWN_MIN`;
+    else `no_verdict` once `TRIAL_DAYS` passed. None while it can still reach one."""
+    measured = arms(store, repo, candidate["id"])
+    if min(m["tasks"] for m in measured.values()) >= ROLE_TRIAL:
+        said, reason = verdict(measured["candidate"], measured["current"])
+        return _close(store, repo, role, candidate, said, measured, reason, now)
+    shared = pool(store, repo, role, candidate)
+    both, n = shared["arms"], len(shared["by_repo"])
+    if n > 1 and min(m["tasks"] for m in measured.values()) >= POOL_OWN_MIN \
+            and min(m["tasks"] for m in both.values()) >= ROLE_TRIAL:
+        said, reason = verdict(both["candidate"], both["current"])
+        return _close(store, repo, role, candidate, said,
+                      {**both, "pooled": True, "by_repo": shared["by_repo"], "own": measured},
+                      f"pooled over {n} repositories ({', '.join(_split(shared['by_repo'], repo))}): {reason}", now)
+    opened = datetime.fromisoformat(str(candidate["at"]))
+    if (now or datetime.now(UTC)) - opened.astimezone(UTC) < timedelta(days=TRIAL_DAYS):
+        return None
+    own = {arm: m["tasks"] for arm, m in measured.items()}
+    return _close(store, repo, role, candidate, "no_verdict",
+                  {**measured, "pooled": False, "by_repo": shared["by_repo"]},
+                  f"no verdict in {TRIAL_DAYS} days: its arms reached {own['candidate']} and {own['current']} "
+                  f"first tries here ({both['candidate']['tasks']} and {both['current']['tasks']} pooled over "
+                  f"{n} repositor{'y' if n == 1 else 'ies'}) of the {ROLE_TRIAL} each it needs", now)
+
+
+def _arms_named(key: str, own: str) -> tuple[str, str]:
+    """What a repository's two arms are called in a pooled report: only the candidate's own repository
+    got its lessons; the others' candidate arm ran that repository's own candidate."""
+    return ("with it", "without") if key == own else ("with their own candidate", "without")
+
+
+def _split(by_repo: Mapping[str, Mapping[str, Mapping[str, Any]]], own: str) -> list[str]:
+    """Each repository's share of a pooled trial, as 'name: a with it, b without'."""
+    return [f"{_name(key)}: {m['candidate']['tasks']} {_arms_named(key, own)[0]}, "
+            f"{m['current']['tasks']} {_arms_named(key, own)[1]}" for key, m in by_repo.items()]
+
+
 def judge(store: Store, repo: str, role: str, *, now: datetime | None = None) -> list[dict[str, Any]]:
-    """The verdicts due for a role here: its candidate's, once each arm has `ROLE_TRIAL` first
-    tries, and the current revision's, once `REVERT_AFTER` first tries ran under it outside
-    its trial. Each is appended. The verdicts made."""
+    """The verdicts due for a role here: its candidate's (`_trial_verdict`), and the current
+    revision's, once `REVERT_AFTER` first tries ran under it outside its trial. Each is
+    appended. The verdicts made."""
     found = state(store, repo, role)
     out = []
     candidate = found["candidate"]
     if candidate is not None:
-        measured = arms(store, repo, candidate["id"])
-        opened = datetime.fromisoformat(str(candidate["at"]))
-        if min(m["tasks"] for m in measured.values()) < ROLE_TRIAL and \
-                (now or datetime.now(UTC)) - opened.astimezone(UTC) >= timedelta(days=TRIAL_DAYS):
-            n = {arm: m["tasks"] for arm, m in measured.items()}
-            out.append(_record(store, at=_stamp(now), repo=repo, role=role, record="dropped",
-                               revision=candidate["id"], hash=candidate["hash"],
-                               role_version=candidate["role_version"], lessons=candidate["lessons"],
-                               evidence=measured,
-                               reason=f"too few tasks here to judge it: in {TRIAL_DAYS} days its arms reached "
-                                      f"{n.get('candidate', 0)} and {n.get('current', 0)} first tries of the "
-                                      f"{ROLE_TRIAL} each it needs"))
-        elif min(m["tasks"] for m in measured.values()) >= ROLE_TRIAL:
-            said, reason = verdict(measured["candidate"], measured["current"])
-            out.append(_record(store, at=_stamp(now), repo=repo, role=role, record=said, revision=candidate["id"],
-                               hash=candidate["hash"], role_version=candidate["role_version"],
-                               lessons=candidate["lessons"], evidence=measured, reason=reason))
+        closed = _trial_verdict(store, repo, role, candidate, now)
+        out += [closed] if closed else []
     current = found["current"]
     if current is not None and current["judged"] is None:
         then = under(store, repo, current["id"])
@@ -458,6 +519,21 @@ def _claim(store: Store, repo: str, role: str, now: datetime | None) -> bool:
     return True
 
 
+def _trials_due(store: Store, roles: set[str], now: datetime | None) -> set[tuple[str, str]]:
+    """The open trials a settle must look at though no task of theirs ended here: those of a role
+    that ended work elsewhere (its pooled arms moved), and any older than `TRIAL_DAYS`, so a role
+    that stopped working in a repository never holds a trial open."""
+    due_: set[tuple[str, str]] = set()
+    for repo, role in {(r["repo"], r["role"]) for r in store.role_revisions()}:
+        candidate = state(store, repo, role)["candidate"]
+        if candidate is None or not takes(role):
+            continue
+        age = (now or datetime.now(UTC)) - datetime.fromisoformat(str(candidate["at"])).astimezone(UTC)
+        if role in roles or age >= timedelta(days=TRIAL_DAYS):
+            due_.add((repo, role))
+    return due_
+
+
 def settle(store: Store, *, ask: Ask | None = None, now: datetime | None = None,
            env: Mapping[str, str] | None = None) -> dict[str, Any]:
     """After work ended: for each role whose tasks ended since the last settle, the verdicts
@@ -484,6 +560,7 @@ def settle(store: Store, *, ask: Ask | None = None, now: datetime | None = None,
             role = ((store.last_event(int(e["task_id"]), "planned") or {}).get("data") or {}).get("role")
             if takes(role):
                 pairs.add((e["repo"], role))
+        pairs |= _trials_due(store, {role for _repo, role in pairs}, now)
         for repo, role in sorted(pairs):
             judged += judge(store, repo, role, now=now)
             if due(store, repo, role) and _claim(store, repo, role, now):
@@ -517,9 +594,11 @@ def overview(store: Store, repo: str | None = None) -> list[dict[str, Any]]:
             "current": {"id": cur["id"], "hash": cur["hash"], "lessons": cur["lessons"], "since": cur["trial"]["at"],
                         "judged": cur["judged"]["record"] if cur["judged"] else None} if cur else None,
             "candidate": {"id": cand["id"], "hash": cand["hash"], "lessons": cand["lessons"], "at": cand["at"],
-                          "arms": arms(store, key, cand["id"]), "trial": ROLE_TRIAL} if cand else None,
+                          "arms": arms(store, key, cand["id"]), "trial": ROLE_TRIAL,
+                          "pooled": pool(store, key, role, cand)} if cand else None,
             "history": [{"id": r["id"], "at": r["at"], "record": r["record"], "revision": r["revision"],
-                         "hash": r["hash"], "reason": r["reason"], "version": r["version"]}
+                         "hash": r["hash"], "reason": r["reason"], "version": r["version"],
+                         "by_repo": r["evidence"].get("by_repo")}
                         for r in store.role_revisions(repo=key, role=role)],
         })
     return out
@@ -549,12 +628,29 @@ def text(rows: Sequence[Mapping[str, Any]], *, lessons: bool = True) -> list[str
                 lines.append(f"    {'with it' if arm == 'candidate' else 'without':<8} first tries {m['tasks']:>3}  "
                              f"passed {_pct(m['pass_first']):>4}  attempts to pass {m['attempts_to_pass'] or '—'}  "
                              f"blockers/task {m['blockers'] if m['blockers'] is not None else '—'}")
+            lines += _by_repo(cand["pooled"]["by_repo"], "pooled with the role's other repositories", row["repo"])
             if lessons:
                 lines += [f"    + {line}" for line in cand["lessons"]]
         for h in row["history"]:
             what = f"#{h['id']} proposed" if h["record"] == "proposed" else f"#{h['revision']} {h['record']}"
             lines.append(f"  {h['at'][:10]} {what} ({h['hash']}, locks {h['version']}): {clip(h['reason'], 160)}")
+            lines += _by_repo(h.get("by_repo"), "per repository", row["repo"])
     return lines
+
+
+def _by_repo(by_repo: Mapping[str, Any] | None, title: str, own: str) -> list[str]:
+    """The pooled trial's share of each repository, one line each; nothing for a trial of one."""
+    if not by_repo or len(by_repo) < 2:
+        return []
+
+    def share(m: Mapping[str, Any]) -> str:
+        return f"{m['tasks']} first tries, passed {_pct(m['pass_first'])}"
+
+    out = [f"    {title}:"]
+    for key, m in by_repo.items():
+        cand, cur = _arms_named(key, own)
+        out.append(f"      {_name(key)}: {cand} {share(m['candidate'])}; {cur} {share(m['current'])}")
+    return out
 
 
 def as_json(rows: Sequence[Mapping[str, Any]]) -> str:

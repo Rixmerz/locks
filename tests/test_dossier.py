@@ -147,6 +147,7 @@ def test_by_default_no_brief_carries_the_dossier_and_locks_still_reads_the_index
 
     build(git_repo)
     monkeypatch.setenv("LOCKS_DOSSIER_TRIAL", "off")  # even with no trial, the closed default withholds it
+    monkeypatch.delenv("LOCKS_DOSSIER", raising=False)  # the setting's own default, not the suite's "off"
     assert MARKER not in _prompt(git_repo, tmp_path, store)
     report = _indexed_run(git_repo, tmp_path, store, "parse_amount rounds wrong", ["Read"], 1000)
     briefed = store.events_of(report.task_id, "briefed")[-1]["data"]

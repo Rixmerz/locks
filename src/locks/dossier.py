@@ -12,7 +12,8 @@ store's record, reading kinds passed 8 of 13 first tries with the dossier agains
 a writing pass took a median 719 s with it against 389 s without (12-13 tasks a side). The likely cause,
 not fixed here, is the dossier's content: its symbols and specs are matched by words and can be many
 and off the task, and a long brief costs reading time. Without the setting no brief carries it; locks
-still reads the index for itself and livespec stays a capability.
+still reads the index for itself (the plan, the independent check, the impact lines);
+what a worker is handed of livespec is unchanged.
 """
 from __future__ import annotations
 

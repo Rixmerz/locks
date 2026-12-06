@@ -294,7 +294,7 @@
     "dossier": {
       "type": "boolean",
       "title": "Put livespec's answers in a worker's brief",
-      "description": "Off by default: its trial found reading tasks passing 8 of 13 first tries with them against 11 of 12 without, and writing passes taking a median 719 s against 389 s. locks still reads the index for itself and livespec stays a capability. On: the briefs carry them again, tried per repository when the trial setting is on.",
+      "description": "Off by default: its trial found reading tasks passing 8 of 13 first tries with them against 11 of 12 without, and writing passes taking a median 719 s against 389 s. locks still reads the index for itself (the plan, the independent check, the impact lines). On: the briefs carry them again, tried per repository when the trial setting is on.",
       "default": false
     },
     "dossier_trial": {

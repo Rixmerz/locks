@@ -526,6 +526,19 @@ dead end there is, because it looked solved. `locks memory invalidate <fix>
 environment, two runs in one checkout) leaves memory with `locks memory forget
 <id>`, or the Forget button in the UI's Memory view.
 
+### A role's lessons, tried before they stay
+
+When a role's workers keep meeting the same dead ends or verifier blockers in a repository, an
+editor proposes a short list of lessons for that role there, and the role's tasks take turns
+carrying it and going without it. It is adopted only when its first tries passed **at least as
+often** as the ones without it and it was better on one measure besides (attempts to pass or
+verifier blockers); a better second measure never buys a worse first try. A role belongs to
+you, not to a repository, so while a trial's own arms are short the role's tasks in your other
+repositories count toward its verdict once the lessons reached a worker in its own, and
+`locks roles revisions` keeps each repository's counts beside the verdict. A trial that reaches
+no verdict in 30 days closes as `no_verdict`, said, instead of staying open. The
+`role_trials` setting turns it off.
+
 ### Methods, tried before they stay
 
 Some kinds get a method in their brief: a diagnosis for an unclear bug (reproduce it, mark

@@ -418,12 +418,15 @@ def candidates_on_trial_at_once(store: Store, **_) -> Iterable[Finding]:
 
 
 def revisions_judged_twice(store: Store, *, since: str | None, **_) -> Iterable[Finding]:
-    """A role's revision given two verdicts of one kind: adopted and dropped, or kept and reverted."""
+    """A role's revision given two verdicts of one kind: two of adopted, dropped and no_verdict, or
+    kept and reverted."""
+    from locks import revisions
+
     before: list[int] = []
     rows = store.role_revisions(since=since or "")
     for revision in sorted({r["revision"] for r in rows if r["revision"] is not None}):
         mine = [r for r in rows if r["revision"] == revision]
-        for pair in (("adopted", "dropped"), ("kept", "reverted")):
+        for pair in (revisions.TRIAL_VERDICTS, revisions.JUDGED):
             twice = [r for r in mine if r["record"] in pair]
             if len(twice) < 2:
                 continue

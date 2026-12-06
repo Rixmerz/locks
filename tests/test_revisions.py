@@ -201,7 +201,8 @@ def test_a_trial_adopts_a_revision_that_won_and_drops_one_that_lost(store: Store
     _arm(store, nxt, "candidate", passed=4)
     _arm(store, nxt, "current", passed=8, revision=cand)
     found = revisions.judge(store, "r", "implementer")
-    assert [r["record"] for r in found] == ["dropped", "kept"] and "worse by more than" in found[0]["reason"]
+    assert [r["record"] for r in found] == ["dropped", "kept"]
+    assert "pass-first worse than without it" in found[0]["reason"]
     # The trial's current arm ran under the adopted revision: its first tries judged it, once, and it held.
     assert found[1]["revision"] == cand and found[1]["evidence"]["after"]["tasks"] == revisions.ROLE_TRIAL
     assert revisions.state(store, "r", "implementer")["current"]["id"] == cand
@@ -393,15 +394,140 @@ def test_a_run_s_brief_records_the_role_s_version_and_follows_the_trial_s_arm(gi
     assert "revision_arm" not in store.last_event(off.task_id, "briefed")["data"]
 
 
-def test_a_trial_that_cannot_fill_its_arms_in_its_days_is_dropped_for_too_few_tasks(store: Store):
+def test_a_trial_that_reaches_no_verdict_in_its_days_closes_as_no_verdict_and_says_so(store: Store):
     cand = _candidate(store)["id"]
     _arm(store, cand, "candidate", passed=1, n=1)
     assert revisions.judge(store, "r", "implementer") == []
     later = datetime.now(UTC) + timedelta(days=revisions.TRIAL_DAYS)
     [found] = revisions.judge(store, "r", "implementer", now=later)
-    assert found["record"] == "dropped" and found["reason"].startswith(
-        f"too few tasks here to judge it: in {revisions.TRIAL_DAYS} days")
+    assert found["record"] == "no_verdict"
+    assert found["reason"].startswith(f"no verdict in {revisions.TRIAL_DAYS} days: its arms reached 1 and 0")
     assert revisions.state(store, "r", "implementer")["candidate"] is None
+    assert revisions.state(store, "r", "implementer")["current"] is None
+    assert revisions.judge(store, "r", "implementer", now=later) == []  # closed once
+    said = "\n".join(revisions.text(revisions.overview(store)))
+    assert f"#{cand} no_verdict" in said and "no verdict in 30 days" in said
+
+
+def test_a_trial_one_day_short_of_its_days_is_still_open(store: Store):
+    _candidate(store)
+    almost = datetime.now(UTC) + timedelta(days=revisions.TRIAL_DAYS - 2)
+    assert revisions.judge(store, "r", "implementer", now=almost) == []
+    assert revisions.state(store, "r", "implementer")["candidate"] is not None
+
+
+def test_settle_closes_an_expired_trial_of_a_role_that_stopped_working_in_its_repository(store: Store, monkeypatch):
+    monkeypatch.setenv("LOCKS_ROLE_TRIALS", "on")
+    cand = _candidate(store)["id"]
+    _task(store, repo="elsewhere", role="debugger")  # work ended, but not the candidate's role nor repository
+    now = datetime.now(UTC) + timedelta(days=revisions.TRIAL_DAYS)
+    found = revisions.settle(store, ask=Editor(), now=now)
+    assert [(r["record"], r["revision"]) for r in found["judged"]] == [("no_verdict", cand)]
+
+
+def test_the_adoption_guard_never_adopts_a_worse_arm_for_a_better_second_measure(store: Store):
+    """#33 was adopted at 60% against 70%, better only on attempts to pass (1.56 against 1.7)."""
+    arm = {"tasks": 10, "passed_first": 7, "pass_first": 0.7, "attempts_to_pass": 1.7, "blockers": 0.9}
+    worse = {**arm, "passed_first": 6, "pass_first": 0.6, "attempts_to_pass": 1.56, "blockers": 0.8}
+    said, why = revisions.verdict(worse, arm)
+    assert said == "dropped"
+    assert why.startswith("pass-first worse than without it")
+    # Equal first tries and better blockers: at least as good, so adopted.
+    assert revisions.verdict({**arm, "blockers": 0.0}, arm)[0] == "adopted"
+    # The same through the trial: the quota met is no reason to keep it.
+    cand = _candidate(store)["id"]
+    _arm(store, cand, "candidate", passed=6, attempts=1, blockers=0)
+    _arm(store, cand, "current", passed=7, attempts=2, blockers=1)
+    [found] = revisions.judge(store, "r", "implementer")
+    assert found["record"] == "dropped"
+    assert revisions.state(store, "r", "implementer")["current"] is None
+
+
+def _pooled_trial(store: Store, *, own: int = 3, other: int = 7, own_pass: int = 3, other_pass: int = 7) -> int:
+    """A candidate in `r` with `own` first tries per arm, and a role's tasks in `other` repository
+    that drew an arm of a trial of their own there."""
+    cand = _candidate(store)["id"]
+    _arm(store, cand, "candidate", passed=own_pass, n=own)
+    _arm(store, cand, "current", passed=1, n=own)
+    store.add_role_revision(at=(datetime.now(UTC) - timedelta(days=2)).isoformat(timespec="seconds"),
+                            repo="other", role="implementer", record="proposed", hash="h2",
+                            lessons=LESSONS[:1], version="0.32.0")
+    for i in range(other):
+        for arm in revisions.ARMS:
+            _task(store, repo="other", first=i < other_pass if arm == "candidate" else i < 2, attempts=1,
+                  revision_trial=999, revision_arm=arm)
+    return cand
+
+
+def test_a_trial_short_of_its_quota_is_judged_on_the_role_s_tasks_in_every_repository(store: Store):
+    cand = _pooled_trial(store)
+    assert revisions.arms(store, "r", cand)["candidate"]["tasks"] == 3  # its own arms are short
+    [found] = revisions.judge(store, "r", "implementer")
+    assert found["record"] == "adopted"
+    assert found["reason"].startswith("pooled over 2 repositories (")
+    assert "other: 7 with their own candidate, 7 without" in found["reason"]
+    assert "r: 3 with it, 3 without" in found["reason"]
+    assert found["evidence"]["pooled"] is True
+    assert found["evidence"]["candidate"]["tasks"] == 10
+    assert found["evidence"]["current"]["tasks"] == 10
+    assert sorted(found["evidence"]["by_repo"]) == ["other", "r"]
+    assert found["evidence"]["own"]["candidate"]["tasks"] == 3
+
+
+def test_pooling_keeps_the_per_repository_breakdown_in_the_report(store: Store):
+    _pooled_trial(store)
+    [row] = [r for r in revisions.overview(store) if r["repo"] == "r"]
+    by_repo = row["candidate"]["pooled"]["by_repo"]
+    assert by_repo["other"]["candidate"]["tasks"] == 7
+    assert by_repo["r"]["current"]["tasks"] == 3
+    said = "\n".join(revisions.text([row]))
+    assert "pooled with the role's other repositories:" in said
+    assert "other: with their own candidate 7 first tries, passed 100%; without 7 first tries, passed 29%" in said
+    assert "r: with it 3 first tries" in said
+    revisions.judge(store, "r", "implementer")
+    [done] = [r for r in revisions.overview(store) if r["repo"] == "r"]
+    assert "per repository:" in "\n".join(revisions.text([done]))
+
+
+def test_pooling_waits_for_the_lessons_to_reach_a_worker_in_their_own_repository(store: Store):
+    cand = _candidate(store)["id"]
+    store.add_role_revision(at=(datetime.now(UTC) - timedelta(days=2)).isoformat(timespec="seconds"),
+                            repo="other", role="implementer", record="proposed", hash="h2", lessons=LESSONS[:1],
+                            version="0.32.0")
+    for _ in range(12):
+        for arm in revisions.ARMS:
+            _task(store, repo="other", first=True, revision_trial=999, revision_arm=arm)
+    _arm(store, cand, "current", passed=5, n=5)  # no task of its own got the candidate's lessons
+    assert revisions.judge(store, "r", "implementer") == []
+
+
+def test_pooling_reads_only_the_same_role_and_what_ran_since_the_trial_opened(store: Store):
+    cand = _pooled_trial(store, other=4)
+    for arm in revisions.ARMS:  # a debugger's tasks in the other repository are not this role's
+        for _ in range(6):
+            _task(store, repo="other", role="debugger", revision_trial=999, revision_arm=arm)
+    found = revisions.pool(store, "r", "implementer", revisions.state(store, "r", "implementer")["candidate"])
+    assert found["arms"]["candidate"]["tasks"] == 3 + 4
+    assert found["arms"]["current"]["tasks"] == 3 + 4
+    assert revisions.state(store, "r", "implementer")["candidate"]["id"] == cand
+    assert revisions.judge(store, "r", "implementer") == []  # 7 of the 10 each it needs
+
+
+def test_a_pooled_verdict_holds_the_adoption_guard_too(store: Store):
+    _pooled_trial(store, own=3, other=7, own_pass=1, other_pass=1)  # with it 2 of 10, without 3 of 10
+    [found] = revisions.judge(store, "r", "implementer")
+    assert found["record"] == "dropped"
+    assert found["reason"].startswith("pooled over 2 repositories")
+    assert "pass-first worse than without it" in found["reason"]
+
+
+def test_doctor_counts_a_no_verdict_as_a_trial_verdict(store: Store):
+    first = _candidate(store)["id"]
+    for record in ("no_verdict", "adopted"):
+        store.add_role_revision(at="2026-10-02T00:00:00+00:00", repo="r", role="implementer", record=record,
+                                revision=first, hash="h", version=revisions.__version__)
+    found = {f.rule for f in doctor.check(store, days=0)}
+    assert "revision-judged-twice" in found
 
 
 def test_a_difference_one_task_would_turn_adopts_nothing():

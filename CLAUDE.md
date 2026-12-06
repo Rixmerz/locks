@@ -82,7 +82,7 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `src/locks/guides/` | the orchestration skill's detail, a topic at a time (`locks guide <topic>`): the skill itself stays short |
 | `src/locks/after.py` | work queued after other work (`--after`): held in its options until that task or run passes, refused when it cannot pass, released onto the branch it kept (or the base, once merged), and the line every view says of why it waits; light, `stops` and `dispatch` read it |
 | `src/locks/store.py` | SQLite memory: tasks, messages, attempts, problems and fixes, notes |
-| `src/locks/revisions.py` | a role's lessons per repository, improved by measured trial: proposed by Haiku from the role's dead ends and verifier blockers there, tried in alternating arms, adopted, dropped or reverted, every record appended to `role_revisions`; `locks roles revisions` reads it |
+| `src/locks/revisions.py` | a role's lessons per repository, improved by measured trial: proposed by Haiku from the role's dead ends and verifier blockers there, tried in alternating arms (pooled over the role's repositories while its own are short), adopted, dropped, closed as `no_verdict` after `TRIAL_DAYS` or reverted, every record appended to `role_revisions`; `locks roles revisions` reads it |
 | `src/locks/behavior.py` | how a worker worked, per attempt, from its own tool calls (never their arguments): before its first write, the checks it ran, fix loops, an unchecked end, rereads, repeats, silences, tool families; kept on `attempt_finished.behavior`, added up by kind, outcome and cell for `locks stats` and exported per attempt (`--attempts`); observed, no model |
 | `src/locks/arms.py` | two arms tried in turns until each has enough first tries, then the change only where it passed first tries more often, or as often and faster (a tie goes to the arm without it), and never where it is slower than `SLOWER` times the other's median over `TIME_SAMPLES` timed passes each: the shape methods and the recall order share (`tally`, `pick`); which arm a task goes in is the hash of the trial, the repository and the task (`side`), the arm with fewer tasks only once they are `BALANCE` apart, so no two trials over the same tasks move in lockstep; while a repository's arms are short of the trial and every repository's are full, the pooled verdict decides there and says so (`pick`'s `pooled`, `verdict`, `pooled_why`; the primer, evidence and trunk trials the same way), its own arms deciding alone once full; no model |
 | `src/locks/methods.py` | how a kind's workers are briefed to work, tried against its absence: a diagnosis protocol for `debug-unclear`, a pre-mortem for `plan` whose `Risks:` reach the independent check of the steps after it; arms per repository (`method_arm`); no model |
@@ -1053,7 +1053,7 @@ yields the default kind, not a guess.
   `arms.pooled_why`; the primer, the evidence gate and the trunk through their `_verdict`), said in the
   brief's `*_why` as "pooled from every repository while the trial here has …"; once the repository's own
   arms are full they decide alone. An early loss is never pooled: only a full trial is. A role's lessons
-  are the repository's own and pool nothing.
+  pool by the role instead (`revisions.pool`, below).
 - An adopted neighbour is read, never written: the livespec index is opened
   `mode=ro`, and the index is built only through livespec's own CLI. Absent
   and unreadable are different states and neither stops a run. The one
@@ -1499,8 +1499,10 @@ yields the default kind, not a guess.
   (`primer_nature`: reading kinds never edit, and arms that mixed them were not comparable), a resume
   keeps the arm its first brief drew, and calls before the first change decide a tie only once each arm
   has `cells.PRIMER_TIMED` timed samples, else it goes to the arm without the primer.
-- A role's candidate whose trial has not filled its arms in `revisions.TRIAL_DAYS` is dropped
-  for too few tasks, recorded with the counts it reached. The primer's arms fill by count (the
+- A role's candidate whose trial reached no verdict in `revisions.TRIAL_DAYS` (its own arms and the role's
+  pooled ones, below) closes as `no_verdict`, recorded and said with the counts it reached, never left open
+  and never a `dropped` (which says a trial judged it). `settle` looks at an open trial older than that even
+  when no task of the role ended in its repository. The primer's arms fill by count (the
   arm with fewer tasks goes next) and its trial ends early, lost, once each arm has
   `cells.PRIMER_EARLY` first tries and the primed ones pass worse by more than
   `PRIMER_EARLY_MARGIN`; `locks stats` for a repository says where it stands now.
@@ -1521,9 +1523,17 @@ yields the default kind, not a guess.
   verifier and the surveyor never get one. The role's tasks alternate between
   the candidate and the current lessons (a resume keeps its first arm) until
   each arm has `ROLE_TRIAL` first tries; the candidate is adopted only when its
-  pass-first is no worse than `ROLE_MARGIN` below the current arm's and it is
+  pass-first is at least the current arm's (`revisions.verdict`: a better attempts or blockers
+  figure never buys a worse pass-first; #33 had been adopted at 60% against 70%) and it is
   better on pass-first, attempts to pass or verifier blockers by more than one task of the
-  smaller arm (`ADOPT_BY_TASKS`), else dropped.
+  smaller arm (`ADOPT_BY_TASKS`), else dropped. A role is the person's, not a repository's: while
+  a trial's own arms are short of `ROLE_TRIAL`, its verdict is read on the role's tasks in every
+  repository that drew an arm of a trial of the role since it opened (`revisions.pool`, those
+  repositories' own lessons: the question is whether a revision helps the role), once each of its
+  own arms holds `POOL_OWN_MIN` task, so the lessons reached a worker here; the verdict is `adopted`
+  or `dropped` by the same rule, its reason says it pooled, and each repository's counts are kept in
+  the record's `evidence.by_repo` and shown by `locks roles revisions` and `locks stats`. A trial whose own
+  arms are full decides alone. The trust thresholds (`locks.trust`) are not touched by any of this.
   Once `REVERT_AFTER` first tries ran under an adopted one outside its trial,
   it is judged once and reverted, as its own record, when its pass-first is
   more than `REVERT_MARGIN` worse than its trial's current arm. Every proposal

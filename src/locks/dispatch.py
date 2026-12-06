@@ -668,3 +668,53 @@ def recover(store: Store, root: Path, env: Mapping[str, str], *, popen: Callable
         if _start_resume(task, stop, root, env, start, store):
             resumed.append(int(task["id"]))
     return resumed
+
+
+#: What of the request and of the findings a late fix's text quotes; the whole of both stay on the task they came from.
+LATE_FIX_REQUEST_CHARS = 1500
+LATE_FIX_FINDINGS_CHARS = 4000
+
+
+def fixed_before(store: Store, task: Mapping[str, Any]) -> bool:
+    """Whether this task's late check findings already had their one automatic fix: the task has a
+    `late_fix` event, or it is itself such a fix (`late_fix_of` in its options)."""
+    opts = json.loads(task.get("options") or "{}")
+    return bool(opts.get("late_fix_of")) or bool(store.events_of(int(task["id"]), "late_fix"))
+
+
+def late_fix(store: Store, task: Mapping[str, Any], findings: str, env: Mapping[str, str]) -> int | None:
+    """A worker acts on a failed late check without anyone noticing it: a task is queued that fixes
+    what the check found, in the sending session's name, so its ending reaches that session. Where the
+    task's branch is not merged it builds on that branch; where it already landed (merged, squash-merged,
+    or gone) it starts from the checkout's current branch. Never a second time for a task (the fix's own
+    late check that fails stops for the person: `fixed_before`), and never without `autowork`, from a
+    worker, or where the task's directory is gone. The queued task's id, or None; it starts when the
+    caller `kick`s the dispatcher, after the stop that names it is recorded."""
+    from locks import isolate, repo, stops
+    from locks.text import clip
+
+    if env.get("LOCKS_WORKER_TASK") or not config.enabled("autowork", env) or fixed_before(store, task):
+        return None
+    cwd = Path(str(task.get("cwd") or ""))
+    top = repo.toplevel(cwd) if cwd.is_dir() else None
+    if top is None:
+        return None
+    task_id = int(task["id"])
+    branch = isolate.branch_for(task_id)
+    landed = stops.landed_how(top, branch) if isolate.kept(top, task_id) else "its branch is gone"
+    opts = json.loads(task.get("options") or "{}")
+    where = (f"Its change is already in {isolate.current_branch(top) or 'HEAD'} ({landed}): fix it there, on "
+             "what that branch holds now." if landed
+             else f"Its work is on the branch {branch}, which your worktree starts from: fix it there.")
+    quote = "\n".join(f"> {line}" for line in clip(findings, LATE_FIX_FINDINGS_CHARS).splitlines())
+    asked = "\n".join(f"> {line}" for line in clip(str(task.get("body") or ""), LATE_FIX_REQUEST_CHARS).splitlines())
+    body = (f"Fix what the independent check found in task #{task_id}'s change: {task.get('title') or ''}\n\n"
+            f"The check ran after #{task_id} ended. Its request was:\n{asked}\n\n"
+            f"The problems it found (`locks show {task_id}` has them whole):\n{quote}\n\n"
+            f"{where} Change only what these problems need.")
+    child = store.enqueue(
+        body, repo=task.get("repo"), cwd=task.get("cwd"), session_id=task.get("session_id"), author="locks",
+        options={**{k: opts[k] for k in ("verify", "surfaces") if opts.get(k)}, "late_fix_of": task_id,
+                 **({} if landed else {"base": branch})})
+    store.add_event(task_id, "late_fix", child=child["id"], **({"landed": landed} if landed else {}))
+    return int(child["id"])

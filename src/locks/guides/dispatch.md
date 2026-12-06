@@ -74,7 +74,9 @@ worker's: read the named paths before you merge.
 
 A passing task may end with "its independent check is still running": that check
 reads the kept branch after the ending, in another process, and a problem it
-shows reopens the task. `locks verdict N --wait` (the command the ending names)
+shows reopens the task, and locks queues one fix task for it on its own (from its
+branch, or from the current one when that branch was merged; a second failure is
+yours). `locks verdict N --wait` (the command the ending names)
 prints its verdict as one line and JSON and exits 0 passed, 1 failed (the task
 is open again), 6 still running when the wait ends, 7 none (nothing was
 deferred, it decided nothing, or its process was lost). `locks tasks` and

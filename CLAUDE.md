@@ -567,7 +567,16 @@ yields the default kind, not a guess.
   settled ends at once (`verifier_deferred`), and the verifier reads its kept branch afterwards in a
   temporary worktree at its tip (`verifying._late_check`, a `verified` event with `late`, its cost
   the task's). A blocker it shows reopens the task as `review` with a `stops.Stop` and a new ending
-  its session hears of; one that cannot decide leaves the pass. Never late for a workflow step, a
+  its session hears of, and a worker is put on it at once, once per task (`verifying._reopen`,
+  `dispatch.late_fix`, with `autowork` on and never from a worker): a fix task is queued in the sending
+  session's name (`late_fix_of` in its options, a `late_fix` event on the task, `fix` on its stop), on the
+  task's branch (`base`), or, where that branch already landed or is gone (`stops.landed_how`), from the
+  checkout's current one. The task stays `blocked` as `review` with the fix's number named and no resume
+  offered (`stops.next_step`), so the session hears the failed check and the fix together and the fix's
+  ending later; the `landed` sweep leaves a late check's unheard findings alone (`stops.unheard_late`).
+  Never a loop: a task that has its fix, or is one, that fails its late check again stops for the person
+  (`late_again`, `stops.for_person`), and a resume keeps `late_fix_of`. Checks run as often as before;
+  one that cannot decide leaves the pass. Never late for a workflow step, a
   fix of ledger rows, or work something queued `--after` waits on (`ending._awaited`): what
   those release could not be taken back. `locks run` and the resumes the dispatcher starts do what
   follows an ending (notes, the late check) in a fresh detached process with its own store

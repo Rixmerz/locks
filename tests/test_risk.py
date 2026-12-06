@@ -84,3 +84,14 @@ def test_false_raises_stay_quiet(text: str) -> None:
 ])
 def test_real_mentions_still_raise(text: str, area: str) -> None:
     assert area in areas_of(text)
+
+
+@pytest.mark.parametrize(("text", "area"), [
+    ("No downtime allowed, so migrate the database", "data"),
+    ("Never mind the style. Add authentication to the router", "security"),
+    ("Out of scope: docs. Change the login flow", "security"),
+    ("Other agents edit other files. Make the cache concurrently safe", "concurrency"),
+    ("Out of scope:\n- docs\nChange the public API", "contract"),
+])
+def test_a_phrase_that_only_starts_like_a_negation_still_raises(text: str, area: str) -> None:
+    assert area in areas_of(text)

@@ -187,26 +187,35 @@ _LOCKFILE_AFTER = re.compile(r"[ -]?files?\b", re.I)
 _NEGATED = re.compile(r"\b(?:no|not|don.?t|without|never|nor|zero|sin|ni|nada de)\s+(?:\w+\s+){0,2}$", re.I)
 
 
-#: A line that says what is not asked: "No public API renames", "Never touch x".
-_NO_LINE = re.compile(r"^[\s>*\-\u2022\d.)]*(?:no|not|never|without|don.?t|sin|ni)\b", re.I)
+#: A line that opens by saying what is not asked: "No public API renames", "Never touch x".
+_NO_LINE = re.compile(r"^[\s>*\-\u2022\d.)]*(?:no|not|never|without|don.?t|sin|ni)\b((?:\s+\S+){0,3}?)\s*$", re.I)
+_BULLET = re.compile(r"^\s*(?:[>*\-\u2022]|\d+[.)])\s")
 _OUT_OF_SCOPE = re.compile(r"out of scope", re.I)
+#: A sentence or clause break: what follows is a new statement.
+_BREAK = re.compile(r"[.;!?]|\b(?:but|pero|and then|then)\b", re.I)
 #: The coordination sentence a wave brief carries: "other agents are editing other files concurrently".
 _COORDINATION = re.compile(r"\bother\s+(?:agents?|workers?|tasks?|sessions?)\b", re.I)
 
 
 def _said_not_asked(text: str, found: re.Match[str]) -> bool:
-    """Whether the word sits on a "No …" line or under an "Out of scope" header (same paragraph)."""
+    """Whether the word is part of a "No …" phrase (within its first words, before any break) or a
+    list item / clause under "Out of scope". Anything else on such a line stays the request's."""
+    start = text.rfind("\n", 0, found.start()) + 1
     line = _line(text, found)
-    if _NO_LINE.match(line):
+    lead = text[start:found.start()]
+    if _NO_LINE.match(lead + " " + found.group(0)) and not _BREAK.search(lead):
         return True
-    if _OUT_OF_SCOPE.search(text[text.rfind("\n", 0, found.start()) + 1:found.start()]):
-        return True
-    before = text[:text.rfind("\n", 0, found.start()) + 1].split("\n")[:-1]
-    for earlier in reversed(before):
+    if _OUT_OF_SCOPE.search(lead):
+        return not _BREAK.search(lead[_OUT_OF_SCOPE.search(lead).end():])
+    if not _BULLET.match(line):
+        return False
+    for earlier in reversed(text[:start].split("\n")[:-1]):
         if not earlier.strip():
             return False
         if _OUT_OF_SCOPE.search(earlier):
             return True
+        if not _BULLET.match(earlier):
+            return False
     return False
 
 
@@ -229,7 +238,8 @@ def _not_meant(area: str, text: str, found: re.Match[str]) -> bool:
         return True
     if area == "concurrency" and word.startswith("concurren"):
         # A brief's own coordination sentence, not a request about concurrency.
-        return bool(_COORDINATION.search(text[max(0, found.start() - 80):found.start()]))
+        sentence = re.split(r"[.;!?\n]", text[max(0, found.start() - 80):found.start()])[-1]
+        return bool(_COORDINATION.search(sentence))
     if area == "concurrency" and word == "lock":
         return _lockfile(text, found)
     if area == "delivery" and word.startswith("deploy"):

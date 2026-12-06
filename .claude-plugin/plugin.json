@@ -291,6 +291,12 @@
       "description": "The most workers this machine runs at once, every repository's together. auto: no ceiling; locks starts at what the machine can hold (its CPUs, free memory and free disk), adds one when work waits and the last tasks ended with no limit, and halves on a rate limit, an overloaded API, a worker the machine starved, or low memory or disk. A number: your ceiling, and the level still adapts under it. Each repository with work is reserved its share, and lends what it does not use. Cost never moves it.",
       "default": "auto"
     },
+    "dossier": {
+      "type": "boolean",
+      "title": "Put livespec's answers in a worker's brief",
+      "description": "Off by default: its trial found reading tasks passing 8 of 13 first tries with them against 11 of 12 without, and writing passes taking a median 719 s against 389 s. locks still reads the index for itself and livespec stays a capability. On: the briefs carry them again, tried per repository when the trial setting is on.",
+      "default": false
+    },
     "dossier_trial": {
       "type": "boolean",
       "title": "Try livespec's answers in a brief against their absence",

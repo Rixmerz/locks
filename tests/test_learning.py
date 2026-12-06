@@ -368,6 +368,7 @@ def test_a_worker_is_briefed_livespec_s_answers_and_handed_no_livespec(git_repo,
     from .test_orchestrate import _livespec
 
     build(git_repo)
+    monkeypatch.setenv("LOCKS_DOSSIER", "on")
     monkeypatch.setenv("LOCKS_DOSSIER_TRIAL", "off")  # the brief's content, not the trial
     script = Script(ok("fixed"))
     report = run("charge_card charges twice on retry", git_repo, store, registry={}, launcher=script,

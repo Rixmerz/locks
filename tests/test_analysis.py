@@ -367,6 +367,7 @@ def test_a_worker_is_not_handed_livespec_so_its_attempts_keep_no_livespec_calls_
     from .livespec_fixture import build
 
     build(git_repo)
+    monkeypatch.setenv("LOCKS_DOSSIER", "on")
     monkeypatch.setenv("LOCKS_DOSSIER_TRIAL", "off")
     live = "mcp__livespec__"
     used = _indexed_run(git_repo, tmp_path, store, "parse_amount rounds wrong", [live + "quick_orient", "Read"],

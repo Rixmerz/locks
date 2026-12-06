@@ -345,10 +345,14 @@ def plan(text: str, repo_dir: Path, store: Store, options: Options, registry: Ma
         if found is not None and found.text:
             dossier_text = "\n\n".join(filter(None, [dossier_text, found.text]))
             dossier_stats = {"chars": found.chars, "symbols": found.symbols, "specs": found.specs}
-            neighbour_notes.append(f"{adapter.name}: {found.symbols} symbol(s) and {found.specs} spec(s) "
-                                   "from its index are in the brief"
-                                   + ("; the dossier trial decides whether the worker gets them"
-                                      if dossier_mod.enabled() else ""))
+            if dossier_mod.briefed():
+                neighbour_notes.append(f"{adapter.name}: {found.symbols} symbol(s) and {found.specs} spec(s) "
+                                       "from its index are in the brief"
+                                       + ("; the dossier trial decides whether the worker gets them"
+                                          if dossier_mod.enabled() else ""))
+            else:
+                neighbour_notes.append(f"{adapter.name}: {found.symbols} symbol(s) and {found.specs} spec(s) "
+                                       "from its index read by locks; the brief carries none (`dossier` is off)")
     if options.surfaces:
         reasons += _tests_left_out(options.surfaces, repo_dir, active)
     selected = _with_role(caps.select(registry, kind, workdir=repo_dir, paths=touched_paths(text, options),

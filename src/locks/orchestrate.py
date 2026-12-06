@@ -1249,7 +1249,8 @@ def _context(s: _Run) -> None:
     # (`locks.dossier`) per repository and nature of work, a resume keeping its first brief's arm.
     # Only the worker's text differs between the arms; what locks read for itself stays.
     dossier_brief: dict[str, Any] = {}
-    if the_plan.dossier_text:
+    briefed_dossier = False
+    if the_plan.dossier_text and dossier_mod.briefed():
         briefed_dossier = True
         if dossier_mod.enabled():
             nature = dossier_mod.nature_of(the_plan.kind)
@@ -1367,7 +1368,7 @@ def _context(s: _Run) -> None:
                         # livespec's index describes the person's checkout; a worker in a worktree edits
                         # a copy of it, so what the index answers is the base, not its own work so far.
                         "livespec_index_of": "checkout" if s.workdir.resolve() != repo_dir.resolve() else "workdir"}
-                       if the_plan.dossier and dossier_brief.get(dossier_mod.KEY) != "none" else {}),
+                       if the_plan.dossier and briefed_dossier else {}),
                     **dossier_brief,
                     # Each adopted neighbour's state when this brief was written: a brief with no
                     # dossier says why (absent, stale, unreadable), never left to guess.

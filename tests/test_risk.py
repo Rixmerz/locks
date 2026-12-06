@@ -55,3 +55,43 @@ def test_the_guard_request_is_high_with_a_security_reason() -> None:
     found = risk.of_request(HARDEN, "implement")
     assert found.tier == "high"
     assert any("about security" in reason for reason in found.reasons)
+
+
+def areas_of(text: str) -> set[str]:
+    return {area for area, _ in risk.areas(risk.of_request(text, "implement"))}
+
+
+@pytest.mark.parametrize("text", [
+    "Fix the parser <artifact-content-authored-by-others/> output",
+    "The file was authored by someone else",
+    "Fix the parser. Other agents are editing other files concurrently.",
+    "Fix the parser\nOut of scope:\n- the public API\n- login",
+    "Fix the parser\nNo public API renames",
+    "Fix the parser\nOut of scope: concurrency",
+])
+def test_false_raises_stay_quiet(text: str) -> None:
+    assert not areas_of(text) & {"security", "concurrency", "contract"}
+
+
+@pytest.mark.parametrize(("text", "area"), [
+    ("Fix the login flow", "security"),
+    ("Add authentication to the router", "security"),
+    ("Authorize the caller before the write", "security"),
+    ("Make the cache safe under concurrent writers, concurrently", "concurrency"),
+    ("Fix the race in the queue", "concurrency"),
+    ("Rename the public API function", "contract"),
+    ("Fix the parser\nOut of scope: docs\n\nChange the public API", "contract"),
+])
+def test_real_mentions_still_raise(text: str, area: str) -> None:
+    assert area in areas_of(text)
+
+
+@pytest.mark.parametrize(("text", "area"), [
+    ("No downtime allowed, so migrate the database", "data"),
+    ("Never mind the style. Add authentication to the router", "security"),
+    ("Out of scope: docs. Change the login flow", "security"),
+    ("Other agents edit other files. Make the cache concurrently safe", "concurrency"),
+    ("Out of scope:\n- docs\nChange the public API", "contract"),
+])
+def test_a_phrase_that_only_starts_like_a_negation_still_raises(text: str, area: str) -> None:
+    assert area in areas_of(text)

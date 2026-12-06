@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Three words no longer raise a task's risk by mistake (`risk.of_request`): `auth` matches auth, authentication, authorization and authorize but not "authored"; harness tags such as `<artifact-content-authored-by-others/>` are never read; "concurrently" in a brief's "other agents are editing other files concurrently" sentence raises nothing; and a mention on a "No …" line or under "Out of scope" ("No public API renames") is not the request's subject. Real login, concurrency and public API requests still raise.
+
 ### Changed
 
 - A role's lessons are judged on the role's tasks across repositories. A role is the person's, not a repository's, and revisions were dropped for too few tasks (arms at 0 to 3 of the 10 each needs): while a trial's own arms are short, the role's tasks in every repository that drew an arm of a trial of it since it opened count toward its verdict, once each of its own arms holds a task (`revisions.pool`, `POOL_OWN_MIN`). Each repository's counts are kept on the verdict (`evidence.by_repo`) and shown by `locks roles revisions` and `locks stats`. The lessons stay each repository's own; the trust (skip-lot) thresholds are unchanged.

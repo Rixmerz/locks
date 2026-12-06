@@ -42,7 +42,8 @@ TIERS = ("passive", "medium", "high")
 _TEXT = (
     ("data", re.compile(r"\b(migrat\w*|schema|drop\s+(table|column)|backfill|delete\s+from|truncate|data ?loss|"
                         r"base de datos|database)\b", re.I)),
-    ("security", re.compile(r"\b(auth\w*|login|password|secret|token|credential|crypt\w*|oauth|jwt|"
+    ("security", re.compile(r"\b(auth(?:entic\w*|oriz\w*|oris\w*)?|login|password|secret|token|credential|"
+                            r"crypt\w*|oauth|jwt|"
                             r"session cookie|csrf|xss|injection|vulnerab\w*|segurid\w*|contraseñ\w*|"
                             # Enforcement: the first four say it alone, the last three only beside
                             # their own sense (`_SENSES`).
@@ -158,9 +159,14 @@ _UNREAD = re.compile(r"(?:~|\.{1,2})?/[\w.\-/]+|\b[\w.-]+(?:/[\w.-]+)+\.\w+\b|\b
                      r"|\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b")
 
 
+#: A harness tag copied into a request (`<artifact-content-authored-by-others/>`): never the person's words.
+_HARNESS_TAG = re.compile(r"</?[a-z]+(?:-[a-z]+)+/?>", re.I)
+
+
 def _masked(text: str) -> str:
-    """The text with paths and environment variable names blanked, positions kept: a word
-    inside `MECHA_TEST_TRUNCATE` or `src/migrations/x.ts` is no word of the request."""
+    """The text with paths, environment variable names and harness tags blanked, positions kept: a
+    word inside `MECHA_TEST_TRUNCATE` or `src/migrations/x.ts` is no word of the request."""
+    text = _HARNESS_TAG.sub(lambda m: " " * len(m.group(0)), text)
     return _UNREAD.sub(lambda m: " " * len(m.group(0)), text)
 
 
@@ -181,6 +187,38 @@ _LOCKFILE_AFTER = re.compile(r"[ -]?files?\b", re.I)
 _NEGATED = re.compile(r"\b(?:no|not|don.?t|without|never|nor|zero|sin|ni|nada de)\s+(?:\w+\s+){0,2}$", re.I)
 
 
+#: A line that opens by saying what is not asked: "No public API renames", "Never touch x".
+_NO_LINE = re.compile(r"^[\s>*\-\u2022\d.)]*(?:no|not|never|without|don.?t|sin|ni)\b((?:\s+\S+){0,3}?)\s*$", re.I)
+_BULLET = re.compile(r"^\s*(?:[>*\-\u2022]|\d+[.)])\s")
+_OUT_OF_SCOPE = re.compile(r"out of scope", re.I)
+#: A sentence or clause break: what follows is a new statement.
+_BREAK = re.compile(r"[.;!?]|\b(?:but|pero|and then|then)\b", re.I)
+#: The coordination sentence a wave brief carries: "other agents are editing other files concurrently".
+_COORDINATION = re.compile(r"\bother\s+(?:agents?|workers?|tasks?|sessions?)\b", re.I)
+
+
+def _said_not_asked(text: str, found: re.Match[str]) -> bool:
+    """Whether the word is part of a "No …" phrase (within its first words, before any break) or a
+    list item / clause under "Out of scope". Anything else on such a line stays the request's."""
+    start = text.rfind("\n", 0, found.start()) + 1
+    line = _line(text, found)
+    lead = text[start:found.start()]
+    if _NO_LINE.match(lead + " " + found.group(0)) and not _BREAK.search(lead):
+        return True
+    if _OUT_OF_SCOPE.search(lead):
+        return not _BREAK.search(lead[_OUT_OF_SCOPE.search(lead).end():])
+    if not _BULLET.match(line):
+        return False
+    for earlier in reversed(text[:start].split("\n")[:-1]):
+        if not earlier.strip():
+            return False
+        if _OUT_OF_SCOPE.search(earlier):
+            return True
+        if not _BULLET.match(earlier):
+            return False
+    return False
+
+
 def _lockfile(text: str, found: re.Match[str]) -> bool:
     before, after = text[max(0, found.start() - 12):found.start()], text[found.end():found.end() + 8]
     return bool(_LOCKFILE_BEFORE.search(before) or _LOCKFILE_AFTER.match(after))
@@ -196,8 +234,12 @@ def _own_sense(area: str, text: str, found: re.Match[str]) -> bool:
 def _not_meant(area: str, text: str, found: re.Match[str]) -> bool:
     """Whether the word found is used in another sense than the one its area is about."""
     word = found.group(0).lower()
-    if _other_sense(area, text, found):
+    if _other_sense(area, text, found) or _said_not_asked(text, found):
         return True
+    if area == "concurrency" and word.startswith("concurren"):
+        # A brief's own coordination sentence, not a request about concurrency.
+        sentence = re.split(r"[.;!?\n]", text[max(0, found.start() - 80):found.start()])[-1]
+        return bool(_COORDINATION.search(sentence))
     if area == "concurrency" and word == "lock":
         return _lockfile(text, found)
     if area == "delivery" and word.startswith("deploy"):

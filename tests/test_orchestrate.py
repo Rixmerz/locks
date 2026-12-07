@@ -379,10 +379,11 @@ def test_history_moves_the_next_start(git_repo, store):
 
 
 def test_dead_ends_from_another_repository_reach_the_brief(git_repo, store):
-    p = store.open_problem("websocket reconnect loop", repo="github.com/x/other")
+    # On a word shaped like code (`useSocket`): plain words alone keep another project's problem out.
+    p = store.open_problem("websocket reconnect loop in useSocket", repo="github.com/x/other")
     store.add_fix(p, "raise the backoff", "failed", repo="github.com/x/other", why="the loop is in the client")
     script = Script(ok())
-    run("the websocket reconnect loop is back", git_repo, store, registry={}, launcher=script,
+    run("the websocket reconnect loop in useSocket is back", git_repo, store, registry={}, launcher=script,
         classifier=kind("implement"))
     assert "raise the backoff" in script.specs[0].prompt and "github.com/x/other" in script.specs[0].prompt
     task_id = store.list_tasks()[0]["id"]

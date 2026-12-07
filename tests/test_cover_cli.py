@@ -810,10 +810,10 @@ def _context_of(answer: dict | None) -> str:
 
 
 def test_a_dead_end_says_what_worked_instead_when_something_did(store):
-    p = store.open_problem("websocket reconnect loop", repo="github.com/x/y")
+    p = store.open_problem("websocket reconnect loop in useSocket", repo="github.com/x/y")
     store.add_fix(p, "raise the backoff to 30s", "failed", repo="github.com/x/y", why="loop is client side")
     store.add_fix(p, "debounce the reconnect on the client", "worked", repo="github.com/x/y")
-    context = _context_of(_prompt(store, "the websocket reconnect loop is back in the dashboard"))
+    context = _context_of(_prompt(store, "the websocket reconnect loop in useSocket is back in the dashboard"))
     assert "tried raise the backoff to 30s; failed: loop is client side; what worked: debounce the reconnect" \
         in context
 

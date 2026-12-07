@@ -54,9 +54,10 @@ def test_harness_turns_and_empty_prompts_are_not_tasks(store: Store):
 
 
 def test_known_dead_ends_reach_the_model_before_it_starts(store: Store):
-    p = store.open_problem("websocket reconnect loop", repo="github.com/x/y")
+    # Another repository's problem reaches the session on a word shaped like code (`useSocket`).
+    p = store.open_problem("websocket reconnect loop in useSocket", repo="github.com/x/y")
     store.add_fix(p, "raise the backoff to 30s", "failed", repo="github.com/x/y", why="loop is client side")
-    answer = prompt(store, "the websocket reconnect loop is back in the dashboard")
+    answer = prompt(store, "the websocket reconnect loop in useSocket is back in the dashboard")
     context = answer["hookSpecificOutput"]["additionalContext"]
     assert answer["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
     assert "raise the backoff to 30s" in context and "github.com/x/y" in context

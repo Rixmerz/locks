@@ -1,6 +1,8 @@
 """A repository's OpenSpec specs against its code: how far behind, the brief, the ending."""
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from locks import hooks, repo, specs
@@ -411,14 +413,17 @@ def test_links_are_expected_only_where_specs_and_a_livespec_index_are_both_there
         git_repo, tmp_path, monkeypatch):
     from .livespec_fixture import build
 
+    # The settings are read from the test's own locks home: a bare `{}` fell back to the person's
+    # real one, and failed wherever they had turned livespec off there.
+    env = {"LOCKS_HOME": os.environ["LOCKS_HOME"]}
     _spec_repo(git_repo)
-    assert not specs.links_expected(git_repo, {})  # no livespec index yet
+    assert not specs.links_expected(git_repo, env)  # no livespec index yet
     build(git_repo)
-    assert specs.links_expected(git_repo, {})
-    assert not specs.links_expected(git_repo, {"LOCKS_SPECS": "off"})
-    assert not specs.links_expected(git_repo, {"LOCKS_LIVESPEC": "off"})
-    assert not specs.links_expected(tmp_path / "nowhere", {})
-    assert not specs.links_expected(None, {})
+    assert specs.links_expected(git_repo, env)
+    assert not specs.links_expected(git_repo, {**env, "LOCKS_SPECS": "off"})
+    assert not specs.links_expected(git_repo, {**env, "LOCKS_LIVESPEC": "off"})
+    assert not specs.links_expected(tmp_path / "nowhere", env)
+    assert not specs.links_expected(None, env)
 
 
 @pytest.mark.parametrize("path", [

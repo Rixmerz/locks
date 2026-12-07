@@ -36,7 +36,7 @@ from locks import arms as arms_mod
 from locks import capabilities, risk
 from locks.matrix import READ_ONLY_KINDS
 from locks.store import Store
-from locks.text import clip, fold
+from locks.text import clip, fold, words
 
 #: A failure met by this many tasks in cells with no area in common is shared: every
 #: worker, and the orchestrator, may meet it.
@@ -176,14 +176,57 @@ def whole_line(d: Mapping[str, Any]) -> str:
             "`locks memory list --json` has it whole)")
 
 
+#: A token shaped like code, as a request writes it: a symbol (snake_case, camelCase, an error's
+#: name such as ModuleNotFoundError, `a::b`), a dotted name or file (`hooks.py`, `locks.hooks`, the
+#: file a path ends in), letters and digits together (`e2e`, `ES2020`), a flag (`--verify`).
+_SHAPED = re.compile(r"\w_\w|[a-z][A-Z]|\w\.\w|\w::\w|[A-Za-z]\d|\d[A-Za-z]|^--\w")
+#: Split at a slash too: `frontend/backend` in prose names no file, `src/x/hooks.py` names `hooks.py`.
+_TOKEN = re.compile(r"[\w#.:-]+")
+#: What a request quotes as code: a command, a tool's name, an error's text.
+_CODE = re.compile(r"`([^`]+)`")
+#: Files nearly every repository holds: shaped like code, and no evidence of one problem across projects
+#: (another project's dead end that asked to update README.md and CHANGELOG.md reached a brief here).
+_EVERY_REPOSITORY = frozenset((
+    "readme.md", "changelog.md", "claude.md", "agents.md", "contributing.md", "license.md",
+    "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "tsconfig.json",
+    "pyproject.toml", "uv.lock", "requirements.txt", "cargo.toml", "go.mod", "docker-compose.yml",
+))
+
+
+def specific_words(text: str) -> set[str]:
+    """The words of `text` that tell one problem from another wherever it was met: code-shaped
+    tokens and every word it quotes as code, folded as `words` folds them, less the files every
+    repository holds. Status words ("que tenemos", "listo", "hasta ahora") are none.
+    ponytail: shape only, no lexicon; a tool, a folder or an error text named in bare prose ("pytest
+    fails", "connection refused") is no specific word until it is quoted as code."""
+    found = [w for m in _CODE.finditer(text) for w in words(m.group(1), keep_stopwords=True)]
+    found += [t for t in _TOKEN.findall(text) if _SHAPED.search(t)]
+    return {w for t in found for w in words(t, keep_stopwords=True)} - _EVERY_REPOSITORY
+
+
+def _problem_words(problem: Mapping[str, Any]) -> set[str]:
+    """Every word of a problem the strict match reads: its title, symptom and fixes."""
+    fixes = problem.get("fixes") or ()
+    return set(words(" ".join([str(problem.get("title") or ""), str(problem.get("symptom") or ""),
+                               *(str(f.get("description") or "") for f in fixes)])))
+
+
 def dead_ends(store: Store, text: str, *, repo: str | None, role: str | None = None,
               areas: Sequence[str] = (), shared_only: bool = False, limit: int = 5,
               repo_dir: Path | None = None, base: str | None = None) -> list[dict]:
     """The dead ends a worker (or, `shared_only`, the orchestrating session) is shown: a
     strict match of the work's own text, kept to its cell, each with its scope. With the checkout and the
     `base` the worker starts from, what worked instead is said only when the task that found it is part of
-    `base` (`holds`): a fix on a branch not merged there is no fix of the tree the worker has."""
+    `base` (`holds`): a fix on a branch not merged there is no fix of the tree the worker has. A problem
+    of another repository is shown only when the text and the problem share a `specific_words` word."""
+    specific = specific_words(text)
+
     def keep(problem: Mapping[str, Any]) -> str | None:
+        if problem.get("repo") != repo and not specific & _problem_words(problem):
+            # Another project's problem matched on words any request holds ("que tenemos listo hasta
+            # ahora?" was handed three dead ends of another repository): it is shown only on a word
+            # that tells one problem from another, an error's name, a symbol, a file or a tool.
+            return None
         found = scope(problem, role=role, areas=areas)
         if shared_only:
             return found if found == "shared" else None

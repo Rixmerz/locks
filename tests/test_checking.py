@@ -571,7 +571,6 @@ def test_code_a_test_of_the_repository_imports_is_not_untested_in_a_javascript_l
 
 def test_a_change_the_orchestrator_reads_uses_the_work_s_own_directory_for_its_tests(git_repo, monkeypatch):
     from locks.orchestrate import _risk_of_change
-    monkeypatch.setattr(verifying, "_unlinked", lambda *a: [])
 
     class Plan:
         risk = risk.Risk("medium")
@@ -1074,19 +1073,20 @@ def test_the_cli_sets_a_step_s_ledger_part(git_repo, capsys, monkeypatch):
 def test_the_check_keeps_only_the_neighbours_that_measure(git_repo, store, verifier_on, monkeypatch):
     from locks import capabilities as caps
 
-    # rastro handed to writing work is held to evidence on the gate arm (`evidence.arm`): not this test's.
+    # A tool handed to writing work may be held to evidence on the gate arm (`evidence.arm`): not this test's.
     monkeypatch.setenv("LOCKS_EVIDENCE", "off")
-    registry = {"layout-inspector": caps.Capability("layout-inspector", {"command": sys.executable}),
-                "rastro": caps.Capability("rastro", {"command": sys.executable})}
+    registry = {"acme-measure": caps.Capability("acme-measure", {"command": sys.executable}, measures=True,
+                                                hint="measure the rendered page"),
+                "acme-browser": caps.Capability("acme-browser", {"command": sys.executable})}
     script = Script(passing(), check("pass"), write="app.py")
     report = run("fix the cart total", git_repo, store, registry=registry, launcher=script,
                  classifier=kind("implement"))
     assert report.status == "done"
     work, verifier = script.specs
-    assert set(work.mcp_servers) == {"layout-inspector", "rastro"}
-    assert set(verifier.mcp_servers) == {"layout-inspector"}
-    assert "mcp__layout-inspector" in verifier.allowed_tools and "mcp__rastro" not in verifier.allowed_tools
-    assert "layout-inspector: measure the rendered page" in verifier.append_system_prompt
+    assert set(work.mcp_servers) == {"acme-measure", "acme-browser"}
+    assert set(verifier.mcp_servers) == {"acme-measure"}
+    assert "mcp__acme-measure" in verifier.allowed_tools and "mcp__acme-browser" not in verifier.allowed_tools
+    assert "acme-measure: measure the rendered page" in verifier.append_system_prompt
 
 
 def test_the_check_of_a_change_to_rendered_ui_measures_it_even_when_the_work_did_not(git_repo, store, verifier_on):
@@ -1226,49 +1226,6 @@ def test_a_check_that_fails_drops_what_ran_beside_it_and_keeps_its_cost(git_repo
     assert len(dropped) == 1 and dropped[0]["data"]["cost_usd"] == pytest.approx(0.05)
     assert [e["data"]["seq"] for e in store.events_of(report.task_id, "verified")] == [2]
     assert store.attempts(report.task_id)[0]["cost_usd"] == pytest.approx(0.15)
-
-
-def test_the_independent_check_is_handed_the_code_index_read_only_where_the_repository_has_one(
-        git_repo, store, tmp_path, verifier_on, monkeypatch):
-    from .livespec_fixture import build
-    from .test_orchestrate import _livespec
-
-    build(git_repo)
-    script = Script(passing(), check("pass"), write="app.py")
-    run("fix the cart total", git_repo, store, registry={}, launcher=script, classifier=kind("implement"),
-        adapters=[_livespec(tmp_path)])
-    worker, verifier = script.specs
-    # The worker is handed no livespec at all: its brief carries what the index says.
-    assert "livespec" not in worker.mcp_servers and "mcp__livespec" not in worker.allowed_tools
-    assert "LOCKS_GUARD_ONLY" not in verifier.mcp_servers["livespec"].get("env", {})
-    server = verifier.mcp_servers["livespec"]
-    assert server["command"] == sys.executable and server["args"][:4] == ["-m", "locks.mcp_guard", "livespec", "--"]
-    assert "mcp__livespec" in verifier.allowed_tools
-    assert "Read-only: a call that would change the index is refused" in verifier.append_system_prompt
-    assert f'workspace="{git_repo.resolve()}"' in verifier.append_system_prompt
-
-
-def test_the_independent_check_gets_no_code_index_where_there_is_none(git_repo, store, tmp_path, verifier_on):
-    from .test_orchestrate import _livespec
-
-    script = Script(passing(), check("pass"), write="app.py")
-    run("fix the cart total", git_repo, store, registry={}, launcher=script, classifier=kind("implement"),
-        adapters=[_livespec(tmp_path)])
-    assert "livespec" not in script.specs[1].mcp_servers and "mcp__livespec" not in script.specs[1].allowed_tools
-
-
-def test_a_late_independent_check_is_handed_the_index_too(git_repo, store, tmp_path, late):
-    from .livespec_fixture import build
-    from .test_orchestrate import _livespec
-
-    build(git_repo)
-    script = Script(passing(), check("pass"), write="app.py")
-    run("fix the cart total", git_repo, store, Options(verify="true"), registry={}, launcher=script,
-        classifier=kind("implement"), adapters=[_livespec(tmp_path)])
-    verifier = script.specs[1]
-    assert verifier.mcp_servers["livespec"]["args"][2] == "livespec" and "mcp__livespec" in verifier.allowed_tools
-
-
 
 
 # --- the late independent check -------------------------------------------------------
@@ -1443,27 +1400,6 @@ def test_a_detached_process_that_fails_keeps_its_error(store, tmp_path):
     spool.write_bytes(b"not a pickle")
     orchestrate._detached(str(spool))
     assert "after-ending" in (home() / "hook-errors.log").read_text()
-
-
-def test_the_independent_check_is_told_what_the_code_index_says_the_change_reaches(git_repo, store, verifier_on,
-                                                                                  tmp_path):
-    from locks.adapters.livespec import Livespec
-
-    from .livespec_fixture import build
-
-    build(git_repo)
-    index = Livespec(env={"HOME": str(tmp_path / "home"), "PATH": "", "CLAUDE_CONFIG_DIR": str(tmp_path / "cc"),
-                          "LOCKS_HOME": str(home())})
-    (git_repo / "src").mkdir(exist_ok=True)
-    (git_repo / "src" / "billing.py").write_text("total = 0\n")
-    subprocess.run(["git", "add", "-A"], cwd=git_repo, check=True)
-    subprocess.run(["git", "commit", "-qm", "billing"], cwd=git_repo, check=True)
-    script = Script(passing(), check("pass"), write="src/billing.py")
-    report = run("fix the cart total in billing", git_repo, store, registry={}, launcher=script,
-                 classifier=kind("implement"), adapters=[index])
-    assert report.status == "done"
-    verifier = script.specs[1].prompt
-    assert "code index says this change reaches" in verifier and "SPEC-7" in verifier
 
 
 def test_what_the_independent_check_writes_in_the_work_it_reads_is_put_back(git_repo, store, verifier_on):

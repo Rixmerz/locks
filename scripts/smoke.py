@@ -48,7 +48,7 @@ def main() -> int:
     _git(repo, "add", "-A")
     _git(repo, "-c", "user.email=smoke@locks", "-c", "user.name=smoke", "commit", "-qm", "init")
     env = {**os.environ, "LOCKS_HOME": str(home), "LOCKS_TRACE": "on", "LOCKS_AUTOWORK": "off",
-           "LOCKS_LIVESPEC": "off", "LOCKS_NOTES": "off", "LOCKS_LATE_VERIFIER": "off"}
+           "LOCKS_NOTES": "off", "LOCKS_LATE_VERIFIER": "off"}
     run = subprocess.run([str(ROOT / "bin" / "locks"), "run", REQUEST, "--repo", str(repo), "--verify", CHECK],
                          capture_output=True, text=True, env=env, timeout=1200, check=False)
     failed: list[str] = []

@@ -1,7 +1,7 @@
 """A guard between a worker and an MCP server: the calls a worker nobody watches
 must not make are refused here, not only asked of it in its prompt.
 
-    python -m locks.mcp_guard rastro -- rastro mcp --routines=off
+    python -m locks.mcp_guard outbound -- <the server's command>
 
 It runs the server as a child and passes JSON-RPC lines both ways (MCP over
 stdio is one JSON message per line). A `tools/call` the policy refuses never
@@ -17,32 +17,6 @@ keeps only its params' `name`, `arguments` and `_meta`, so the server reads
 exactly what was screened. Two keys that differ only in case (`method` and
 `Method`) refuse the message: a server that folds case would read one of them
 where the guard read the other. A batch is screened item by item.
-
-The `rastro` policy keeps a worker to the app its task runs:
-
-- a browser profile is refused: it holds the person's logins;
-- writes and uploads are let through only to loopback hosts (localhost,
-  127.x, ::1): the app under test, never a real site;
-- saved routines and the profile list are refused: a routine can write with
-  the person's logins;
-- every call runs in rastro's session `locks-worker`, so a worker never picks
-  up a session of the person's, with what it was bound to.
-
-The `engram` policy keeps a worker to reading its own project's memory:
-
-- only engram's reading tools pass: a save, an update, a delete, a judgment or
-  a session call never reaches the store (what a worker learned reaches engram
-  through locks, after a pass);
-- every call is held to the project locks resolved (`ENGRAM_PROJECT`): another
-  project, every project, and personal scope (which reads across projects) are
-  refused.
-
-The `livespec` policy keeps a worker to reading the code index:
-
-- only livespec's reading tools pass: indexing, linking, syncing or exporting specs, creating,
-  updating or deleting one never reaches the index (a tool's own `readOnlyHint` is not trusted:
-  `export_openspec` carries it and writes files), so the independent check that is handed the
-  index can look at the change and touch nothing.
 
 The `outbound` policy holds the tools that act on the world (a capability lists
 them under `outbound`) to the loop the worker's task is a round of
@@ -60,7 +34,6 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
-import ipaddress
 import json
 import os
 import subprocess
@@ -71,87 +44,6 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO
-
-SESSION = "locks-worker"
-#: rastro's own tools; any other name is a saved routine exposed as a tool.
-RASTRO_TOOLS = frozenset({"rastro_open", "rastro_view", "rastro_read", "rastro_act", "rastro_navigate",
-                          "rastro_effects", "rastro_trace", "rastro_request", "rastro_history", "rastro_detail",
-                          "rastro_export"})
-RASTRO_REFUSED = frozenset({"rastro_profiles", "rastro_routines", "rastro_routine_run"})
-
-
-def loopback(host: str) -> bool:
-    """A host a write may go to: this machine only."""
-    value = host.strip().lower()
-    if "://" in value:
-        value = value.split("://", 1)[1]
-    value = value.split("/", 1)[0].split("@")[-1]
-    if value.startswith("["):
-        value = value[1:].split("]", 1)[0]
-    elif value.count(":") == 1:
-        value = value.split(":", 1)[0]
-    if value == "localhost" or value.endswith(".localhost"):
-        return True
-    try:
-        return ipaddress.ip_address(value).is_loopback
-    except ValueError:
-        return False
-
-
-def rastro(name: str, arguments: Mapping[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    """Why a call is refused (None when it is not), and its arguments as sent on."""
-    args = dict(arguments)
-    if name in RASTRO_REFUSED or name not in RASTRO_TOOLS:
-        return (f"{name} is not for a worker: saved routines and browser profiles can act with the person's "
-                "logins"), args
-    if name == "rastro_open":
-        if args.get("profile"):
-            return "a browser profile holds the person's logins: open without one", args
-        for key in ("allowWrite", "allowUpload"):
-            hosts = args.get(key) or []
-            if not isinstance(hosts, list):
-                return f"{key} is a list of hosts", args
-            others = [h for h in hosts if not isinstance(h, str) or not loopback(h)]
-            if others:
-                return (f"{key} reaches only the app on this machine (localhost); refused for "
-                        f"{', '.join(map(str, others))}"), args
-    args["session"] = SESSION
-    return None, args
-
-
-#: engram's tools that only read.
-ENGRAM_READ = frozenset({"mem_search", "mem_context", "mem_timeline", "mem_get_observation", "mem_current_project",
-                         "mem_stats"})
-
-
-def engram(name: str, arguments: Mapping[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    args = dict(arguments)
-    if name not in ENGRAM_READ:
-        return f"{name} changes engram's store; a worker only reads it, and locks saves what it learned", args
-    project = os.environ.get("ENGRAM_PROJECT", "")
-    if args.get("all_projects") or args.get("scope") == "personal":
-        return f"a worker reads only this project's memory ({project or 'its own'})", args
-    if args.get("project") not in (None, "", project):
-        return f"a worker reads only this project's memory ({project}), not {args['project']}", args
-    if project:
-        args["project"] = project
-    return None, args
-
-
-#: livespec's tools that only read the index (and the repository's files), by name: the list is
-#: the policy, so a tool livespec adds later is refused until it is read and added here.
-LIVESPEC_READ = frozenset({
-    "quick_orient", "find_symbol", "who_calls", "who_does_this_call", "analyze_impact", "git_diff_impact",
-    "get_symbol_source", "get_spec_implementation", "list_specs", "audit_coverage", "find_orphan_tests",
-    "find_dead_code", "search", "get_project_overview", "find_endpoints", "find_legacy_flows",
-    "grep_in_indexed_files", "validate_openspec", "list_spec_changes", "get_spec_change", "read_unit",
-    "resolve_location", "search_similar"})
-
-
-def livespec(name: str, arguments: Mapping[str, Any]) -> tuple[str | None, dict[str, Any]]:
-    if name not in LIVESPEC_READ:
-        return f"{name} may change the index or the specs; this worker only reads them", dict(arguments)
-    return None, dict(arguments)
 
 
 def locks_home(env: Mapping[str, str]) -> Path:
@@ -211,7 +103,7 @@ def outbound(name: str, arguments: Mapping[str, Any], env: Mapping[str, str] | N
 
 
 POLICIES: Mapping[str, Callable[[str, Mapping[str, Any]], tuple[str | None, dict[str, Any]]]] = {
-    "rastro": rastro, "engram": engram, "livespec": livespec, "outbound": outbound}
+    "outbound": outbound}
 
 
 #: JSON-RPC's error codes the guard answers with itself.

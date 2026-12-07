@@ -1,19 +1,17 @@
 """A task whose surfaces leave out the tests that pin the behaviour it changes: its check fails only
 in those tests, a climb cannot touch them, so it stops at once as a decision with the files to widen
-by; and the plan warns before the first attempt when the code index knows such tests."""
+by."""
 from __future__ import annotations
-
-from types import SimpleNamespace
 
 import pytest
 
-from locks import dispatch, orchestrate, stops, surfaces
+from locks import dispatch, stops, surfaces
 from locks.escalate import Attempt, Failure, Move, decide
 from locks.matrix import LADDERS, Cell
 from locks.orchestrate import Options, run
 
 from .conftest import git
-from .test_orchestrate import Script, _livespec, kind, ok
+from .test_orchestrate import Script, kind, ok
 
 #: Fails only while the worker's file is there, so the base passes and every failure is the work's.
 OUTSIDE = "if [ -f f.py ]; then echo 'FAILED tests/test_old.py::test_pins_the_old - assert 1 == 2'; exit 1; fi"
@@ -128,45 +126,3 @@ def test_the_base_comparison_still_wins_over_the_surface_stop(git_repo, store):
                  Options(surfaces=("f.py",), verify=check), registry={}, launcher=script,
                  classifier=kind("implement"))
     assert report.status == "done"
-
-
-# --- the plan's warning -----------------------------------------------------------------------
-
-
-def _plan(git_repo, store, tmp_path, *surface, adapters=None):
-    return run("parse_amount rounds wrong", git_repo, store, Options(dry_run=True, surfaces=tuple(surface)),
-               registry={}, classifier=kind("implement"),
-               adapters=[_livespec(tmp_path)] if adapters is None else adapters).plan
-
-
-def test_the_plan_names_the_tests_the_index_says_exercise_the_surfaces_and_the_surfaces_leave_out(
-        git_repo, store, tmp_path):
-    from .livespec_fixture import build
-
-    build(git_repo)
-    the_plan = _plan(git_repo, store, tmp_path, "src/parse.py")
-    line = next(r for r in the_plan.reasons if r.startswith("this task's surfaces leave out"))
-    assert "tests/test_parse.py" in line and "needs them in its surfaces" in line
-    assert line in orchestrate.warnings(the_plan.reasons)
-    assert sum(r.startswith("this task's surfaces leave out") for r in the_plan.reasons) == 1
-
-
-def test_the_plan_is_silent_when_the_test_is_in_the_surfaces_there_is_no_index_or_no_surface(
-        git_repo, store, tmp_path):
-    from .livespec_fixture import build
-
-    left_out = "this task's surfaces leave out"
-    assert not any(r.startswith(left_out) for r in _plan(git_repo, store, tmp_path, "src/parse.py",
-                                                         "tests/test_parse.py").reasons)
-    assert not any(r.startswith(left_out) for r in _plan(git_repo, store, tmp_path, "src/parse.py").reasons)  # no index
-    build(git_repo)
-    assert not any(r.startswith(left_out) for r in _plan(git_repo, store, tmp_path).reasons)  # no surfaces
-    assert not any(r.startswith(left_out) for r in _plan(git_repo, store, tmp_path, "src/billing.py").reasons)
-
-
-def test_the_plan_names_up_to_six_tests_and_the_rest_by_count():
-    rows = [(f"tests/test_{n}.py",) for n in range(8)] + [("src/api.py",)]
-    adapter = SimpleNamespace(_reach=lambda files, status: ([], rows))
-    (line,) = orchestrate._tests_left_out(("src/parse.py",), None, [(adapter, None)])
-    assert "8 test(s)" in line and "tests/test_5.py" in line and "tests/test_6.py" not in line
-    assert "and 2 more" in line and "src/api.py" not in line

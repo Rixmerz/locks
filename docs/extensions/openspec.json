@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "openspec",
+  "description": "a repository's OpenSpec specs: its project file in a writing worker's brief, each requirement a requirement of the independent check",
+  "when": {"kinds": ["implement", "feature", "refactor", "debug-repro", "debug-unclear", "ui"], "exists": "openspec"},
+  "brief": {"files": ["openspec/project.md"], "chars": 4000},
+  "criteria": {"files": ["openspec/specs/**/spec.md"], "pattern": "^###\\s+Requirement:\\s*(.+?)\\s*$"},
+  "ending": {"offer": "where the change altered behaviour an OpenSpec spec describes and wrote no spec, queue the docs task that updates it"}
+}

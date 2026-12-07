@@ -30,15 +30,14 @@ def test_off_by_default() -> None:
 
 
 def test_tool_call_is_tagged_and_masked(on: dict[str, str]) -> None:
-    event = {"session_id": "s1", "tool_name": "mcp__plugin_livespec_livespec__search_code",
+    event = {"session_id": "s1", "tool_name": "mcp__plugin_graph_graph__search_code",
              "tool_input": {"q": "token sk-abcdefghijklmnopqrstuv"}, "tool_response": {"ok": True}}
     trace.hook("PostToolUse", event, on)
     rows = trace.records(on, "s1")
-    assert [r["tag"] for r in rows] == ["hook:PostToolUse", "tool:mcp__plugin_livespec_livespec__search_code"]
-    assert rows[1]["livespec_tool"] == "search_code"
+    assert [r["tag"] for r in rows] == ["hook:PostToolUse", "tool:mcp__plugin_graph_graph__search_code"]
     assert "[secret]" in rows[1]["input"]["q"] and "sk-abc" not in json.dumps(rows)
     info = trace.summary(on, "s1")
-    assert info["livespec_calls"] == {"search_code": 1}
+    assert info["tools"] == {"mcp__plugin_graph_graph__search_code": 1}
 
 
 def test_hook_main_traces_event_injection_and_transcript(on: dict[str, str], tmp_path: Path) -> None:

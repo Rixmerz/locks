@@ -39,7 +39,6 @@ from locks import (
     host_fork,
     isolate,
     launch,
-    manifests,
     models,
     notes,
     preflight,
@@ -56,12 +55,10 @@ from locks import (
 from locks import capabilities as caps
 from locks import criteria as criteria_mod
 from locks import critique as critique_mod
-from locks import dossier as dossier_mod
 from locks import evidence as evidence_mod
 from locks import extensions as extensions_mod
 from locks import findings as findings_mod
 from locks import ledger as ledger_mod
-from locks import method as method_mod
 from locks import methods as methods_mod
 from locks import outside as outside_mod
 from locks import planning as planning_mod
@@ -69,9 +66,7 @@ from locks import predict as predict_mod
 from locks import read_handoff as read_handoff_mod
 from locks import risk as risk_mod
 from locks import services as services_mod
-from locks import specs as specs_mod
 from locks import surfaces as surfaces_mod
-from locks.adapters import Adapter
 from locks.briefing import (
     _SCOPE_SAID as _SCOPE_SAID,
 )
@@ -92,9 +87,6 @@ from locks.briefing import (
 )
 from locks.briefing import (
     TASK_LABEL as TASK_LABEL,
-)
-from locks.briefing import (
-    _equip as _equip,
 )
 from locks.briefing import (
     _read_handoff as _read_handoff,
@@ -286,9 +278,6 @@ from locks.ending import (
 from locks.ending import (
     _spawn as _spawn,
 )
-from locks.ending import (
-    _to_engram as _to_engram,
-)
 from locks.escalate import (
     MAX_TURNS_CEILING,
     REPLAN,
@@ -340,6 +329,9 @@ from locks.needs import (
     _START_SERVERS as _START_SERVERS,
 )
 from locks.needs import (
+    UNMEASURED as UNMEASURED,
+)
+from locks.needs import (
     _all_listening as _all_listening,
 )
 from locks.needs import (
@@ -367,16 +359,10 @@ from locks.planning import (
     LARGE_POINTS as LARGE_POINTS,
 )
 from locks.planning import (
-    LEFT_OUT_TESTS as LEFT_OUT_TESTS,
-)
-from locks.planning import (
     REFUSALS_WINDOW as REFUSALS_WINDOW,
 )
 from locks.planning import (
     REFUSED_IN_TASKS as REFUSED_IN_TASKS,
-)
-from locks.planning import (
-    _bring_current as _bring_current,
 )
 from locks.planning import (
     _caller_kind as _caller_kind,
@@ -391,13 +377,7 @@ from locks.planning import (
     _team as _team,
 )
 from locks.planning import (
-    _tests_left_out as _tests_left_out,
-)
-from locks.planning import (
     _with_role as _with_role,
-)
-from locks.planning import (
-    adopted as adopted,
 )
 from locks.planning import (
     plan as plan,
@@ -603,31 +583,19 @@ from locks.verifying import (
     _clean_answer as _clean_answer,
 )
 from locks.verifying import (
-    _correct_lines as _correct_lines,
-)
-from locks.verifying import (
     _fixing as _fixing,
 )
 from locks.verifying import (
     _found_check as _found_check,
 )
 from locks.verifying import (
-    _impact as _impact,
-)
-from locks.verifying import (
     _independent_check as _independent_check,
-)
-from locks.verifying import (
-    _index_servers as _index_servers,
 )
 from locks.verifying import (
     _judged as _judged,
 )
 from locks.verifying import (
     _late_check as _late_check,
-)
-from locks.verifying import (
-    _links as _links,
 )
 from locks.verifying import (
     _merged as _merged,
@@ -666,16 +634,10 @@ from locks.verifying import (
     _undecided as _undecided,
 )
 from locks.verifying import (
-    _unlinked as _unlinked,
-)
-from locks.verifying import (
     _verifier_env as _verifier_env,
 )
 from locks.verifying import (
     kept_evidence as kept_evidence,
-)
-from locks.verifying import (
-    reask_lines as reask_lines,
 )
 from locks.verifying import (
     recheck_lines as recheck_lines,
@@ -783,14 +745,14 @@ def carries_work(attempt: Attempt) -> bool:
 
 
 #: Plan lines that read the same task after task in a repository: said once a day there.
-_REPEATED = ("CI also runs", "CI: ", "engram: ", "layout-inspector: ", "livespec: ", "specs: ", "tracer: ",
-             "this task spans ", "base: ", manifests.PREFIX)
+_REPEATED = ("CI also runs", "CI: ", UNMEASURED,
+             "this task spans ", "base: ")
 SAID_META = "said:"
 
 
 def repeats(line: str) -> bool:
-    """Whether a plan line is one a repository hears the same on every task: a neighbour's
-    state, the CI jobs a check leaves out, a role's capability that is not there."""
+    """Whether a plan line is one a repository hears the same on every task: the CI jobs a
+    check leaves out, a role's capability that is not there."""
     return line.startswith(_REPEATED) or " is not in your registry " in line
 
 
@@ -813,11 +775,10 @@ def said_today(store: Store, key: str | None, lines: Sequence[str], *, today: st
 
 def foresee(text: str, repo_dir: Path, store: Store, options: Options) -> list[str]:
     """What a task's plan will warn of when it starts, said before it does: a dry
-    plan, classified by rules alone and with no neighbour asked, since a neighbour's
-    notes warn of nothing."""
+    plan, classified by rules alone."""
     dry = dataclasses.replace(options, dry_run=True, use_model_classifier=False)
     registry = caps.load_all(home() / "capabilities.json")
-    return warnings(plan(text, repo_dir.resolve(), store, dry, registry, adapters=()).reasons)
+    return warnings(plan(text, repo_dir.resolve(), store, dry, registry).reasons)
 
 
 @dataclasses.dataclass(eq=False)
@@ -864,7 +825,6 @@ class _Run:
     # The worktree and the brief.
     no_worktree: str | None = None
     filled: list[str] = dataclasses.field(default_factory=list)
-    spec_first: Any = False
     declared_read_only: bool = False
     context: list[str] = dataclasses.field(default_factory=list)
     workdir: Path = Path()
@@ -944,7 +904,6 @@ def run(
     registry: Mapping[str, caps.Capability] | None = None,
     launcher: Launcher | None = None,
     classifier: Callable[[str], Classification] | None = None,
-    adapters: Sequence[Adapter] | None = None,
     task_id: int | None = None,
     session_id: str | None = None,
     history: Sequence[Attempt] = (),
@@ -962,7 +921,7 @@ def run(
     `_independent`, `_record`, and `_conclude` or `_move` (which end the run) or `_next_try`; and, however
     it ended, `_close`."""
     s = _prepare(text, repo_dir, store, options, registry=registry, launcher=launcher,
-                 classifier=classifier, adapters=adapters, task_id=task_id, session_id=session_id,
+                 classifier=classifier, task_id=task_id, session_id=session_id,
                  history=history, notes_ask=notes_ask, progress=progress, known_findings=known_findings)
     if isinstance(s, Report):
         return s  # a dry run: the plan and nothing else
@@ -1001,7 +960,7 @@ def run(
 
 def _prepare(text: str, repo_dir: Path, store: Store, options: Options | None, *,
              registry: Mapping[str, caps.Capability] | None, launcher: Launcher | None,
-             classifier: Callable[[str], Classification] | None, adapters: Sequence[Adapter] | None,
+             classifier: Callable[[str], Classification] | None,
              task_id: int | None, session_id: str | None, history: Sequence[Attempt],
              notes_ask: notes.Ask | None, progress: Callable[[str], None] | None,
              known_findings: Sequence[Mapping[str, str]]) -> _Run | Report:
@@ -1019,8 +978,7 @@ def _prepare(text: str, repo_dir: Path, store: Store, options: Options | None, *
         options = dataclasses.replace(options, surfaces=widened)
         if progress:
             progress(f"locks: surfaces also hold {widened[-1]}, the client the Prisma schema generates")
-    the_plan = plan(text, repo_dir, store, options, registry, classifier=classifier, adapters=adapters,
-                    say=progress)
+    the_plan = plan(text, repo_dir, store, options, registry, classifier=classifier)
     # The checks the extensions this task took add to a writing task's (`locks.extensions`); the tools of one
     # its trial left out are not handed.
     extended = list(the_plan.extensions) if the_plan.kind not in READ_ONLY_KINDS else []
@@ -1100,10 +1058,7 @@ def _announce(s: _Run) -> None:
     if not options.max_turns and the_plan.turns is None and turns_for(the_plan.kind) != DEFAULT_TURNS:
         the_plan.reasons.append(f"{the_plan.kind} work starts with {turns_for(the_plan.kind)} turns: "
                                 f"at {DEFAULT_TURNS} its attempts ran out")
-    if told := manifests.plan_line(manifests.read_all()):
-        the_plan.reasons.append(told)
-    the_plan.quiet = said_today(store, repo.key(repo_dir), [*the_plan.reasons,
-                                                           *(st.line() for st in the_plan.neighbours)])
+    the_plan.quiet = said_today(store, repo.key(repo_dir), the_plan.reasons)
     warned = warnings(the_plan.reasons)
     for reason in warned:
         if reason not in the_plan.quiet:
@@ -1113,7 +1068,7 @@ def _announce(s: _Run) -> None:
                     risk=the_plan.risk.data(), points=the_plan.points.points,
                     points_why=list(the_plan.points.reasons), standard=the_plan.standard,
                     ladder=[x.label for x in the_plan.ladder], reasons=the_plan.reasons,
-                    neighbours=[st.line() for st in the_plan.neighbours], plan_s=round(plan_s, 2),
+                    plan_s=round(plan_s, 2),
                     quiet=sorted(the_plan.quiet),
                     **({"probation": the_plan.probation} if the_plan.probation else {}),
                     **({predict_mod.KEY: the_plan.predicted} if the_plan.predicted else {}),
@@ -1122,16 +1077,13 @@ def _announce(s: _Run) -> None:
 
 def _make_worktree(s: _Run) -> None:
     """The task's worktree, or why it has none, and the lines of context a fresh or resumed worktree owes the worker."""
-    text, repo_dir, store, the_plan, task, key = s.text, s.repo_dir, s.store, s.the_plan, s.task, s.key
+    text, repo_dir, store, the_plan, task = s.text, s.repo_dir, s.store, s.the_plan, s.task
     say = s.say
     s.filled = []
     # Why the task's worktree could not be made, in one line. It stops the task before its first
     # attempt, resumable, instead of leaving it `running` under a process that is about to exit.
     s.no_worktree = None
     s.writes = the_plan.kind not in READ_ONLY_KINDS
-    # A build in a repository the person made spec-first owes its spec (`locks.specs`).
-    s.spec_first = (s.writes and the_plan.kind in specs_mod.FIRST_KINDS and config.enabled("specs", os.environ)
-                    and (repo_dir / specs_mod.OPENSPEC).is_dir() and specs_mod.first(store, key))
     s.declared_read_only = declares_read_only(the_plan.kind, task.get("body") or task.get("title") or "")
     if not s.options.verify and s.options.run_verify and s.writes and not s.declared_read_only:
         # A workflow step with no kind of its own was classified into one that writes:
@@ -1245,20 +1197,6 @@ def _context(s: _Run) -> None:
                       "primer_nature": cells.nature_of(the_plan.kind)}
             if arm == "primer":
                 s.context.append(cells.primer_text(lines))
-    # What livespec's index held on the request, read by locks: briefed by the dossier trial
-    # (`locks.dossier`) per repository and nature of work, a resume keeping its first brief's arm.
-    # Only the worker's text differs between the arms; what locks read for itself stays.
-    dossier_brief: dict[str, Any] = {}
-    briefed_dossier = False
-    if the_plan.dossier_text and dossier_mod.briefed():
-        briefed_dossier = True
-        if dossier_mod.enabled():
-            nature = dossier_mod.nature_of(the_plan.kind)
-            arm, why = dossier_mod.arm_for(store, key, task["id"], nature)
-            dossier_brief = {dossier_mod.KEY: arm, dossier_mod.WHY_KEY: why, dossier_mod.NATURE_KEY: nature}
-            briefed_dossier = arm == "dossier"
-        if briefed_dossier:
-            s.context.append(the_plan.dossier_text)
     # Which role and which version of its text this worker wears, and the role's lessons here:
     # given or withheld by their trial, and kept either way so the arms can be compared.
     # The notes the brief carries are kept too, so a worker-learned one is proven or dropped by
@@ -1360,20 +1298,6 @@ def _context(s: _Run) -> None:
                     **the_plan.extension_arms,
                     system_chars=len(worn_brief.system_prompt) if worn_brief is not None else 0,
                     skills=len(worn_brief.skills) if worn_brief is not None else 0,
-                    # The dossier locks read from the index and briefed (`Livespec.dossier`): its size,
-                    # and how many symbols and specs it carried. Absent: none was briefed.
-                    **({"livespec_chars": the_plan.dossier["chars"],
-                        "livespec_symbols": the_plan.dossier["symbols"],
-                        "livespec_specs": the_plan.dossier["specs"],
-                        # livespec's index describes the person's checkout; a worker in a worktree edits
-                        # a copy of it, so what the index answers is the base, not its own work so far.
-                        "livespec_index_of": "checkout" if s.workdir.resolve() != repo_dir.resolve() else "workdir"}
-                       if the_plan.dossier and briefed_dossier else {}),
-                    **dossier_brief,
-                    # Each adopted neighbour's state when this brief was written: a brief with no
-                    # dossier says why (absent, stale, unreadable), never left to guess.
-                    **({"neighbours": {st.name: st.state + (f": {clip(st.detail, 160)}" if st.detail else "")
-                                       for st in the_plan.neighbours}} if the_plan.neighbours else {}),
                     **primed, **handed_reads, **worn, **trunked, **host_forked, **evidenced,
                     **methodical, **critiqued, **(the_plan.recalled or {}),
                     **({notes.BRIEFED: [int(n["id"]) for n in the_plan.notes]} if the_plan.notes else {}),
@@ -1465,13 +1389,6 @@ def _ground(s: _Run) -> None:
         report.stop = stops.Stop("environment", f"its worktree could not be made: {no_worktree}"[:500],
                                  extra={"starved": "disk"} if launch.NO_SPACE.search(no_worktree or "") else {})
         report.status, report.summary = "blocked", report.stop.reason
-    elif options.ready and (unready := method_mod.unready(
-            repo_dir, f"{task.get('title') or ''}\n{task.get('body') or ''}")):
-        # The slice's Definition of Ready is not met in its files: no worker is spent to find that out.
-        report.stop = stops.Stop("unready", "the slice is not ready: it lacks " + "; ".join(unready),
-                                 extra={"missing": unready})
-        store.add_event(task["id"], "unready", missing=unready)
-        report.status, report.summary, s.ready = "blocked", report.stop.reason, False
     elif options.verify and not (flight := _preflight(
             options.verify, workdir, task, store, say,
             installing=bool(workspace is not None and workspace.stale))).ok:
@@ -1511,12 +1428,11 @@ def _attempt_spec(s: _Run) -> _Try:
     run_env, briefing, deciding, base_commit, cell = s.run_env, s.briefing, s.deciding, s.base_commit, s.cell
     turns, decision, aside, resume, interrupted = s.turns, s.decision, s.aside, s.resume, s.interrupted
     _check_cancel(store, task["id"])
-    t.selection = _equip(_with_role(caps.select(
+    t.selection = _with_role(caps.select(
         registry, the_plan.kind, failed_before=bool(attempts), workdir=workdir,
         paths=touched_paths(text, options, [*changed, *(isolate.changed(workspace) if workspace else ())]),
         reading=not writes or declared_read_only,
-        asked=asks_to_browse(text, options)), the_plan.role, registry, workdir), the_plan, repo_dir,
-        workdir)
+        asked=asks_to_browse(text, options)), the_plan.role, registry, workdir)
     # A tool that acts answers to the loop the task is a round of, or to none.
     t.selection = caps.for_loop(t.selection, options.loop, home())
     # Numbered as the store numbers it: a resumed task's attempts go on from its last, and
@@ -1850,27 +1766,12 @@ def _own_check(s: _Run, t: _Try) -> None:
 
 
 def _owed(s: _Run, t: _Try) -> None:
-    """What a pass still owes before it counts: its spec, the neighbour's measurement, a review that read code,
+    """What a pass still owes before it counts: the neighbour's measurement, a review that read code,
     a plan's blind read."""
     text, store, launcher, the_plan, task = s.text, s.store, s.launcher, s.the_plan, s.task
     attempts, changed, options, workspace = s.attempts, s.changed, s.options, s.workspace
-    spec_first, held_to, critic_arm, pinned_start = s.spec_first, s.held_to, s.critic_arm, s.pinned_start
+    held_to, critic_arm, pinned_start = s.held_to, s.critic_arm, s.pinned_start
     deciding = s.deciding
-    if t.result.passed and spec_first and (owed := specs_mod.owed(the_plan.kind, sorted(
-            {*changed, *(isolate.changed(workspace) if workspace else t.result.changed_paths)}))):
-        # A spec-first repository takes no build without its spec: the first such pass goes
-        # back to the same worker, in its own session, to write it; a second stands as work
-        # with one point for the orchestrator, kept on its branch.
-        again = any(a.shape.startswith(specs_mod.FIRST_SHAPE) for a in attempts)
-        why = specs_mod.first_shape(owed)
-        t.result = dataclasses.replace(
-            t.result, passed=False, verdict="",
-            failure=Failure.SPEC_BUG if again else Failure.INCONCLUSIVE,
-            shape="" if again else why,
-            summary=f"{why}{' again' if again else ''}: {t.result.summary}")
-        if again:
-            t.stands = "locks" if options.verify else "worker"
-        store.add_event(task["id"], "spec_owed", seq=t.nth, paths=owed[:50], again=again)
     if t.result.passed and held_to and (unmet := evidence_mod.owed(
             store, task["id"], t.nth, t.selection.names,
             sorted({*changed, *(isolate.changed(workspace) if workspace else t.result.changed_paths)}),
@@ -1924,7 +1825,7 @@ def _owed(s: _Run, t: _Try) -> None:
 def _independent(s: _Run, t: _Try) -> None:
     """The independent check of a pass (or its deferral, or the one that ran beside locks' own),
     and the ledger a deciding step settles."""
-    text, repo_dir, store, registry, launcher = s.text, s.repo_dir, s.store, s.registry, s.launcher
+    text, store, registry, launcher = s.text, s.store, s.registry, s.launcher
     the_plan, task, report, say, changed, timing = s.the_plan, s.task, s.report, s.say, s.changed, s.timing
     options, workspace, workdir, instruction = s.options, s.workspace, s.workdir, s.instruction
     verifying, late, deciding, base_commit = s.verifying, s.late, s.deciding, s.base_commit
@@ -1956,8 +1857,7 @@ def _independent(s: _Run, t: _Try) -> None:
             say(f"locks: #{task['id']} attempt {t.nth} passed; {sampled.why}")
         elif needed and late:
             s.deferred = {"cell": cell, "spec": t.spec, "changed": so_far, "nth": t.nth,
-                          "impact": _impact(the_plan, so_far, repo_dir, workdir=workdir, base=base_commit),
-                          "index": _index_servers(the_plan, repo_dir, workdir),
+                          "impact": list(the_plan.seen_risks),
                           "rules": [n for n in the_plan.notes if n.get("kind") == notes.CONSTRAINT],
                           "generated": list(report.check_output), "instruction": instruction}
             store.add_event(task["id"], "verifier_deferred", seq=t.nth, risk=the_plan.risk.tier,
@@ -1975,8 +1875,7 @@ def _independent(s: _Run, t: _Try) -> None:
                 say=say, outgrew=t.outgrew, registry=registry,
                 rules=[n for n in the_plan.notes if n.get("kind") == notes.CONSTRAINT],
                 rows=_fixing(options), ahead=_tolerating(t.ahead, report.check_output),
-                impact=_impact(the_plan, so_far, repo_dir, workdir=workdir, base=base_commit),
-                index=_index_servers(the_plan, repo_dir, workdir), snapshots=workspace is not None,
+                impact=list(the_plan.seen_risks), snapshots=workspace is not None,
                 sampled=sampled.why if sampled is not None else "", generated=report.check_output,
                 instruction=instruction)
             t.ahead = None
@@ -2013,8 +1912,8 @@ def _record(s: _Run, t: _Try) -> None:
     report.served.append(t.result.served_model)
     report.cost_usd += t.result.cost_usd
     # The worker's tool calls reach the store only once the hooks' log is read into it: once
-    # here, before anything of this attempt is read from it (its livespec calls, each
-    # capability's, whether any call was logged, how it worked). A load that fails leaves the
+    # here, before anything of this attempt is read from it (each
+    # capability's calls, whether any call was logged, how it worked). A load that fails leaves the
     # record as it was; it never fails the run.
     with contextlib.suppress(Exception):
         habits.load_events(store)
@@ -2039,9 +1938,6 @@ def _record(s: _Run, t: _Try) -> None:
                     continued=bool(t.spec.resume_session) and not t.result.fresh,
                     **({"fresh": t.result.fresh} if t.result.fresh else {}),
                     changed=list(t.result.changed_paths)[:50],
-                    # Whether it used the code index it was handed, and which calls (`locks stats`).
-                    **({"livespec_calls": used} if (used := _livespec_calls(
-                        store, task["id"], t.nth, t.selection.names)) is not None else {}),
                     # Every capability it was handed, and the calls of its tools (`evidence.calls`).
                     **({"capability_calls": evidence_mod.calls(store, task["id"], t.nth, t.selection.names)}
                        if t.selection.names else {}),
@@ -2101,9 +1997,9 @@ def _record(s: _Run, t: _Try) -> None:
 
 def _conclude(s: _Run, t: _Try) -> bool:
     """End the run on a stop the check set or on a pass. True when the run is over."""
-    repo_dir, store, the_plan, task, key, report = s.repo_dir, s.store, s.the_plan, s.task, s.key, s.report
-    history, attempts, changed, workspace, workdir = s.history, s.attempts, s.changed, s.workspace, s.workdir
-    reach, role_name, base_commit, cell = s.reach, s.role_name, s.base_commit, s.cell
+    store, the_plan, task, key, report = s.store, s.the_plan, s.task, s.key, s.report
+    history, attempts = s.history, s.attempts
+    reach, role_name, cell = s.reach, s.role_name, s.cell
     if t.review_stop is not None:
         report.stop = t.review_stop
         report.status, report.summary = "blocked", t.review_stop.reason
@@ -2122,12 +2018,6 @@ def _conclude(s: _Run, t: _Try) -> bool:
                 report.constraints = t.result.constraints
             else:
                 report.learned = (*report.learned, *t.result.constraints)
-        for adapter, status in the_plan.active:
-            report.impact += adapter.assess(t.result.changed_paths, repo_dir, status)
-        # What git says the work changed, as the independent check is given it: a result's own
-        # list is the worker's launch's and may hold less.
-        wrote = list(isolate.changed(workspace)) if workspace else sorted({*changed, *t.result.changed_paths})
-        report.impact += _links(the_plan, wrote, workdir, base_commit)
         if any(not a.passed and not a.raced for a in attempts) or store.task_has_failed_fix(task["id"]):
             # A pass after failures, in this run or an earlier one (a resume that started
             # fresh passes on its first attempt here): the problem they opened is solved. A race's
@@ -2296,7 +2186,7 @@ def _end_task(s: _Run) -> str:
     """The task's final status, its lane, its size and its `finished` event, and the message that reports it."""
     repo_dir, store, the_plan, task, key, report = s.repo_dir, s.store, s.the_plan, s.task, s.key, s.report
     clock, gaps, extended, attempts, changed = s.clock, s.gaps, s.extended, s.attempts, s.changed
-    timing, options, workspace, writes, verifying = s.timing, s.options, s.workspace, s.writes, s.verifying
+    timing, options, workspace, verifying = s.timing, s.options, s.workspace, s.verifying
     settled = s.settled
     status = report.status if report.status != "running" else "failed"
     if status != "done" and report.stop is None:
@@ -2327,15 +2217,8 @@ def _end_task(s: _Run) -> str:
         # A security problem the worker named is an alert of its own, never only a note among others.
         report.alerts = notes.security_alerts(report.learned, attempts[-1].findings if attempts else ())
     size = _realized(store, task["id"], report, workspace, time.monotonic() - clock)
-    drifted = specs_mod.drift(workspace.repo_dir if workspace else repo_dir) \
-        if status == "done" and writes and report.changed and config.enabled("specs", os.environ) else None
     if status == "done":
         report.impact += extensions_mod.offers(extended)
-    if drifted is not None:
-        # The report a `locks run` prints is its ending: it offers the catch-up as the hooks' ending does.
-        report.impact += [line.strip() for line in specs_mod.ending_lines(
-            task, report.changed, drifted.data(),
-            after=f"run:{task['workflow_run']}" if task.get("workflow_run") else f"task:{task['id']}")]
     store.add_event(task["id"], "finished", status=status, final_cell=report.final_cell,
                     cost_usd=round(report.cost_usd, 4), branch=report.branch, impact=report.impact,
                     tip=_tip(workspace, report.branch), base=workspace.base if workspace else None,
@@ -2343,7 +2226,6 @@ def _end_task(s: _Run) -> str:
                     **({"in_place": report.in_place} if report.in_place else {}), alerts=report.alerts,
                     **({"warnings": report.warnings} if report.warnings else {}),
                     **({"rebuilt": report.rebuilt} if report.rebuilt else {}),
-                    **({"specs": drifted.data()} if drifted else {}),
                     changed=report.changed[:CHANGED_KEPT], changed_n=len(report.changed),
                     stop=report.stop.data() if report.stop else None,
                     risk=the_plan.risk.data(), points=the_plan.points.points, realized=size.points,
@@ -2365,7 +2247,7 @@ def _end_task(s: _Run) -> str:
 
 
 def _after(s: _Run, status: str, terminate: Any) -> None:
-    """What follows the ending: the next step, then the notes, the engram and the late check, detached or not."""
+    """What follows the ending: the next step, then the notes and the late check, detached or not."""
     text, repo_dir, store, registry, launcher = s.text, s.repo_dir, s.store, s.registry, s.launcher
     the_plan, task, key, report, say, notes_ask = s.the_plan, s.task, s.key, s.report, s.say, s.notes_ask
     options, workspace, base_commit, deferred = s.options, s.workspace, s.base_commit, s.deferred
@@ -2394,9 +2276,7 @@ def _after(s: _Run, status: str, terminate: Any) -> None:
     _after_ending(store, detach=options.detach_after, task=task, key=key, report=report, plan=the_plan,
                   checkout=checkout, commit=isolate.head(workspace.repo_dir, report.branch)
                   if workspace and report.branch and filing and report.learned else None,
-                  notes=filing, engram=status == "done" and options.keep_learned
-                  and config.enabled("engram_write", os.environ),
-                  notes_ask=notes_ask, late_check=late_check, text=text, base=base_commit,
+                  notes=filing, notes_ask=notes_ask, late_check=late_check, text=text, base=base_commit,
                   launcher=launcher, registry=registry, say=say)
 
 
@@ -2555,16 +2435,5 @@ def _later_notes(store: Store, key: str | None, the_plan: Plan, changed: Sequenc
     except sqlite3.Error:
         return []
     return notes.brief_lines(found) if found else []
-
-
-def _livespec_calls(store: Store, task_id: int, nth: int, handed: Sequence[str]) -> dict[str, int] | None:
-    """The livespec tools an attempt's worker called, by name and count: {} when it was handed livespec and
-    called nothing, None when it was not handed it. The hooks' log is read into the store first, since a
-    worker's calls are there only once it is. Never fails a run."""
-    if "livespec" not in handed:
-        return None
-    with contextlib.suppress(OSError):
-        habits.load_events(store)
-    return store.tool_counts(task_id, nth, "mcp__livespec__")
 
 

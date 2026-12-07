@@ -314,116 +314,14 @@ def test_a_pickup_is_split_by_what_it_waited_on(store):
     assert told["share"]["pickup_ceiling_s"] == 0.25
 
 
-def test_livespec_use_is_counted_from_the_attempts_it_was_handed(store):
-    from locks import analysis
-
-    task = store.create_task("build it", status="done", source="locks")
-    for seq, passed, calls in ((1, False, 0), (2, True, 3)):
-        store.add_event(task["id"], "attempt_started", seq=seq, capabilities=["livespec"])
-        store._conn.execute("INSERT INTO attempts (task_id, seq, cell, max_turns, passed, created_at) "
-                            "VALUES (?, ?, 'sonnet/high', 40, ?, '2026')", (task["id"], seq, int(passed)))
-        for _ in range(calls):
-            store._conn.execute("INSERT INTO tool_events (task_id, attempt, ts, tool, sig, arg_hash, ok) "
-                                "VALUES (?, ?, '2026', 'mcp__livespec__who_calls', 'x', '', 1)", (task["id"], seq))
-    other = store.create_task("other", status="done", source="locks")
-    store.add_event(other["id"], "attempt_started", seq=1, capabilities=[])
-    use = analysis.capability_use(store.capability_use("livespec"))
-    assert use == {"given": 2, "used": 1, "calls": 3, "passed_used": 1.0, "passed_idle": 0.0}
-
-
-# --- livespec: used or not, which calls, and what a run cost in tokens ----------------
-
-
-class Calling:
-    """A launcher whose worker calls tools through the hooks' own fast path (`signature.append`), as a
-    `claude -p` worker does, then answers with `tokens` spent."""
-
-    def __init__(self, tools, tokens, store):
-        self.tools, self.tokens, self.store, self.specs = tools, tokens, store, []
-
-    def __call__(self, spec):
-        from locks import signature
-
-        self.specs.append(spec)
-        task = self.store._conn.execute("SELECT max(id) FROM tasks").fetchone()[0]
-        env = {"LOCKS_HOME": str(home()), "LOCKS_WORKER_TASK": str(task),
-               "LOCKS_WORKER_ATTEMPT": str(len(self.specs))}
-        for tool in self.tools:
-            signature.append({"tool_name": tool, "tool_input": {"q": "x"}, "session_id": "w"}, env)
-        return WorkerResult(True, None, "done", evidence="1 passed", cost_usd=0.1, input_tokens=self.tokens,
-                            output_tokens=1_000)
-
-
-def _indexed_run(git_repo, tmp_path, store, text, tools, tokens, *, kind_name="implement", livespec=True):
-    from .test_orchestrate import _livespec
-
-    adapters = [_livespec(tmp_path)] if livespec else []
-    return run(text, git_repo, store, registry={}, launcher=Calling(tools, tokens, store),
-               classifier=kind(kind_name), adapters=adapters)
-
-
-def test_a_worker_is_not_handed_livespec_so_its_attempts_keep_no_livespec_calls_but_the_brief_keeps_the_dossier(
-        git_repo, tmp_path, store, monkeypatch):
-    from .livespec_fixture import build
-
-    build(git_repo)
-    monkeypatch.setenv("LOCKS_DOSSIER", "on")
-    monkeypatch.setenv("LOCKS_DOSSIER_TRIAL", "off")
-    live = "mcp__livespec__"
-    used = _indexed_run(git_repo, tmp_path, store, "parse_amount rounds wrong", [live + "quick_orient", "Read"],
-                        100_000)
-    assert "livespec_calls" not in store.events_of(used.task_id, "attempt_finished")[0]["data"]
-    assert store.events_of(used.task_id, "briefed")[0]["data"]["livespec_chars"] > 0
-    bare = _indexed_run(git_repo, tmp_path, store, "fix the coupon total", ["Read"], 100_000, livespec=False)
-    assert "livespec_chars" not in store.events_of(bare.task_id, "briefed")[0]["data"]
-    report = analysis.compute(store, days=30, keep_runs=None)
-    # The trial is off in tests: the dossier is always briefed and no arm is recorded.
-    assert report["dossier"]["write"]["dossier"]["tasks"] == 0
-    said = analysis.text(report)
-    assert "livespec tools offered against called" not in said
-
-
-def test_records_from_older_releases_with_livespec_calls_still_read_in_the_token_comparison(store):
-    for tokens, calls in ((99_000, {"quick_orient": 1}), (119_000, {"read_unit": 1}), (299_000, None)):
-        task = store.create_task("t", status="done", source="locks", repo="r", kind="implement")
-        store.add_event(task["id"], "planned", plan_s=0.1)
-        store.add_event(task["id"], "briefed", livespec_tools=["quick_orient"], livespec_arm="writing:hand")
-        store.add_event(task["id"], "attempt_finished", seq=1, passed=True, input_tokens=tokens, output_tokens=1_000,
-                        **({"livespec_calls": calls} if calls else {}))
-        store.add_event(task["id"], "finished", status="done", wall_s=1.0)
-    report = analysis.compute(store, days=30, keep_runs=None)
-    row = {r["kind"]: r for r in report["livespec_tokens"]}["implement"]
-    assert row["with"]["runs"] == 2 and row["without"]["runs"] == 1
-    by_run = {r["task"]: r for r in report["runs"]}
-    first = by_run[min(by_run)]
-    assert first["livespec_calls"] == 1 and first["livespec_tools"] == {"quick_orient": 1}
-    csv_rows = list(csv.DictReader(io.StringIO(analysis.runs_csv(report["runs"]))))
-    assert {"livespec_handed", "livespec_calls", "tokens"} <= set(csv_rows[0])
-
-
 def test_tool_counts_are_one_attempt_s_calls_by_name(store):
     task = store.create_task("t", status="done", source="locks")
-    for attempt, tool in ((1, "mcp__livespec__who_calls"), (1, "mcp__livespec__who_calls"),
-                          (1, "mcp__livespec__read_unit"), (1, "Read"), (2, "mcp__livespec__find_symbol")):
+    for attempt, tool in ((1, "mcp__graph__who_calls"), (1, "mcp__graph__who_calls"),
+                          (1, "mcp__graph__read_unit"), (1, "Read"), (2, "mcp__graph__find_symbol")):
         store.add_tool_event(task_id=task["id"], attempt=attempt, tool=tool, sig="x", arg_hash="h", ok=1)
-    assert store.tool_counts(task["id"], 1, "mcp__livespec__") == {"read_unit": 1, "who_calls": 2}
-    assert store.tool_counts(task["id"], 2, "mcp__livespec__") == {"find_symbol": 1}
-    assert store.tool_counts(task["id"], 3, "mcp__livespec__") == {}
-
-
-def test_the_token_comparison_holds_one_arm_and_leaves_out_runs_that_spent_none():
-    rows = analysis.livespec_tokens([
-        {"kind": "ui", "tokens": 50_000, "livespec_calls": 4},
-        {"kind": "ui", "tokens": 0, "livespec_calls": 0},
-        {"kind": "docs", "tokens": 10_000, "livespec_calls": 0},
-        {"kind": "plan", "tokens": 0, "livespec_calls": 0},
-        {"kind": None, "tokens": 5, "livespec_calls": 0}])
-    assert [r["kind"] for r in rows] == ["docs", "ui"]
-    ui = rows[1]
-    assert ui["with"]["runs"] == 1 and ui["without"] == {"runs": 0, "avg": None, "p50": None}
-    assert ui["change"] is None
-    assert "ui" in analysis._tokens_line(ui) and "without 0 run(s) avg - p50 -" in analysis._tokens_line(ui)
-    assert analysis._tokens(950) == "950" and analysis._tokens(None) == "-"
+    assert store.tool_counts(task["id"], 1, "mcp__graph__") == {"read_unit": 1, "who_calls": 2}
+    assert store.tool_counts(task["id"], 2, "mcp__graph__") == {"find_symbol": 1}
+    assert store.tool_counts(task["id"], 3, "mcp__graph__") == {}
 
 
 def test_each_climb_of_a_ladder_is_counted_by_rung_with_whether_the_next_attempt_passed(store):

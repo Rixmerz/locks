@@ -8,11 +8,9 @@ from pathlib import Path
 import pytest
 
 from locks import cli, hooks, notes, project
-from locks.adapters.livespec import Livespec
 from locks.store import Store
 
 from .conftest import git
-from .livespec_fixture import build
 
 
 def _key(where: Path) -> str:
@@ -186,28 +184,6 @@ def test_work_on_an_unmerged_branch_is_not_a_change_until_it_lands(store: Store,
     outside.mkdir()
     assert notes.anchor(store, note, outside, ["x.txt"]) == 1
     assert store.note_anchors([note])[-1]["commit_sha"] is None
-
-
-def test_a_fact_naming_a_symbol_is_anchored_to_it_read_only(store: Store, git_repo: Path, tmp_path):
-    db = build(git_repo, project_root=git_repo.resolve())
-    before = db.read_bytes()
-    adapter = Livespec(env={"PATH": "", "HOME": str(tmp_path), "CLAUDE_CONFIG_DIR": str(tmp_path / "cc"),
-                            "LOCKS_HOME": str(tmp_path / "h")})
-    status = adapter.inspect(git_repo)
-    found = adapter.symbols_named("charge_card retries are idempotent; test_parse_amount covers it", status)
-    assert found == [("src.billing.charge_card", "src/billing.py")]
-    assert adapter.symbols_named("nothing here", status) == []
-    from locks.adapters import Status
-
-    assert adapter.symbols_named("charge_card", Status("livespec", "absent")) == []
-    assert db.read_bytes() == before
-    # through the setting: off gives no lookup; on and indexed gives one
-    assert notes.livespec_symbols(git_repo) is None
-    env = {"LOCKS_LIVESPEC": "on", "PATH": "", "HOME": str(tmp_path), "CLAUDE_CONFIG_DIR": str(tmp_path / "cc"),
-           "LOCKS_HOME": str(tmp_path / "h")}
-    lookup = notes.livespec_symbols(git_repo, env)
-    assert lookup("charge_card") == [("src.billing.charge_card", "src/billing.py")]
-    assert notes.livespec_symbols(tmp_path, env) is None
 
 
 # --- filing with Haiku ------------------------------------------------------------------
@@ -482,11 +458,11 @@ def test_sessions_get_the_index_matching_notes_and_keep_what_they_said(store: St
     notes.add(store, key, "Every price is stored in cents as an integer", topic="business", author="person",
               filed_by="person")
     start = {"session_id": "s", "cwd": str(git_repo), "source": "compact"}
-    assert hooks.session_start(start, store, tmp_path / "root", {}, adapters=[]) is None  # notes are off
+    assert hooks.session_start(start, store, tmp_path / "root", {}) is None  # notes are off
     monkeypatch.setenv("LOCKS_NOTES", "on")
-    assert hooks.session_start(start, store, tmp_path / "root", {}, adapters=[]) is None  # not enrolled
+    assert hooks.session_start(start, store, tmp_path / "root", {}) is None  # not enrolled
     project.enroll(git_repo)
-    context = hooks.session_start(start, store, tmp_path / "root", {}, adapters=[])["hookSpecificOutput"]
+    context = hooks.session_start(start, store, tmp_path / "root", {})["hookSpecificOutput"]
     assert "locks notes: this project keeps 1 note(s)" in context["additionalContext"]
 
     prompt = {"session_id": "s", "prompt_id": "p1", "cwd": str(git_repo),

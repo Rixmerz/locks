@@ -71,14 +71,14 @@ def test_the_board_shows_each_task_s_way_and_the_worker_out_now(store: Store):
     store.add_attempt(t["id"], cell="sonnet/low", max_turns=30, passed=0, failure="code_bug", cost_usd=0.1)
     store.set_move(t["id"], 1, "more_effort", "the work was shallow")
     store.add_event(t["id"], "attempt_started", seq=2, cell="sonnet/medium", max_turns=30, budget_usd=1.9,
-                    capabilities=["livespec"])
+                    capabilities=["graph"])
     store.create_task("in a session", status="running", source="hook", session_id="s")
     b = api.board(store)
     going = next(r for r in b["running"] if r["id"] == t["id"])
     assert going["flow"]["ladder"] == ["sonnet/low", "sonnet/medium", "opus/medium"]
     assert going["flow"]["steps"][0]["move"] == "more_effort" and going["flow"]["steps"][0]["failure"] == "code_bug"
     assert going["worker"]["seq"] == 2 and going["worker"]["cell"] == "sonnet/medium"
-    assert going["worker"]["capabilities"] == ["livespec"] and going["worker"]["alive"] is True
+    assert going["worker"]["capabilities"] == ["graph"] and going["worker"]["alive"] is True
     assert b["answering"][0]["title"] == "in a session" and all(r["source"] != "hook" for r in b["running"])
     assert b["counts"]["workers"] == 1
     assert going["body"] == "going" and "session_id" in going
@@ -96,13 +96,13 @@ def test_task_detail_spend_routing_memory_habits(store: Store):
     t = store.create_task("fix it", status="done", source="locks", repo="r", kind="docs", start_cell="haiku",
                           final_cell="sonnet/low", cost_usd=0.3)
     store.add_attempt(t["id"], cell="haiku", max_turns=30, passed=0, failure="code_bug", changed_paths=["a.py"],
-                      capabilities=["livespec"], cost_usd=0.1)
+                      capabilities=["graph"], cost_usd=0.1)
     store.add_attempt(t["id"], cell="sonnet/low", max_turns=30, passed=1, cost_usd=0.2)
     store.add_event(t["id"], "planned", ladder=["haiku"], start="haiku", reasons=[])
-    store.add_event(t["id"], "finished", status="done", branch="b", impact=["livespec: x"])
+    store.add_event(t["id"], "finished", status="done", branch="b", impact=["graph: x"])
     store.add_event(t["id"], "attempt_finished", seq=1, denied=["Bash(make)"])
     d = api.task_detail(store, t["id"])
-    assert d["attempts"][0]["changed_paths"] == ["a.py"] and d["branch"] == "b" and d["impact"] == ["livespec: x"]
+    assert d["attempts"][0]["changed_paths"] == ["a.py"] and d["branch"] == "b" and d["impact"] == ["graph: x"]
     assert d["attempts"][0]["denied"] == ["Bash(make)"] and d["attempts"][1]["denied"] == [] and d["stop"] is None
     assert d["plan"]["start"] == "haiku" and api.task_detail(store, 999) is None
 
@@ -228,11 +228,7 @@ def test_pages_and_reads(ui):
         assert res.status == 200, path
         if path.startswith("/api/"):
             json.loads(data)
-    # The analysis screen reads both livespec measures the report carries.
     report = json.loads(call(ui, "GET", "/api/analysis")[1])
-    screen = call(ui, "GET", "/static/analysis.js")[1].decode()
-    for key in ("livespec_use", "livespec_tokens"):
-        assert key in report and f"r.{key}" in screen
     assert report["delegation"] == []  # the session's side of delegating, in the JSON
     # One project at a time: there is no board of every repository.
     for path in ("/api/board", "/api/sessions"):

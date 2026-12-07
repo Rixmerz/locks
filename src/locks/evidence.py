@@ -1,10 +1,11 @@
-"""What a neighbour a worker was handed must show before its pass counts, read from the
+"""What a tool a worker was handed must show before its pass counts, read from the
 tool-call log, never from the worker's words; and whether holding workers to it pays.
 
 A hint in a worker's system prompt is the weakest way to have a tool used: a worker may read
-it and never call the tool. A requirement (`REQUIRED`) names a neighbour and when its use is
-owed: layout-inspector on writing work whose change touches rendered UI (`capabilities.renders`: a
-`UI_FILES` path that is no test, fixture, example, documentation or tool output),
+it and never call the tool. A requirement names a tool and when its use is owed: an extension the
+person installed says it (`evidence`, `locks.extensions`), on writing work, or with `ui_only` on
+writing work whose change touches rendered UI (`capabilities.renders`: a `UI_FILES` path that is
+no test, fixture, example, documentation or tool output). locks owes none of its own.
 A passing attempt that owes one is held back when no
 call of that neighbour's tools went through in the task's attempts so far (`owed`, from
 `tool_events`, its `ok`): the first time the same cell goes on in its own session, told what to
@@ -57,16 +58,10 @@ class Requirement:
     what: str
 
 
-def _required(found: Any = None) -> tuple[Requirement, ...]:
-    from locks import extensions
-
-    found = extensions.bundled() if found is None else found
-    return tuple(Requirement(e.source["server"] if e.source else e.name, bool(e.evidence.get("ui_only")),
-                             str(e.evidence["what"])) for e in found if e.evidence)
-
-
-#: What a worker handed a neighbour owes of it, read from the extensions locks ships (`evidence`).
-REQUIRED: tuple[Requirement, ...] = _required()
+def _required(found: Sequence[Any]) -> tuple[Requirement, ...]:
+    """What the extensions owe (`evidence`), each under its capability's name, the extension's."""
+    return tuple(Requirement(e.name, bool(e.evidence.get("ui_only")), str(e.evidence["what"]))
+                 for e in found if e.evidence)
 
 
 def enabled(env: Mapping[str, str] | None = None) -> bool:
@@ -74,13 +69,12 @@ def enabled(env: Mapping[str, str] | None = None) -> bool:
 
 
 def handed(names: Sequence[str]) -> list[Requirement]:
-    """The requirements whose neighbour a worker was handed: locks' own, and those of the person's
-    extensions (`locks.extensions`), one of the same name over locks'."""
+    """The requirements whose tool a worker was handed: those of the person's extensions
+    (`locks.extensions`)."""
     from locks import extensions
     from locks.store import home
 
-    theirs = {r.capability: r for r in _required(extensions.load(home())[0])}
-    every = {**{r.capability: r for r in REQUIRED}, **theirs}
+    every = {r.capability: r for r in _required(extensions.load(home())[0])}
     return [r for name, r in every.items() if name in names]
 
 
@@ -111,10 +105,10 @@ def ui_check_lines(changed: Sequence[str], measuring: Sequence[str]) -> list[str
     if not rendered:
         return []
     shown = ", ".join(rendered[:10]) + (f" and {len(rendered) - 10} more" if len(rendered) > 10 else "")
-    how = ("Measure it with the layout tools you are handed (detect_issues or compare_viewports, "
-           "check_design_system, accessibility_spatial) and quote what they report."
-           if "layout-inspector" in measuring else
-           "No layout tool is handed to you: render it with what the project has (its dev server, its build, a "
+    how = (f"Measure it with the measuring tools you are handed ({', '.join(measuring)}) as their hints say, "
+           "and quote what they report."
+           if measuring else
+           "No measuring tool is handed to you: render it with what the project has (its dev server, its build, a "
            "screenshot test) and say exactly what you could and could not render; what you did not render is "
            "unchecked, never assumed fine.")
     return [f"This change renders UI ({shown}). {UI_DONE} {how} A problem you show rendered (a measurement, a "

@@ -14,8 +14,8 @@ A library, not a heap:
 - **Links.** Notes point at each other with a kind (`LINKS`): a business rule
   `depends_on` another, a decision `explains` a piece of code, a new fact
   `replaces` an old one. Recall follows them one step.
-- **Anchors.** A note can be about a file or a symbol, as livespec ties a spec
-  to code. An anchor remembers the file's content when the note was written; a
+- **Anchors.** A note can be about a file or a symbol, as a spec is tied to
+  the code that implements it. An anchor remembers the file's content when the note was written; a
   later commit that changes it marks the note `review`. A note nobody checks
   again does not get to lie quietly.
 
@@ -344,7 +344,7 @@ def _placed(inside: bool, places: Sequence[tuple[str, Path]], path: str) -> tupl
 def anchor(store: Store, note_id: int, repo_dir: Path, paths: Iterable[str] = (),
            symbols: Iterable[tuple[str, str]] = (), *, commit: str | None = None) -> int:
     """Tie a note to files (relative to the checkout's top, or to a workspace's
-    folder) and to livespec symbols, as (qualified name, path). Each anchor keeps
+    folder) and to symbols a code index names, as (qualified name, path). Each anchor keeps
     the file's content at `commit` (default HEAD), which is what `review` compares
     against. Outside a checkout the anchor still names the file, for recall, and
     is never reviewed. In a workspace a member's file is named with the member in
@@ -1333,13 +1333,20 @@ def place(fact: str, project: str, repo_dir: Path | None, seen: Mapping[str, Pat
     return None
 
 
+#: A word or dotted name, as code writes one.
+_IDENT = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\b")
+
+
+def _looks_like_code(token: str) -> bool:
+    """`parse_duration`, `AuthClient`, `api.routes` — not `the` or `fix`."""
+    return "_" in token or "." in token or (token[:1].isalpha() and any(c.isupper() for c in token[1:]))
+
+
 def _names_file(fact: str, path: str, top: Path, symbol_paths: set[str]) -> bool:
     """A fact names a file by its path, its file name, or a symbol it holds (the index's, else
     a code-like word of the fact found in the file as a whole word)."""
     if path in fact or Path(path).name in fact or path in symbol_paths:
         return True
-    from locks.adapters.livespec import _IDENT, _looks_like_code
-
     names = {t.rsplit(".", 1)[-1] for t in _IDENT.findall(fact) if _looks_like_code(t)}
     names = {n for n in names if len(n) >= 4 and _looks_like_code(n)}
     if not names or not (top / path).is_file():
@@ -1364,7 +1371,7 @@ def _file_said(store: Store, project: str, fact: str, entry: Mapping[str, Any], 
     if target != project:
         # Another project's note: its topics, none of this project's notes to link, its own index.
         names, known = list(topics(store, target)), set()
-        symbols_of = livespec_symbols(where) if symbols_of is not None and where is not None else None
+        symbols_of = None
         entry = {**entry, "duplicate_of": None, "links": []}
     symbols = symbols_of(fact) if symbols_of else []
     top = (repo.toplevel(where) or where) if where is not None else None
@@ -1418,22 +1425,6 @@ def extract(
 
 
 Symbols = Callable[[str], list[tuple[str, str]]]
-
-
-def livespec_symbols(repo_dir: Path, env: Mapping[str, str] | None = None) -> Symbols | None:
-    """A lookup of the symbols a fact names, from the livespec index, read-only.
-    None when livespec is off or the repository is not indexed."""
-    from locks import config
-
-    if not config.enabled("livespec", env if env is not None else os.environ):
-        return None
-    from locks.adapters.livespec import Livespec
-
-    adapter = Livespec(env)
-    status = adapter.inspect(repo_dir)
-    if not status.present:
-        return None
-    return lambda fact: adapter.symbols_named(fact, status)
 
 
 def to_json(found: Sequence[Mapping[str, Any]]) -> str:

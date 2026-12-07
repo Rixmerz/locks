@@ -44,7 +44,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, TextIO
 
-from locks import after, config, legacy, orchestrator, project, repo, scripted, specs, stops, trace
+from locks import after, config, legacy, orchestrator, project, repo, scripted, stops, trace
 from locks import findings as findings_mod
 from locks.notes import _SECRET
 from locks.store import OPEN_FOR_A_RELAY, Store, home
@@ -223,6 +223,19 @@ NEWER_SAID, NEWER_KEPT = "newer-plugin.json", 200
 OLDER_SAID = "older-installs.json"
 
 
+def _newest_install(env: Mapping[str, str]) -> bool:
+    """Whether no locks newer than this one is installed: only the newest may say which settings
+    are read no more. Unknown is no."""
+    try:
+        from locks import __version__, link
+
+        mine = link.parse_version(__version__)
+        found = link.installed(env)
+    except Exception:  # the session starts either way, and nothing is taken out
+        return False
+    return bool(mine) and not (found and max(v for v, _ in found) > mine)
+
+
 def _older_installs(root: Path, env: Mapping[str, str]) -> str | None:
     """Older locks installs left in Claude Code's plugin cache, named once per set: after a
     compaction a hook may still run from one of them, an older version's code and text. The
@@ -370,24 +383,10 @@ def _route(store: Store, task_id: int, text: str, cwd: str | None, transcript: s
         store.add_event(task_id, "routed", **chosen.data(), context_tokens=tokens,
                         worker_tokens=footprint[0] if footprint else None,
                         read_chars=chars, read_calls=calls, read_said=bool(heavy), evidence_shown=bool(evidence))
-        return "\n".join(s for s in (chosen.advice(), evidence, heavy, _method_line(store, key, cwd, text))
-                         if s) or None
+        return "\n".join(s for s in (chosen.advice(), evidence, heavy) if s) or None
     except Exception:  # the turn goes on
         note_error(home(), "route")
         return None
-
-
-def _method_line(store: Store, key: str | None, cwd: str, text: str) -> str | None:
-    """On a project the person put on TRACER, a build request hears the phase it would skip, or the next
-    slice (`method.State.advice`): said, never a block. Read with no model; any other request hears nothing."""
-    from locks import classify, method, specs
-
-    if not method.on(store, key) or not classify.opens_with_change(text):
-        return None
-    found = classify.by_rules(text)
-    if found is not None and found.kind not in specs.FIRST_KINDS:
-        return None
-    return method.state(Path(repo.toplevel(Path(cwd)) or cwd)).advice()
 
 
 def _handed_back(store: Store, event: Mapping[str, Any], agent_id: str, text: str) -> None:
@@ -713,13 +712,14 @@ def session_start(
     store: Store,
     root: Path,
     env: Mapping[str, str] | None = None,
-    adapters: list | None = None,
 ) -> dict | None:
     session_id = event.get("session_id")
     if not session_id:
         return None
     env = env or {}
     config.sync_plugin_options(env)
+    # Settings this release no longer reads: an old file is accepted, and what it carried is said once.
+    retired = config.retire(env) if _newest_install(env) else []
     from locks import flow  # imported here: it pulls in the orchestrator
 
     flow.sweep(store)
@@ -741,6 +741,10 @@ def session_start(
 
         store.set_meta(compaction.MODEL_META + str(session_id), event["model"])
     blocks: list[str] = []
+    if retired:
+        blocks.append(f"locks: settings this release no longer reads were taken out of {config.CONFIG_FILE}: "
+                      f"{', '.join(retired)}. A tool that left locks' core is an extension now "
+                      "(`locks extensions add`, see docs/extensions/ in locks' repository).")
     _export(env, "LOCKS_SESSION_ID", str(session_id))
     _record_loaded(root, str(session_id))
     reach = _reach(env)
@@ -792,12 +796,9 @@ def session_start(
         from locks import scribe
 
         scribe.prune(root)
-    # Only a project that uses locks: indexing writes `.mcp-docs/` into the
-    # checkout, and a session opened anywhere else is none of locks' business.
-    if cwd and repo.toplevel(Path(cwd)) is not None and project.find(cwd) is not None:
-        blocks += _freshen(Path(cwd), root, env, adapters)
-        if key:
-            _review_habits(store, root, {**os.environ, **env}, str(session_id), str(cwd), key)
+    # Only a project that uses locks: a session opened anywhere else is none of locks' business.
+    if cwd and key and repo.toplevel(Path(cwd)) is not None and project.find(cwd) is not None:
+        _review_habits(store, root, {**os.environ, **env}, str(session_id), str(cwd), key)
     if key:
         from locks import cells
 
@@ -1020,8 +1021,6 @@ def endings(store: Store, session_id: str, *, claim: str | None = None) -> tuple
         lines += _went_past(store, t)
         lines += _behind(store, t)
         lines += _found_before(store, t)
-        lines += specs.ending_lines(t, changed, data.get("specs"), touched_elsewhere=_run_touched_specs(store, t),
-                                    after=f"run:{t['workflow_run']}" if t.get("workflow_run") else f"task:{t['id']}")
         lines += _overlaps(store, t)
         lines += habit_lines(t, store)
         if t["status"] == "done" and grouped:
@@ -1294,8 +1293,6 @@ def verdict_parts(verdict: Mapping | None, *, reading: bool = False, record: boo
             parts.append("independent check passed")
         else:
             parts.append(f"independent check left {ind.get('blocking')} blocker(s), recorded")
-        if ind.get("unchecked"):
-            extra.append(f"  TRACER CORRECT lines nobody checked: {', '.join(ind['unchecked'])}")
     elif ind.get("late"):
         parts.append("independent check runs after this ending")
     elif ind.get("sampled"):
@@ -1306,7 +1303,7 @@ def verdict_parts(verdict: Mapping | None, *, reading: bool = False, record: boo
     if verdict.get("unchecked"):
         extra.append(f"  not self-checked: {verdict['unchecked']}")
     unverified = (not isinstance(check, Mapping) and not reading) or bool(verdict.get("unchecked")) \
-        or bool(ind.get("unchecked")) or bool(ind.get("unread")) or any(not c.get("met") for c in criteria)
+        or bool(ind.get("unread")) or any(not c.get("met") for c in criteria)
     if unverified or record or not compact:
         extra.append("  this verdict is locks' own record: do not re-read the code or re-run the check to confirm it"
                      + ("; open the diff only where it says something was not checked or not met" if unverified
@@ -1515,20 +1512,6 @@ def _behind(store: Store, ended: Mapping) -> list[str]:
     return lines
 
 
-def _run_touched_specs(store: Store, ended: Mapping) -> bool:
-    """Whether a step of the ended task's workflow run changed a spec: the run caught its
-    specs up, so no step of it is told they are behind."""
-    from locks import specs
-
-    if not ended.get("workflow_run"):
-        return False
-    for step in store.run_tasks(int(ended["workflow_run"])):
-        finished = store.last_event(step["id"], "finished")
-        if finished and specs.touched((finished.get("data") or {}).get("changed") or ()):
-            return True
-    return False
-
-
 def _open_decision(store: Store, task: Mapping) -> list[str]:
     """A pass whose summary had a later line that starts with MISMATCH: (`launch.mismatch_line`, a
     `mismatch` event `at: line`): the pass stands, and the decision it left is the orchestrator's, said
@@ -1623,25 +1606,6 @@ def _reach(env: Mapping[str, str]) -> str | None:
             pass
     return (f"locks: the `locks` command is not on PATH in this session; "
             f"run it as {shlex.quote(str(bin_dir / 'locks'))}.")
-
-
-def _freshen(cwd: Path, root: Path, env: Mapping[str, str], adapters: list | None) -> list[str]:
-    """Start a background index for an adopted neighbour whose index is missing
-    or older than the last commit, so it is current by the time work starts."""
-    from locks.adapters import ABSENT, default_adapters
-
-    if adapters is None:
-        adapters = default_adapters(env)
-    notes = []
-    for adapter in adapters:
-        if not getattr(adapter, "indexes", True):
-            continue
-        status = adapter.inspect(cwd)
-        missing = status.state == ABSENT and adapter.server() is not None
-        if (missing or status.stale) and adapter.refresh_in_background(cwd, root / f"{adapter.name}-index.log"):
-            notes.append(f"locks: {'indexing' if missing else 'refreshing'} this repository with "
-                         f"{adapter.name} in the background.")
-    return notes
 
 
 HANDLERS = {

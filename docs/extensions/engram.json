@@ -1,0 +1,8 @@
+{
+  "format": 1,
+  "name": "engram",
+  "description": "a team's engram memory (github.com/Gentleman-Programming/engram), its MCP server handed to workers as a capability. No guard narrows it: a worker can save, update and delete memories as well as search them",
+  "when": {"kinds": ["implement", "feature", "refactor", "debug-repro", "debug-unclear", "explore"]},
+  "tools": {"server": {"command": "engram", "args": ["mcp", "--tools=agent"]},
+            "hint": "the team's memory: mem_search before rebuilding what may already be known, mem_get_observation for a full memory; check a memory against the code before relying on it"}
+}

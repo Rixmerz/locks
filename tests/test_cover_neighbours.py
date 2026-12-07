@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import sqlite3
 import subprocess
 import sys
@@ -13,17 +12,11 @@ from pathlib import Path
 import pytest
 
 from locks import acp, behavior, doctor, mcp_guard
-from locks.adapters import ABSENT, PRESENT, Status, default_adapters
-from locks.adapters import livespec as livespec_mod
-from locks.adapters.engram import Engram
-from locks.adapters.livespec import Livespec, LivespecError
 from locks.ui import api, server
 
-from .livespec_fixture import build
 from .test_acp import FakeProc as AcpFakeProc
 from .test_acp import Sink as AcpSink
 from .test_acp import Spawner as AcpSpawner
-from .test_engram import Fake as EngramFake
 from .test_ui import call as ui_call
 from .test_ui import token as ui_token
 from .test_ui import ui  # noqa: F401  (the fixture)
@@ -52,11 +45,6 @@ def test_a_profile_that_cannot_be_read_costs_the_run_nothing():
 # --- mcp_guard ------------------------------------------------------------------------------
 
 
-def test_the_engram_guard_with_no_project_names_none(monkeypatch):
-    monkeypatch.delenv("ENGRAM_PROJECT", raising=False)
-    assert mcp_guard.engram("mem_search", {"query": "x"}) == (None, {"query": "x"})
-
-
 def test_locks_home_is_read_as_the_store_reads_it(tmp_path):
     assert mcp_guard.locks_home({"LOCKS_HOME": "/x/home"}) == Path("/x/home")
     assert mcp_guard.locks_home({"XDG_DATA_HOME": "/data", "HOME": "/h"}) == Path("/data/locks")
@@ -83,18 +71,17 @@ def test_the_guard_ends_quietly_when_the_worker_stops_listening():
         def write(self, data):
             raise BrokenPipeError
 
-    refused = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                          "params": {"name": "rastro_profiles"}}).encode() + b"\n"
-    code = mcp_guard.serve("rastro", [sys.executable, "-c", "import sys; sys.stdin.read()"],
+    refused = b"not json\n"  # answered by the guard itself, to a worker that is gone
+    code = mcp_guard.serve("outbound", [sys.executable, "-c", "import sys; sys.stdin.read()"],
                            io.BytesIO(refused), Gone())
     assert code == 0
 
 
 def test_the_guard_says_how_it_is_run(capsys):
-    assert mcp_guard.main(["rastro"]) == 2
+    assert mcp_guard.main(["outbound"]) == 2
     assert mcp_guard.main(["nope", "--", "x"]) == 2
-    assert mcp_guard.main(["rastro", "x", "y"]) == 2
-    assert "usage: python -m locks.mcp_guard {rastro,engram,livespec,outbound}" in capsys.readouterr().err
+    assert mcp_guard.main(["outbound", "x", "y"]) == 2
+    assert f"usage: python -m locks.mcp_guard {{{','.join(mcp_guard.POLICIES)}}}" in capsys.readouterr().err
 
 
 def test_the_guard_s_command_line_serves_stdio(monkeypatch):
@@ -106,240 +93,8 @@ def test_the_guard_s_command_line_serves_stdio(monkeypatch):
     monkeypatch.setattr(sys, "stdin", Std(b'{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n'))
     monkeypatch.setattr(sys, "stdout", out)
     echo = "import sys; [print(line.strip(), flush=True) for line in sys.stdin]"
-    assert mcp_guard.main(["livespec", "--", sys.executable, "-c", echo]) == 0
+    assert mcp_guard.main(["outbound", "--", sys.executable, "-c", echo]) == 0
     assert json.loads(out.buffer.getvalue()) == {"jsonrpc": "2.0", "id": 1, "method": "ping"}
-
-
-# --- adapters -------------------------------------------------------------------------------
-
-
-def test_a_status_line_says_only_what_it_knows():
-    assert Status("livespec", PRESENT, version="0.32.0").line() == "livespec: present v0.32.0"
-    assert Status("x", ABSENT, "not indexed", stale=True).line() == "x: absent stale — not indexed"
-
-
-def test_the_default_adapters_follow_their_settings(monkeypatch):
-    names = [a.name for a in default_adapters({"LOCKS_LIVESPEC": "on", "LOCKS_ENGRAM": "on"})]
-    assert names == ["livespec", "engram"]
-    assert default_adapters({"LOCKS_LIVESPEC": "off", "LOCKS_ENGRAM": "off"}) == []
-
-
-def test_a_memory_engram_saved_without_an_id_is_not_counted(tmp_path):
-    fake = EngramFake(**{"POST /observations": (200, {"status": "saved"})})
-    adapter = Engram({}, http=fake, which=lambda name: "/usr/bin/engram")
-    ids = adapter.remember(["Prices are kept in cents."], project="shop", task_id=3, title="t", directory=tmp_path)
-    assert ids == [] and len(fake.posted("/observations")) == 1
-    assert fake.posted("/sessions/locks-task-1/end")  # the session engram named is the one ended
-
-
-# --- livespec -------------------------------------------------------------------------------
-
-
-def _livespec(tmp_path: Path, path: str = "", **kw) -> Livespec:
-    return Livespec(env={"HOME": str(tmp_path / "home"), "PATH": path, "CLAUDE_CONFIG_DIR": str(tmp_path / "cc"),
-                         "LOCKS_HOME": str(tmp_path / "locks")}, **kw)
-
-
-def _bin(tmp_path: Path, name: str) -> str:
-    bindir = tmp_path / "bin"
-    bindir.mkdir(exist_ok=True)
-    (bindir / name).write_text("#!/bin/sh\n")
-    (bindir / name).chmod(0o755)
-    return str(bindir)
-
-
-def _plugin(tmp_path: Path, version: str, text: str) -> Path:
-    cfg = tmp_path / "cc" / "plugins" / "cache" / "m" / "livespec" / version / ".mcp.json"
-    cfg.parent.mkdir(parents=True, exist_ok=True)
-    cfg.write_text(text)
-    return cfg
-
-
-def _garbage_status(tmp_path: Path) -> Status:
-    db = tmp_path / "garbage.db"
-    db.write_bytes(b"this is not a database, not even close to one")
-    return Status("livespec", PRESENT, "x", data={"db": str(db), "project": 1})
-
-
-def test_an_index_run_that_fails_raises_when_asked_to_check():
-    with pytest.raises(subprocess.CalledProcessError):
-        livespec_mod._run_in_group(["sh", "-c", "exit 3"], timeout=10, env=dict(os.environ), check=True)
-
-
-def test_a_uvx_entry_that_names_no_release_names_none():
-    assert livespec_mod._uvx_release({"command": "uvx", "args": ["--from", "somewhere", "livespec"]}) is None
-
-
-def test_a_broken_or_commandless_plugin_entry_gives_way_to_an_older_one(tmp_path):
-    _plugin(tmp_path, "0.40.0", "not json at all")
-    _plugin(tmp_path, "0.39.0", json.dumps({"mcpServers": {"livespec": {"args": []}}}))
-    _plugin(tmp_path, "0.38.0", json.dumps({"mcpServers": {"livespec": {"command": "uvx",
-                                                                        "args": ["livespec@0.38.0"]}}}))
-    assert _livespec(tmp_path).server() == {"command": "uvx", "args": ["livespec@0.38.0"]}
-
-
-def test_the_version_of_a_plugin_s_own_uv_running_the_pinned_release_is_the_pin(tmp_path):
-    _plugin(tmp_path, "0.40.0", json.dumps({"mcpServers": {"livespec": {"command": "/opt/uv",
-                                                                        "args": ["tool", "run", "livespec@0.40.0"]}}}))
-    a = _livespec(tmp_path)
-    a._remember_unpublished("0.40.0")
-    assert a.server() == {"command": "/opt/uv", "args": ["tool", "run", f"livespec@{livespec_mod.PINNED}"]}
-    assert a._version() == livespec_mod.PINNED
-
-
-def test_a_folder_that_cannot_be_listed_holds_no_repository(tmp_path):
-    assert _livespec(tmp_path).roots(tmp_path / "missing") == []
-
-
-def test_an_old_livespec_is_said_to_predate_what_the_adapter_was_checked_against(tmp_path, git_repo):
-    build(git_repo)
-    _plugin(tmp_path, "0.1.0", json.dumps({"mcpServers": {"livespec": {"command": "livespec", "args": []}}}))
-    status = _livespec(tmp_path).inspect(git_repo)
-    assert status.state == PRESENT and "v0.1.0 predates the 0.32.0" in status.detail
-
-
-def test_a_failure_never_recorded_was_never_said(tmp_path, git_repo):
-    assert _livespec(tmp_path).failure_said(git_repo) is False
-
-
-def test_a_refresh_that_waited_runs_when_the_index_is_still_behind(tmp_path, git_repo, monkeypatch):
-    import contextlib
-
-    @contextlib.contextmanager
-    def waited(path, *, wait_s, **kw):
-        yield True, True
-
-    monkeypatch.setattr(livespec_mod, "_lock", waited)
-    ran = []
-    a = _livespec(tmp_path, _bin(tmp_path, "uvx"),
-                  runner=lambda argv, **kw: ran.append(argv) or subprocess.CompletedProcess(argv, 0, "", ""))
-    assert a.refresh(git_repo) == "livespec index refreshed" and len(ran) == 1
-
-
-def test_a_release_uv_cannot_find_with_no_other_way_to_run_is_a_failure(tmp_path, git_repo):
-    _plugin(tmp_path, "0.40.0", json.dumps({"mcpServers": {"livespec": {"command": "uvx",
-                                                                        "args": ["--from", "x", "livespec"]}}}))
-    said = ("No solution found when resolving tool dependencies: because livespec==0.40.0 was not found in the "
-            "package registry")
-    a = _livespec(tmp_path, runner=lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", said))
-    out = a.refresh(git_repo)
-    assert out.startswith("livespec index failed: No solution found") and "pinned" not in out
-    assert "0.40.0" in a.unpublished()
-
-
-def test_a_fallback_to_the_pinned_release_that_cannot_run_says_both(tmp_path, git_repo):
-    _plugin(tmp_path, "0.40.0", json.dumps({"mcpServers": {"livespec": {"command": "uvx",
-                                                                        "args": ["livespec@0.40.0"]}}}))
-    calls = []
-
-    def runner(argv, **kw):
-        calls.append(argv[1])
-        if len(calls) == 1:
-            return subprocess.CompletedProcess(argv, 1, "", "livespec==0.40.0 was not found in the package registry")
-        raise OSError("uvx vanished")
-
-    out = _livespec(tmp_path, _bin(tmp_path, "uvx"), runner=runner).refresh(git_repo)
-    assert out == (f"livespec 0.40.0 is not published, so the pinned {livespec_mod.PINNED} ran instead (and will, "
-                   "until the plugin names a published release); livespec index did not run: uvx vanished")
-
-
-def test_a_repository_whose_refresh_will_not_start_settles_as_failed(tmp_path, git_repo):
-    def broken(*a, **kw):
-        raise OSError("no processes left")
-
-    a = _livespec(tmp_path, _bin(tmp_path, "uvx"), popen=broken)
-    wait = livespec_mod._Wait(0.0, 100.0, 100.0, lambda s: None, lambda: 1.0)
-    found = a._settled(git_repo.resolve(), None, "this task runs without it", wait)
-    assert found.outcome == livespec_mod.FAILED
-    assert found.detail == "indexing failed (it left no usable index); this task runs without it"
-
-
-def test_a_server_that_breaks_mid_conversation_did_not_answer(tmp_path):
-    class Proc:
-        class stdin:
-            @staticmethod
-            def write(text):
-                raise OSError("pipe closed")
-
-        def kill(self):
-            pass
-
-        def wait(self):
-            return 0
-
-    a = _livespec(tmp_path, _bin(tmp_path, "livespec"), popen=lambda *a, **kw: Proc())
-    with pytest.raises(LivespecError, match="livespec did not answer: pipe closed"):
-        a.call_tools(tmp_path, [("search", {})], timeout_s=5)
-
-
-def _specs(git_repo: Path) -> None:
-    (git_repo / "openspec" / "specs").mkdir(parents=True)
-    (git_repo / "openspec" / "specs" / "a.md").write_text("# a\n")
-
-
-def test_validate_openspec_without_livespec_or_a_copy_or_an_index_says_why(tmp_path, git_repo, monkeypatch):
-    _specs(git_repo)
-    with pytest.raises(LivespecError, match="no livespec to ask"):
-        _livespec(tmp_path).validate_openspec(git_repo)
-
-    def raising(argv, **kw):
-        raise subprocess.TimeoutExpired(argv, 1)
-
-    with pytest.raises(LivespecError, match="livespec index did not run"):
-        _livespec(tmp_path, _bin(tmp_path, "livespec"), runner=raising).validate_openspec(git_repo)
-
-    def no_copy(*a, **kw):
-        raise OSError("disk full")
-
-    monkeypatch.setattr(livespec_mod.shutil, "copytree", no_copy)
-    with pytest.raises(LivespecError, match="openspec/ could not be copied: disk full"):
-        _livespec(tmp_path, _bin(tmp_path, "livespec")).validate_openspec(git_repo)
-
-
-def test_an_unreadable_index_tells_nothing_and_says_so_where_it_must(tmp_path, git_repo):
-    status = _garbage_status(tmp_path)
-    a = _livespec(tmp_path)
-    assert a.brief("charge_card fails", git_repo, status).reasons[0].startswith(
-        "livespec index unreadable while briefing:")
-    assert a.symbols_named("charge_card fails", status) == []
-    assert a.reach(["src/billing.py"], git_repo, status) == ()
-    assert a.assess(["src/billing.py"], git_repo, status)[0].startswith("livespec: could not assess the change (")
-    assert a.unlinked_specs(status) == []
-
-
-def test_a_map_of_quiet_code_raises_nothing_and_reach_names_the_tests(tmp_path, git_repo):
-    build(git_repo)
-    a = _livespec(tmp_path)
-    status = a.inspect(git_repo)
-    quiet = a.brief("src.api.checkout", git_repo, status)
-    assert quiet.lines == () and quiet.reached >= 1  # the map is the dossier's; brief() only routes
-    assert "`src.api.checkout`" in a.dossier("src.api.checkout", git_repo, status).text
-    assert quiet.raise_rungs == 0 and not quiet.critical and quiet.reasons == ()
-    reach = a.reach(["src/parse.py"], git_repo, status)
-    assert "livespec: tests that exercise them: tests/test_parse.py" in reach
-    conn = livespec_mod._connect(Path(status.data["db"]))
-    assert livespec_mod._matching_symbols(conn, 1, "") == ([], [])
-    conn.close()
-
-
-def test_the_mcp_client_skips_other_answers_and_raises_on_an_error():
-    class Proc:
-        def __init__(self, lines):
-            self.stdin = io.StringIO()
-            self.stdout = io.StringIO("".join(json.dumps(m) + "\n" for m in lines))
-
-    found = livespec_mod._ask(Proc([{"id": 9, "result": "other"}, {"id": 1, "result": {"ok": 1}}]), 1, "x", {})
-    assert found == {"ok": 1}
-    with pytest.raises(LivespecError, match="tools/call: denied"):
-        livespec_mod._ask(Proc([{"id": 2, "error": {"message": "denied"}}]), 2, "tools/call", {})
-    with pytest.raises(LivespecError, match="validate_openspec: no answer"):
-        livespec_mod._tool_data("validate_openspec", None)
-
-
-def test_git_questions_about_a_folder_that_is_gone_tell_nothing(tmp_path):
-    assert livespec_mod._head(tmp_path / "gone") is None
-    assert livespec_mod._older_than_head(None, tmp_path) is True
-    assert livespec_mod._older_than_head("not a date", tmp_path) is False
 
 
 # --- acp ------------------------------------------------------------------------------------
@@ -643,12 +398,6 @@ def test_a_pickup_with_an_unreadable_stamp_is_skipped(store):
     event = store.add_event(t["id"], "attempt_started", seq=1)
     store._conn.execute("UPDATE events SET ts = 'garbage' WHERE id = ?", (event,))
     assert _rule(doctor.pickups_nobody_saw, store) == []
-
-
-def test_runs_with_no_folder_name_no_checkout_to_read(store, tmp_path):
-    t = store.create_task("x", status="done", source="locks", repo="r")
-    store.add_event(t["id"], "planned")
-    assert doctor._checkouts(store, None, _livespec(tmp_path)) == []
 
 
 # --- analysis -------------------------------------------------------------------------------

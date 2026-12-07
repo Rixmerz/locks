@@ -2,7 +2,7 @@
 
 Locks was called cauce. A person who had it installed keeps their environment variables,
 their data home, their projects' folders, the branches their tasks kept, the blocks their
-workers wrote, the manifests their neighbours ship and the commands they typed. Every place
+workers wrote and the commands they typed. Every place
 that must still read the old name reads it from here, so the whole compatibility layer is one
 file (and `scripts/rename_to_locks.py` leaves it as it is).
 
@@ -218,13 +218,8 @@ OLD_RESULT_FENCE, OLD_REPORT_FENCE = "cauce-result", "cauce-report"
 OLD_COMPACTION = "cauce-compaction"
 
 
-# --- neighbours, engram, plugins, the UI and the store --------------------------------
+# --- neighbours, plugins, the UI and the store ----------------------------------------
 
-#: The block a neighbour's manifest kept for the old name, and its file beside it: a
-#: contract with other repositories, read after the new one and never dropped.
-MANIFEST_KEY, MANIFEST_FILE = OLD, f"{OLD}.json"
-#: The prefix engram observations were keyed with.
-ENGRAM_PREFIX = OLD
 #: The plugin and its launcher under their old name.
 PLUGIN, LAUNCHER = OLD, OLD
 #: The header the UI's token went in.

@@ -28,7 +28,6 @@ from typing import Any
 from locks import behavior, launch, racing, revisions, suspend, trunks, trust, usage, workflows
 from locks import cells as cells_mod
 from locks import critique as critique_mod
-from locks import dossier as dossier_mod
 from locks import evidence as evidence_mod
 from locks import methods as methods_mod
 from locks import notes as notes_mod
@@ -54,7 +53,7 @@ COMPACTIONS_SHOWN = 10
 RUN_COLUMNS = ("task", "repo", "kind", "source", "workflow", "step", "status", "stop", "start_cell", "final_cell",
                "started_at", "ended_at", "wall_s", *PHASES[:-1], "attempts", "first_try", "verified",
                "verifier_blocked", "cost_usd", "turns", "input_tokens", "output_tokens", "tokens",
-               "livespec_handed", "livespec_calls", "calls", "failed_calls", "check_runs", "fix_cycles",
+               "calls", "failed_calls", "check_runs", "fix_cycles",
                "calls_before_edit", "session_context", "session_chars", "brief_chars", "title")
 #: One row per attempt (`locks stats --attempts`): what it ran at, how it ended, and its worker's profile.
 ATTEMPT_COLUMNS = ("task", "seq", "repo", "kind", "ts", "cell", "served_model", "passed", "failure", "turns",
@@ -124,8 +123,6 @@ def runs(tasks: Sequence[Mapping[str, Any]], events: Sequence[Mapping[str, Any]]
                 current["_open_attempt"] = event["ts"]
                 current["_open_turns"] = data.get("max_turns")
                 current["_open_suspended"] = data.get("suspended_s")
-                if "livespec" in (data.get("capabilities") or ()):
-                    current["livespec_handed"] = True
                 if current["brief_chars"] is None:
                     current["brief_chars"] = data.get("brief_chars")
                     if (since := _number(data.get("since_start_s"))) is not None:
@@ -169,7 +166,7 @@ def _start(task: Mapping[str, Any], event: Mapping[str, Any]) -> dict[str, Any]:
         "cost_usd": 0.0, "turns": 0, "input_tokens": 0, "output_tokens": 0, "refused": 0,
         "cache_read_tokens": 0, "measured_input_tokens": 0, "verifier_cost_usd": 0.0,
         "late_check_usd": 0.0, "unchecked": False, "proof": None, "tokens": 0,
-        "livespec_handed": False, "livespec_calls": 0, "livespec_tools": {}, "lost_usd": 0.0,
+        "lost_usd": 0.0,
         "calls": 0, "failed_calls": 0, "check_runs": 0, "fix_cycles": 0, "calls_before_edit": None,
         "session_context": None, "session_chars": 0, "brief_chars": None,
         "_worker_s": 0.0, "_check_s": 0.0, "_verifier_s": 0.0, "_timed": False, "_check_usd": 0.0,
@@ -214,9 +211,6 @@ def _attempt(run: dict[str, Any], data: Mapping[str, Any]) -> None:
     run["input_tokens"] += int(data.get("input_tokens") or 0)
     run["output_tokens"] += int(data.get("output_tokens") or 0)
     run["tokens"] = run["input_tokens"] + run["output_tokens"]
-    for tool, n in (data.get("livespec_calls") or {}).items():
-        run["livespec_tools"][tool] = run["livespec_tools"].get(tool, 0) + int(n)
-    run["livespec_calls"] = sum(run["livespec_tools"].values())
     worked = data.get("behavior") or {}
     for field, into in (("calls", "calls"), ("failed", "failed_calls"), ("check_runs", "check_runs"),
                         ("fix_cycles", "fix_cycles")):
@@ -301,40 +295,6 @@ def pickup(found: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         unknown += max(whole - sum(why.values()), 0.0) if not why else 0.0
     return {"seconds": {k: round(v, 1) for k, v in seconds.items()}, "unknown_s": round(unknown, 1),
             "share": {k: round(v / told, 3) if told else 0.0 for k, v in seconds.items()}}
-
-
-def capability_use(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Attempts handed a capability, how many called it, and the pass rate of those that did and
-    those that did not. Observed: the two groups differ in more than the calls."""
-    used = [r for r in rows if r["calls"]]
-    idle = [r for r in rows if not r["calls"]]
-
-    def rate(rs: Sequence[Mapping[str, Any]]) -> float | None:
-        return round(sum(r["passed"] for r in rs) / len(rs), 3) if rs else None
-
-    return {"given": len(rows), "used": len(used), "calls": sum(r["calls"] for r in rows),
-            "passed_used": rate(used), "passed_idle": rate(idle)}
-
-
-def livespec_tokens(found: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Per kind, the tokens a run spent (input and output, its attempts together) when its workers called
-    livespec, against when they did not: runs, mean and median of each, and how far the mean moved. A run
-    that spent none is left out. Observed, not a trial: the two groups differ in more than the calls."""
-    rows = []
-    for kind in sorted({r["kind"] for r in found if r.get("kind")}):
-        spent = [r for r in found if r.get("kind") == kind and r.get("tokens")]
-        arms = {"with": [r["tokens"] for r in spent if r.get("livespec_calls")],
-                "without": [r["tokens"] for r in spent if not r.get("livespec_calls")]}
-        if not spent:
-            continue
-        row: dict[str, Any] = {"kind": kind}
-        for arm, values in arms.items():
-            row[arm] = {"runs": len(values), "avg": round(sum(values) / len(values)) if values else None,
-                        "p50": pct(values, 0.5)}
-        both = row["with"]["avg"] is not None and row["without"]["avg"]
-        row["change"] = round((row["with"]["avg"] - row["without"]["avg"]) / row["without"]["avg"], 3) if both else None
-        rows.append(row)
-    return rows
 
 
 def phases(found: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -835,14 +795,6 @@ def compute(store: Store, *, days: int = 30, repo: str | None = None, keep_runs:
         "trunk": trunks.trial(store, repo),
         "trunk_now": trunks.arm(store, repo, 0)[1] if repo else None,
         "role_revisions": revisions.overview(store, repo),
-        # Whether workers handed livespec used it, and how their attempts went: observed, not a trial.
-        "livespec_use": capability_use(store.capability_use("livespec", since=since, repo=repo)),
-        # The tokens a run spent per kind, with livespec called against without (observed, not a trial).
-        "livespec_tokens": livespec_tokens(found),
-        # Whether livespec's dossier in a brief helps, per nature of work: both arms of its trial
-        # (`locks.dossier`), and where each stands now.
-        "dossier": {n: dossier_mod.trial(store, repo, n) for n in dossier_mod.NATURES},
-        "dossier_now": {n: dossier_mod.arm(store, repo, 0, n)[1] for n in dossier_mod.NATURES} if repo else {},
         # Whether naming the files the sending session already read helps (`locks.read_handoff`).
         "read_handoff": {n: read_handoff_mod.trial(store, repo, n) for n in read_handoff_mod.NATURES},
         "read_handoff_now": {n: read_handoff_mod.arm(store, repo, 0, n)[1]
@@ -1048,12 +1000,6 @@ def _tokens(value: float | None) -> str:
     return f"{value / 1000:.0f}k" if value >= 1000 else f"{value:.0f}"
 
 
-def _tokens_line(row: Mapping[str, Any]) -> str:
-    arms = "  ".join(f"{arm} {row[arm]['runs']} run(s) avg {_tokens(row[arm]['avg'])} p50 {_tokens(row[arm]['p50'])}"
-                     for arm in ("with", "without"))
-    return f"  {row['kind']:<16} {arms}" + (f"  ({row['change']:+.0%})" if row["change"] is not None else "")
-
-
 def _usd(value: float | None) -> str:
     return "—" if value is None else f"${value:.2f}"
 
@@ -1106,24 +1052,6 @@ def text(report: Mapping[str, Any]) -> str:
                     for k, v in told["seconds"].items() if v)
                     + (f"  (not told: {_seconds(told['unknown_s'])})" if told.get("unknown_s") else ""))
             lines.append("")
-        use = report.get("livespec_use") or {}
-        if use.get("given"):
-            lines.append(f"livespec: handed to {use['given']} attempt(s), called in {use['used']} ({use['calls']} "
-                         f"call(s)); passed {_rate(use['passed_used'])} when called, {_rate(use['passed_idle'])} "
-                         "when not (observed, not a trial)")
-            lines.append("")
-        for nature, arms in (report.get("dossier") or {}).items():
-            if not any(row["tasks"] for row in arms.values()):
-                continue
-            lines.append(f"livespec's dossier in the brief, {nature} work "
-                         "(its trial; first tries, a pass's median time):")
-            for arm, row in arms.items():
-                took = f"{row['pass_p50_s']:.0f}s" if row.get("pass_p50_s") is not None else "-"
-                lines.append(f"  {'with it' if arm == 'dossier' else 'without it':<11} tasks {row['tasks']:>4}  first "
-                             f"tries {row['passed']}/{row['tries']} ({_rate(row['rate'])})  pass p50 {took}")
-            if (report.get("dossier_now") or {}).get(nature):
-                lines.append(f"  now: {report['dossier_now'][nature]}")
-            lines.append("")
         if report.get("read_handoff") is not None and not any(
                 row["tasks"] for arms in report["read_handoff"].values() for row in arms.values()):
             # Said even at zero: a trial that never drew an arm is told apart from one not recorded.
@@ -1139,10 +1067,6 @@ def text(report: Mapping[str, Any]) -> str:
                              f"{row['tries']} ({_rate(row['rate'])})  calls before first change p50 {calls}")
             if (report.get("read_handoff_now") or {}).get(nature):
                 lines.append(f"  now: {report['read_handoff_now'][nature]}")
-            lines.append("")
-        if rows := report.get("livespec_tokens"):
-            lines.append("tokens per run by kind, livespec called against not called (observed, not a trial):")
-            lines += [_tokens_line(r) for r in rows]
             lines.append("")
         lines.append("by kind:")
         for row in report["by_kind"]:

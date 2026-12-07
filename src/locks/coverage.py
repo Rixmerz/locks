@@ -18,10 +18,10 @@ from typing import Any
 
 from locks import matrix
 
-AREAS = ("routing", "checks", "trials", "workflows", "memory", "habits", "evolution", "session", "neighbours")
+AREAS = ("routing", "checks", "trials", "workflows", "memory", "habits", "evolution", "session")
 
 #: The arms of a brief, each a field of the `briefed` event: a trial ran when the field is there.
-BRIEFED_ARMS = ("primer_arm", "trunk_arm", "critique_arm", "dossier_arm", "evidence_arm", "method_arm",
+BRIEFED_ARMS = ("primer_arm", "trunk_arm", "critique_arm", "evidence_arm", "method_arm",
                 "recall_arm", "revision_arm", "read_handoff_arm", "host_fork_arm")
 
 
@@ -70,8 +70,6 @@ _CORE: tuple[Feature, ...] = (
     _e("dispatch-decision", "routing", "Haiku's call on whether queued work runs beside running work",
        "dispatch_decided"),
     _e("preflight", "routing", "a check that cannot start found before a worker is spent", "preflight"),
-    _e("slice-unready", "routing", "a TRACER slice its files show not ready, stopped before a worker",
-       "unready"),
     # checks
     _e("independent-check", "checks", "the independent verifier read a change", "verified"),
     _e("verifier-sampling", "checks", "a pass let through unchecked by skip-lot sampling", "verifier_sampled"),
@@ -88,7 +86,6 @@ _CORE: tuple[Feature, ...] = (
     _e("built-restored", "checks", "a committed build folder put back after the check", "built_restored"),
     _e("review-unread", "checks", "a clean review that read no code, held back once", "review_unread"),
     _e("evidence-owed", "checks", "a pass held back for a neighbour's tool it owed", "evidence_owed"),
-    _e("spec-owed", "checks", "a pass held back for the spec a spec-first repository owes", "spec_owed"),
     # trials
     *(Feature(f"trial-{key[:-4]}", "trials", f"briefs drew an arm of the {key[:-4]} trial", "field",
               ("briefed", key)) for key in BRIEFED_ARMS),
@@ -127,8 +124,6 @@ _CORE: tuple[Feature, ...] = (
     _e("branch-pruned", "session", "a kept branch deleted because nothing was lost", "branch_pruned"),
     _e("branch-set-aside", "session", "a foreign branch of the same name renamed aside", "branch_set_aside"),
     _e("stacks-stopped", "session", "a container stack a worker started stopped at the end", "stacks_stopped"),
-    # neighbours
-    _e("engram-saved", "neighbours", "what a worker learned saved through engram", "engram_saved"),
 )
 
 FEATURES: tuple[Feature, ...] = (

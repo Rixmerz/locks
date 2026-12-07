@@ -118,25 +118,10 @@ person the command it gives (`locks workspace add <folder> --with …`); run
 it only on their yes, since it moves what each repository kept to the
 folder. `locks workspace list` shows the ones they have.
 
-**livespec is a step of the work, not a tool the worker may ignore.** Before a worker
-starts, locks indexes or refreshes the repository's livespec index (incrementally) and waits
-for it up to `livespec_wait` seconds: 120 by default, `locks config livespec_wait 30` changes
-it, 0 never waits. In a folder that holds several repositories it does each repository, never
-the folder. Past the wait the task starts without the index: its plan says `still indexing …
-this task runs without it` (`uses the index as it is` where a stale one exists), and the
-index keeps building for the next task. With an index, locks reads it itself (no model, no tool for
-the worker) and the worker's brief carries the answers as data, a dossier: the symbols the request
-names and those of the files it names (where, signature, calls, callers, tests, specs), the specs its
-words find with their requirement text, and for writing work the helpers whose names are close to
-one it says to add. Bounded; what does not fit is said by count. The worker is not handed livespec's
-server; only the independent check keeps it, read-only.
-A task that writes or changes an OpenSpec spec must put
-`@spec:<capability>-<requirement-name>` on the functions that implement it: the report and the
-independent check name the specs it touched that no code names (a block for a spec the change
-wrote, which also raises its risk to high so that check runs; a warning for one that was already
-there). `locks stats` compares the tokens a run
-spent, by kind, with livespec called against not called; `locks doctor` names repositories
-whose index is missing or stale, and specs no code implements.
+**A code index or a spec format is an extension, not part of locks.** The person installs one in
+their locks home (`locks extensions add FILE`); it is handed only to the tasks it applies to and
+tried per repository against its absence. `locks extensions list` says what is installed; locks
+builds no index and briefs none by itself.
 
 A worker that runs out of turns is checked with `--verify` by locks itself,
 so a large change still gets its tests run; give one whenever a command can

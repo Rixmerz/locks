@@ -1,27 +1,13 @@
-"""Neighbours a worker gets as capabilities: MCP servers the person installed as
-Claude Code plugins, found where Claude Code keeps them.
+"""The person's Claude Code plugins, read where Claude Code keeps them, never run.
 
-A worker runs with `--strict-mcp-config`: a plugin's MCP server does not reach
-it by itself. So, as livespec is, the ones locks knows are read from the
-plugin cache (`<claude config>/plugins/cache/<marketplace>/<plugin>/<version>/`),
-newest version first, or found on PATH, and handed over as capabilities with a
-line on when to use them and the plugin's own skill to read first.
+A worker runs with `--strict-mcp-config`: a plugin's MCP server does not reach it by itself.
+locks hands none on its own. An extension the person installed may name one (`source`: the
+plugin and its server, `locks.extensions`): its newest installed version's server entry
+(`<claude config>/plugins/cache/<marketplace>/<plugin>/<version>/`) is read here and handed as
+that extension's capability, with the plugin's skill to read first when it names one.
 
-What is read is the person's: their installed plugins and their PATH. Never a
-repository, which must not be able to add an MCP server by committing a file.
-An entry of the same name in the person's `capabilities.json` wins, and
-`locks config plugins off` leaves all of these out.
-
-- `layout-inspector` measures a rendered page: for UI work, and for the next
-  attempt after implementing work the checks rejected.
-- `rastro` browses for an agent with a minimal view and a trace of every
-  effect, cheap in tokens: for a request that asks to browse a page, a site
-  or a running app, or a task sent with a service. It is no UI check (that is
-  layout-inspector's). It runs with its saved routines
-  off (`--routines=off`) and behind `locks.mcp_guard`, which refuses browser
-  profiles and routines, lets writes and uploads reach only localhost, and
-  keeps every call in a session of its own: a worker nobody watches never acts
-  with the person's logins.
+What is read is the person's: their installed plugins and their settings. Never a repository,
+which must not be able to add an MCP server by committing a file.
 """
 from __future__ import annotations
 
@@ -29,81 +15,30 @@ import contextlib
 import json
 import os
 import re
-import shutil
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from locks.capabilities import Capability
-
 
 @dataclass(frozen=True)
 class Neighbour:
+    """An installed plugin's MCP server an extension names (`source`)."""
+
     plugin: str
     server: str
-    when: str | tuple[str, ...]
-    after_failure: tuple[str, ...]
-    hint: str
     #: The plugin's skill that teaches its tools, under `skills/`.
-    skill: str
-    #: The command to run when the plugin is not installed but the program is on PATH.
-    on_path: tuple[str, ...] = ()
-    #: Arguments locks adds to the server's own, whatever it is run from.
+    skill: str = ""
+    #: Arguments added to the server's own.
     extra_args: tuple[str, ...] = ()
-    #: The tools the hint names, checked against the plugin's release.
-    tools: frozenset[str] = frozenset()
-    #: It drives Playwright's Chromium: with none on the machine its every call fails, so it is not handed.
-    browser: bool = False
-    #: A policy of `locks.mcp_guard` the server runs behind: calls it refuses
-    #: never reach the server.
-    guard: str = ""
-    #: The files it is about (`Capability.touches`), and whether it only measures.
-    touches: tuple[str, ...] = ()
-    measures: bool = False
-    #: Handed when the request asks to browse or the task has a service (`Capability.on_request`).
-    on_request: bool = False
 
 
 def _neighbour(ext: Any) -> Neighbour:
-    """A neighbour from the extension locks ships for it (`extensions_bundled/`): its words and its
-    source there, its guard a policy of `locks.mcp_guard`, which only narrows."""
+    """The plugin server an extension's `source` names."""
     src = ext.source
-    return Neighbour(src["plugin"], src["server"], ext.kinds, ext.after_failure, ext.hint, str(src.get("skill") or ""),
-                     on_path=tuple(src.get("on_path") or ()), extra_args=tuple(src.get("extra_args") or ()),
-                     tools=frozenset(src.get("tools") or ()), browser=bool(src.get("browser")),
-                     guard=str(src.get("guard") or ""), touches=ext.touches, measures=ext.measures,
-                     on_request=ext.on_request)
-
-
-def _known() -> tuple[Neighbour, ...]:
-    from locks import extensions
-
-    return tuple(_neighbour(e) for e in extensions.bundled() if e.source is not None)
-
-
-#: The neighbours locks hands from the person's installed plugins, read from the extensions it ships.
-KNOWN: tuple[Neighbour, ...] = _known()
-
-
-#: Neighbours that only measure and never change anything: reading work gets them
-#: by what it touches, and the read-only independent check may have them.
-MEASURES: Mapping[str, str] = {n.server: n.hint for n in KNOWN if n.measures}
-
-
-def hint_of(neighbour: Neighbour, env: Mapping[str, str] | None = None) -> str:
-    """The neighbour's line for a worker: its installed manifest's, else locks' built-in one
-    (`locks.manifests`). Only the words: when it comes and how it runs stay `KNOWN`'s."""
-    from locks import manifests
-
-    found = manifests.read(neighbour.plugin, env)
-    return (found.hint if found else "") or neighbour.hint
-
-
-def measure_hints(env: Mapping[str, str] | None = None) -> dict[str, str]:
-    """`MEASURES` with each neighbour's words read from its manifest: who measures stays `KNOWN`'s."""
-    return {n.server: hint_of(n, env) for n in KNOWN if n.measures}
+    return Neighbour(src["plugin"], src["server"], str(src.get("skill") or ""),
+                     tuple(src.get("extra_args") or ()))
 
 
 def claude_dir(env: Mapping[str, str]) -> Path:
@@ -114,8 +49,6 @@ def claude_dir(env: Mapping[str, str]) -> Path:
 def enabled(env: Mapping[str, str]) -> list[str]:
     """The plugins the person turned on (`enabledPlugins` in their user settings, `name@marketplace`),
     sorted; none when the file cannot be read."""
-    import json
-
     try:
         raw = json.loads((claude_dir(env) / "settings.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -196,14 +129,14 @@ def _fill(value: Any, root: Path) -> Any:
 class Found:
     neighbour: Neighbour
     server: Mapping[str, Any]
-    #: Where it came from: `plugin <version>` or `PATH`.
+    #: Where it came from: `plugin <version>`.
     source: str
-    #: The plugin's folder, when it is installed: its skill is read from there.
-    root: Path | None = None
+    #: The plugin's folder: its skill is read from there.
+    root: Path
 
     @property
     def skill_dir(self) -> Path | None:
-        if self.root is None:
+        if not self.neighbour.skill:
             return None
         folder = self.root / "skills" / self.neighbour.skill
         return folder if (folder / "SKILL.md").is_file() else None
@@ -219,84 +152,11 @@ def guarded(server: Mapping[str, Any], policy: str) -> dict[str, Any]:
 
 
 def find(neighbour: Neighbour, env: Mapping[str, str]) -> Found | None:
-    """An installed plugin's own server entry, newest version first, then the
-    program on PATH; None when neither is there."""
+    """An installed plugin's own server entry, newest version first; None when it is not installed."""
     for root in versions(env, neighbour.plugin):
         server = _servers_of(root).get(neighbour.server)
         if isinstance(server, dict) and isinstance(server.get("command"), str):
             server = _fill(server, root)
             server = {**server, "args": [*server.get("args", []), *neighbour.extra_args]}
-            return Found(neighbour, guarded(server, neighbour.guard) if neighbour.guard else server,
-                         f"plugin {root.name}", root)
-    if neighbour.on_path and shutil.which(neighbour.on_path[0], path=env.get("PATH")):
-        command, *args = neighbour.on_path
-        server = {"command": command, "args": [*args, *neighbour.extra_args]}
-        return Found(neighbour, guarded(server, neighbour.guard) if neighbour.guard else server, "PATH")
+            return Found(neighbour, server, f"plugin {root.name}", root)
     return None
-
-
-#: Set to `off` to hand browser neighbours without looking for a browser (the person knows one is there).
-BROWSER_CHECK = "LOCKS_BROWSER_CHECK"
-BROWSER_FIX = "uv run --project <the plugin's folder> playwright install chromium"
-
-
-def browser_found(env: Mapping[str, str] | None = None) -> bool:
-    """Whether a Chromium Playwright can launch is on this machine: one named by
-    `LAYOUT_INSPECTOR_CHROMIUM`, or in Playwright's browser folder (`PLAYWRIGHT_BROWSERS_PATH`,
-    else the default cache of this platform). Unsure (a folder that cannot be read) is found."""
-    env = os.environ if env is None else env
-    if str(env.get(BROWSER_CHECK, "")).lower() == "off":
-        return True
-    named = env.get("LAYOUT_INSPECTOR_CHROMIUM")
-    if named and Path(named).exists():
-        return True
-    home_dir = Path(env.get("HOME") or Path.home())
-    places = [env.get("PLAYWRIGHT_BROWSERS_PATH"), home_dir / ".cache" / "ms-playwright",
-              home_dir / "Library" / "Caches" / "ms-playwright",
-              Path(env["LOCALAPPDATA"]) / "ms-playwright" if env.get("LOCALAPPDATA") else None]
-    for place in places:
-        if not place or str(place) == "0":
-            continue
-        try:
-            if any(p.name.startswith("chromium") for p in Path(place).iterdir()):
-                return True
-        except FileNotFoundError:
-            continue
-        except OSError:
-            return True
-    return False
-
-
-def without_browser(env: Mapping[str, str] | None = None) -> list[str]:
-    """Installed neighbours left out because they need a browser this machine lacks."""
-    env = os.environ if env is None else env
-    if browser_found(env):
-        return []
-    return [n.server for n in KNOWN if n.browser and find(n, env) is not None]
-
-
-def installed(env: Mapping[str, str] | None = None) -> dict[str, Found]:
-    env = os.environ if env is None else env
-    out = {}
-    for neighbour in KNOWN:
-        found = find(neighbour, env)
-        if found is not None:
-            out[neighbour.server] = found
-    return out
-
-
-def capabilities(env: Mapping[str, str] | None = None) -> dict[str, Capability]:
-    """The installed neighbours as capabilities, each with its skill to read first."""
-    out = {}
-    lacking = set(without_browser(env))
-    for name, found in installed(env).items():
-        n = found.neighbour
-        if name in lacking:
-            continue  # every call it makes would fail: never a tool that costs an attempt
-        hint = hint_of(n, env)
-        if found.skill_dir is not None:
-            hint += f". Before the first call, read {found.skill_dir / 'SKILL.md'}"
-        out[name] = Capability(name, found.server, when=n.when, after_failure=n.after_failure, hint=hint,
-                               read_dir=str(found.skill_dir) if found.skill_dir else "", touches=n.touches,
-                               measures=n.measures, on_request=n.on_request)
-    return out

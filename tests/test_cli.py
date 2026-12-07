@@ -183,20 +183,18 @@ def test_capabilities(capsys, _isolated_home):
     (_isolated_home / "capabilities.json").write_text(example)
     assert cli.main(["capabilities"]) == 0
     out = capsys.readouterr().out
-    assert "livespec" in out and "after a failed implement" in out
+    assert "graph" in out and "after a failed implement" in out
 
 
-def test_config_and_neighbours(capsys, git_repo):
+def test_config_and_neighbours(capsys):
     assert cli.main(["config"]) == 0
-    assert "livespec = true" in capsys.readouterr().out
-    assert cli.main(["config", "livespec", "off"]) == 0
-    assert cli.main(["config", "livespec"]) == 0
+    assert "notes = true" in capsys.readouterr().out
+    assert cli.main(["config", "notes", "off"]) == 0
+    assert cli.main(["config", "notes"]) == 0
     assert capsys.readouterr().out.strip().endswith("false")
     assert cli.main(["config", "nope"]) == 1
-    assert cli.main(["config", "livespec", "maybe"]) == 1
-    assert cli.main(["neighbours", "--repo", str(git_repo)]) == 0
-    out = capsys.readouterr().out
-    assert "livespec setting: off" in out and "livespec: absent" in out
+    assert cli.main(["config", "notes", "maybe"]) == 1
+    assert cli.main(["neighbours"]) == 0
 
 
 def test_delegate_is_on_until_the_person_turns_it_off_and_the_mod_reads_it_as_a_word(capsys):
@@ -1640,17 +1638,6 @@ def test_a_request_with_no_task_in_it_is_refused_before_anything_starts(text, ar
         assert store.list_tasks(limit=5) == []
     finally:
         store.close()
-
-
-def test_config_livespec_wait_takes_whole_seconds(capsys, monkeypatch):
-    from locks import config
-
-    monkeypatch.delenv("LOCKS_LIVESPEC_WAIT")  # the suite sets it to 0, and the variable outranks the file
-    assert cli.main(["config", "livespec_wait", "20"]) == 0
-    assert config.livespec_wait(os.environ) == 20
-    assert cli.main(["config", "livespec_wait", "soon"]) == 1
-    assert "whole seconds" in capsys.readouterr().err
-    assert config.livespec_wait(os.environ) == 20
 
 
 def test_dismissing_a_task_whose_run_died_keeps_its_worktree_work_on_its_branch(git_repo, store, capsys):

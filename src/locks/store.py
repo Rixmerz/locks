@@ -1374,27 +1374,6 @@ class Store:
         counts.update({str(arm): int(n) for arm, n in rows})
         return counts
 
-    def capability_use(self, name: str, *, since: str = "", repo: str | None = None) -> list[dict]:
-        """Every attempt that was handed the capability `name` (its `attempt_started` event lists
-        it): how many of the worker's calls went to its tools, and whether the attempt passed."""
-        rows = self._conn.execute(
-            "SELECT e.task_id, e.data FROM events e JOIN tasks t ON t.id = e.task_id "
-            "WHERE e.kind = 'attempt_started' AND e.ts >= ? AND (? IS NULL OR t.repo = ?) ORDER BY e.id",
-            (since, repo, repo)).fetchall()
-        out = []
-        for task_id, raw in rows:
-            data = json.loads(raw)
-            if name not in (data.get("capabilities") or ()):
-                continue
-            seq = data.get("seq")
-            calls = self._conn.execute(
-                "SELECT COUNT(*) FROM tool_events WHERE task_id = ? AND attempt = ? AND tool LIKE ?",
-                (task_id, seq, f"mcp__{name}__%")).fetchone()[0]
-            done = self._conn.execute("SELECT passed FROM attempts WHERE task_id = ? AND seq = ?",
-                                      (task_id, seq)).fetchone()
-            out.append({"task_id": task_id, "seq": seq, "calls": int(calls), "passed": bool(done and done[0])})
-        return out
-
     def attempt_calls(self, task_id: int, attempt: int) -> list[dict]:
         """An attempt's worker's tool calls, oldest first: when, the tool, its signature, its
         argument's hash and whether it went through (`behavior.profile`)."""
@@ -1421,7 +1400,7 @@ class Store:
 
     def tool_counts(self, task_id: int, attempt: int, prefix: str, *, ok_only: bool = False) -> dict[str, int]:
         """How many times an attempt's worker called each tool whose name starts with `prefix`
-        (`mcp__livespec__`), by the name after it; `ok_only`, only the calls that went through."""
+        (`mcp__<server>__`), by the name after it; `ok_only`, only the calls that went through."""
         rows = self._conn.execute(
             "SELECT tool, COUNT(*) FROM tool_events WHERE task_id = ? AND attempt = ? "
             "AND substr(tool, 1, ?) = ? AND (? = 0 OR ok = 1) GROUP BY tool ORDER BY tool",

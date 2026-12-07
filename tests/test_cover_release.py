@@ -67,14 +67,12 @@ def test_trace_records_and_tokens_skip_what_is_not_theirs(on: dict[str, str], tm
     assert trace.tokens(transcript)["m"]["messages"] == 1
 
 
-def test_trace_summary_reports_notes_and_index_events(on: dict[str, str]) -> None:
+def test_trace_summary_reports_tools_and_notes(on: dict[str, str]) -> None:
     trace.write(on, "su", "tool:Read", phase="PostToolUse")
     trace.write(on, "su", "locks:briefed", task_id=5, data={"notes": [1]})
-    trace.write(on, "su", "locks:livespec_indexed", task_id=5, data={"index": "ok"})
     info = trace.summary(on, "su")
     assert info["tools"] == {"Read": 1}
     assert info["notes_briefed"] == [{"task_id": 5, "notes": [1]}]
-    assert info["livespec_events"][0]["event"] == "livespec_indexed"
 
 
 def test_trace_worker_calls_shows_each_shape_of_output(on: dict[str, str]) -> None:
@@ -182,11 +180,10 @@ def test_forensics_cache_reads_attempts_and_friction_counts_repeats() -> None:
 def test_forensics_traced_and_notes_trial(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LOCKS_TRACE", "on")
     env = dict(os.environ)
-    trace.write(env, "fs", "tool:mcp__plugin_livespec_livespec__search_code", phase="PreToolUse",
-                livespec_tool="search_code")
+    trace.write(env, "fs", "tool:mcp__plugin_graph_graph__search_code", phase="PreToolUse")
     trace.write(env, "fs", "inject:Stop", answer="x")
     got = forensics.traced(env)
-    assert got["sessions"] == 1 and got["livespec_calls"] == {"search_code": 1} and got["injected"] == 1
+    assert got == {"sessions": 1, "injected": 1}
     store = _store()
     notes_fork.tally(store, "proj", "fork", kept=1, usd=0.0)
     store.set_meta("notes_fork:bad", "{x")
@@ -253,7 +250,7 @@ def test_forensics_prints_what_it_observed(capsys: pytest.CaptureFixture[str], m
     out = capsys.readouterr().out
     assert "OBSERVED" in out and "did not pass" in out and "from the workers' attempts" in out
     assert "1 of 2 calls failed" in out and "brief footprint: review grew 2.0x" in out
-    assert "injections, livespec calls none" in out and "notes fork trial proj" in out
+    assert "injections" in out and "notes fork trial proj" in out
     assert cli.main(["forensics", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["label"] == "observed"
 
@@ -387,9 +384,9 @@ def test_shed_skips_folders_git_does_not_ignore_and_gits_that_cannot_say(tmp_pat
     assert isolate.shed(tmp_path, lambda _t: False) == (0, [])
 
 
-# --- outside, method -------------------------------------------------------------------------
+# --- outside ---------------------------------------------------------------------------------
 
-from locks import method, outside  # noqa: E402
+from locks import outside  # noqa: E402
 
 
 def test_outside_stand_is_none_without_a_worktree_or_when_git_fails(git_repo: Path, tmp_path: Path,
@@ -446,43 +443,6 @@ def test_outside_under_follows_links_and_names_tool_writes(git_repo: Path, tmp_p
 
     monkeypatch.setattr(isolate, "moved_in_place", broken)
     assert outside.find(ws, {"x": 1}, "", None, {})["checkout"] == []
-
-
-def test_method_slices_read_boxes_tables_and_a_missing_file(tmp_path: Path) -> None:
-    assert method.slices(tmp_path) == []
-    folder = tmp_path / "docs" / "tracer"
-    folder.mkdir(parents=True)
-    from locks import tracer
-
-    name = tracer.layout()["slices"]
-    (folder / name).write_text(
-        "- [x] first slice\n- [ ] second slice\nprose\n| Slice | Status |\n|---|---|\n"
-        "| 3 | |\n| **Third** | in progress |\n| 7 |\n")
-    got = {s.name: s.status for s in method.slices(tmp_path)}
-    assert got["first slice"] == "done" and "second slice" in got and "Third" in got
-
-
-def test_method_has_reads_folders_files_and_unreadable_ones(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (tmp_path / "empty").mkdir()
-    (tmp_path / "full").mkdir()
-    (tmp_path / "full" / "a.md").write_text("x")
-    (tmp_path / "blank.md").write_text("  \n")
-    assert not method._has(tmp_path, "empty/")
-    assert method._has(tmp_path, "full/")
-    assert not method._has(tmp_path, "blank.md")
-    monkeypatch.setattr(Path, "read_text", lambda *_a, **_k: (_ for _ in ()).throw(OSError("denied")))
-    assert not method._has(tmp_path, "blank.md")
-
-
-def test_method_unready_lists_what_a_slice_lacks(tmp_path: Path) -> None:
-    missing = method.unready(tmp_path, "build something")
-    assert any("requirements" in m for m in missing) and any("floors" in m for m in missing)
-    assert any("capability map" in m for m in missing)
-    folder = tmp_path / "docs" / "tracer"
-    folder.mkdir(parents=True)
-    (folder / "capabilities.md").write_text("## Billing\n- Invoicing\n")
-    named = method.unready(tmp_path, "build something unrelated")
-    assert any("lands on" in m for m in named) and not any("capability map" in m for m in named)
 
 
 # --- host_fork, sessions ---------------------------------------------------------------------

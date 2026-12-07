@@ -291,7 +291,7 @@ def test_a_rung_that_rarely_wins_stops_the_race_and_the_climb_goes_deep(git_repo
     assert "climbs deep instead" in why
     # The plan says so in its line, beside no rung.
     the_plan = orchestrate.plan("add the export", git_repo, store, Options(use_model_classifier=False), {},
-                                classifier=kind("implement"), adapters=())
+                                classifier=kind("implement"))
     assert the_plan.race is None and the_plan.start == START and why in the_plan.reasons
 
 

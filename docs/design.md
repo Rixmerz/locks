@@ -10,27 +10,21 @@ classify → launch → check → record → learn. Split across plugins, that l
 became two schedulers, two launchers, two routers and two memories, coupled by
 tool names written in prose. Inside one core they are one module each.
 
-Capability servers (a code index, a layout inspector, a tracer) are useful on
+Capability servers (a code index, a layout inspector, a browser) are useful on
 their own, keep their own release cadence, and should not be in every worker's
 tool list. MCP has no server-to-server channel, which used to mean the core
 could only *name* them. With one-shot workers that stops mattering: the core
 does not call them, it gives them to the worker (`--mcp-config`,
 `--strict-mcp-config`).
 
-## Adopted, not listed
+## Capabilities and extensions, not adapters
 
 A capability is a server handed to a worker; the core knows nothing of what it
-says. An adapter is a neighbour the core *understands*: it reads the
-neighbour's data and uses it where the core decides — routing, the brief, the
-report. livespec is the first, and it is on by default: locks asks its index itself and
-briefs the answers (a dossier: symbols, callers, tests, specs, close helpers) as data, so a
-worker starts by working, not by searching. Workers are not handed livespec's tools (handed
-to 46 attempts, called in 3); only the independent check keeps the server, behind a read-only guard.
-
-Its code is not copied into locks. livespec is AGPL-3.0 and depends on
-tree-sitter, fastmcp and networkx; locks' hooks run on every prompt and must
-import with the standard library alone. So locks reads livespec's SQLite index
-read-only and drives its CLI, and pins the release it was checked against.
+says. There is no tier of neighbours the core understands: no adapter reads a
+tool's data to route, brief or report. A code index, a spec format, a method, a
+memory server or a browser reaches a worker only as an extension the person
+installs (`docs/extensions.md`), and locks builds, waits for, briefs and guards
+none of them by itself. locks is only the engine.
 
 ## Why one-shot workers, not subagents
 

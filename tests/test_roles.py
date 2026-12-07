@@ -240,14 +240,14 @@ def test_skills_are_found_nearest_first_and_in_installed_plugins(tmp_path, monke
     assert found.origin == "user" and found.body == "My ponytail."
     claude = Path(roles.claude_dir())
     for version in ("1.2.0", "1.10.0"):
-        folder = claude / "plugins" / "cache" / "market" / "layout-inspector" / version / "skills" / "layout-inspection"
+        folder = claude / "plugins" / "cache" / "market" / "acme-tool" / version / "skills" / "acme-skill"
         folder.mkdir(parents=True)
         (folder / "SKILL.md").write_text(f"---\ndescription: v{version}\n---\nmeasure\n")
-    clone = claude / "plugins" / "cache" / "temp_github_1" / "layout-inspector" / "9.0.0" / "skills"
-    clone = clone / "layout-inspection"
+    clone = claude / "plugins" / "cache" / "temp_github_1" / "acme-tool" / "9.0.0" / "skills"
+    clone = clone / "acme-skill"
     clone.mkdir(parents=True)
     (clone / "SKILL.md").write_text("---\ndescription: half a clone\n---\nx\n")
-    plugin = roles.find_skill("layout-inspector:layout-inspection")
+    plugin = roles.find_skill("acme-tool:acme-skill")
     assert plugin.origin == "plugin" and plugin.description == "v1.10.0"
     personal = claude / "skills" / "mine"
     personal.mkdir(parents=True)

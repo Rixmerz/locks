@@ -285,21 +285,19 @@ def test_the_plan_starts_where_the_standard_says_and_says_why(git_repo, store: S
     many(store, 8, ("sonnet/medium", 1, None, None, 52), repo=key, points=1, at=NOW - timedelta(days=2))
     standards.calibrate(store, key, now=NOW - timedelta(days=1))
     change = store.calibrations(repo=key)[0]
-    dry = run("tweak it", git_repo, store, Options(dry_run=True), registry={}, classifier=kind("implement"),
-              adapters=[])
+    dry = run("tweak it", git_repo, store, Options(dry_run=True), registry={}, classifier=kind("implement"))
     assert dry.plan.start == cell("sonnet/high")
     line = next(r for r in dry.plan.reasons if r.startswith("standard for implement at 1 point here"))
     assert f"change #{change['id']}" in line
     assert "8 of 14 passed first at sonnet/medium and 6 of 6 at opus/high" in line
     assert dry.plan.standard == {"band": 1, "cell": "sonnet/high", "turns": None, "changes": [change["id"]]}
     pinned = run("tweak it", git_repo, store, Options(dry_run=True, start=cell("opus/high"), max_turns=12),
-                 registry={}, classifier=kind("implement"), adapters=[])
+                 registry={}, classifier=kind("implement"))
     assert pinned.plan.start == cell("opus/high") and pinned.plan.standard["changes"] == []
-    other = run("tweak it", git_repo, store, Options(dry_run=True), registry={}, classifier=kind("feature"),
-                adapters=[])
+    other = run("tweak it", git_repo, store, Options(dry_run=True), registry={}, classifier=kind("feature"))
     assert any(r.startswith("no standard for feature at 2 points here yet") for r in other.plan.reasons)
-    report = run("tweak it", git_repo, store, registry={}, launcher=Script(ok()), classifier=kind("implement"),
-                 adapters=[])
+    report = run("tweak it", git_repo, store, registry={}, launcher=Script(ok()),
+                 classifier=kind("implement"))
     planned = store.last_event(report.task_id, "planned")["data"]
     assert planned["standard"]["changes"] == [change["id"]] and report.cells == ["sonnet/high"]
 
@@ -311,11 +309,10 @@ def test_an_explicit_max_turns_wins_over_the_standard(git_repo, store: Store):
     store.set_standard(key, "implement", 1, start_turns=100)
     store.add_calibration(at=stamp(NOW), repo=key, kind="implement", band=1, field="start_turns", old_value="80",
                           new_value="100", rule="r", evidence="{}", version=__version__)
-    plain = run("tweak it", git_repo, store, Options(dry_run=True), registry={}, classifier=kind("implement"),
-                adapters=[])
+    plain = run("tweak it", git_repo, store, Options(dry_run=True), registry={}, classifier=kind("implement"))
     assert plain.plan.turns == 100 and plain.plan.standard["turns"] == 100
     asked = run("tweak it", git_repo, store, Options(dry_run=True, max_turns=12), registry={},
-                classifier=kind("implement"), adapters=[])
+                classifier=kind("implement"))
     assert asked.plan.turns is None and asked.plan.standard["turns"] is None
 
 

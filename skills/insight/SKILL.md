@@ -4,7 +4,7 @@ description: >-
   Check that locks really does what it claims, from the evidence it keeps. Reads the opt-in
   session traces (every hook event, tool call, injected context and locks event, tagged), the
   analysis, the evolution history, trust, doctor and spend, and says what happened against what
-  should have: was livespec indexed and did workers call its tools, which notes briefs recalled
+  should have: did workers call the tools an extension handed them, which notes briefs recalled
   and were used, what hooks injected, what each session and task cost in tokens, where time went.
   Use when the person asks whether locks works as expected, to audit or debug locks' behaviour, to
   analyse a session or a task, for insights, observability or tracing, or how to improve locks
@@ -55,7 +55,7 @@ masked) in their locks home's `traces/`, and grows with every call. Go on with w
 | Tag | What it is |
 |---|---|
 | `hook:<Event>` | a hook Claude Code ran (SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop, PreCompact, SubagentStop…) with its payload |
-| `tool:<name>` | a tool call: `phase` PreToolUse (its `input`), PostToolUse (its `response`), or PostToolUseFailure / PermissionDenied (`failed: true` and its `error`: a call that failed, or a permission refused before it ran; from 0.93.0, before which failed calls left no record); `livespec_tool` is set for livespec's MCP tools |
+| `tool:<name>` | a tool call: `phase` PreToolUse (its `input`), PostToolUse (its `response`), or PostToolUseFailure / PermissionDenied (`failed: true` and its `error`: a call that failed, or a permission refused before it ran; from 0.93.0, before which failed calls left no record); a record before the release that took livespec out of the core may carry `livespec_tool` |
 | `inject:<Event>` | what a locks hook gave back to the session (context, a block) |
 | `locks:<event>` | an event locks recorded on a task sent from the session (`planned`, `briefed`, `attempt_started`, `attempt_finished`, `verified`, `finished`…) |
 | `locks:<action>`, no `task_id` | what the hooks did to the session beyond injecting (`trace.ACTIONS`): `launch` (at SessionStart: `-p`, `--json-schema`, the output and input formats, whether its input was a terminal, and `scripted`, why it is a program's), `scripted` (a hook skipped as a program's, with why), `orchestrator_taken` / `orchestrator_lost` / `orchestrator_ended`, `relay_taken` / `relay_given`, `notes_filed` (from its conversation, by id), `dispatcher_revived` |
@@ -68,11 +68,10 @@ tokens are in the summary's `tokens`.
 
 ## 3. Questions to answer, each with its evidence
 
-- **livespec**: did the plan index or refresh (`locks:planned` lines, `livespec_*` fields)?
-  Did briefs carry the dossier locks read from its index (`locks:briefed` `livespec_chars`,
-  `livespec_symbols`, `livespec_specs`)? Workers are handed no livespec tools; the independent
-  check keeps it read-only (`tool:mcp__…livespec…` there). `locks stats` sets the briefs that carried a
-  dossier against those that did not.
+- **Extensions**: which arm did each brief draw (`locks:briefed` `ext_<name>_arm`), and did a
+  worker handed an extension's server call its tools (`attempt_finished.capability_calls`,
+  `tool:mcp__<server>__…`)? A code index or a spec format is an extension from the release that
+  took livespec out of the core; a record's `livespec_*` fields come from a release before it.
 - **Notes**: which notes did each brief carry (`locks:briefed` `notes`, `withheld`), which did
   the worker say it used (`attempt_finished.notes_used`), and did `locks recall` run?
 - **Context injected**: what did UserPromptSubmit and SessionStart put in front of the model
@@ -124,9 +123,9 @@ tokens are in the summary's `tokens`.
 
 Known mechanisms — check them before reading a count as a fault:
 
-- A brief opens with livespec's orientation, which **locks itself** asked livespec for
-  (`Livespec.orient`): a worker that never calls livespec may have had what it needed already.
-  Compare the orientation in its brief with the files it opened, before calling zero a gap.
+- A brief may already carry what a tool would have answered (an extension's `brief` files, the
+  cell's primer, the notes): a worker that never calls a handed tool may have had what it needed.
+  Compare what its brief carried with the files it opened, before calling zero a gap.
 - A worker's transcript is kept beside the trace only with the trace on, when its attempt ends,
   and (from 0.83.1) when the sweep finds it dead: `transcript: false` on an older worker is no fault.
 - A task's check is the command its `--verify` names (`planned` holds it), run in the task's own
@@ -152,7 +151,7 @@ Known mechanisms — check them before reading a count as a fault:
   workers run with `LOCKS_HOOKS_OFF=1`, which turns every hook off, and a person may set it on a command of
   theirs: a session with `hook:` records and nothing after them may be one.
 
-A count is a symptom, never a conclusion: "livespec was called 0 times" or "notes went unused"
+A count is a symptom, never a conclusion: "the index was called 0 times" or "notes went unused"
 says nothing of why. Before you propose anything for a gap, find its mechanism:
 
 - **What the worker was really given.** Read the brief and the system prompt it got (the

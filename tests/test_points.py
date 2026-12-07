@@ -7,8 +7,7 @@ from locks.points import Score, estimate, realized
 
 
 def size(**kw) -> Score:
-    given = {"criteria": 0, "kind": "implement", "tier": "medium", "areas": (), "named": 0, "reached": None,
-             "chars": 40}
+    given = {"criteria": 0, "kind": "implement", "tier": "medium", "areas": (), "named": 0, "chars": 40}
     return estimate(**{**given, **kw})
 
 
@@ -61,13 +60,6 @@ def test_named_files_at_their_thresholds(named, weight):
     assert (f"names {named} files" in found.reasons) is (weight > 0)
 
 
-@pytest.mark.parametrize(("reached", "weight"), [(None, 0), (0, 0), (4, 0), (5, 1), (19, 1), (20, 2), (300, 2)])
-def test_the_symbols_livespec_reached_at_their_thresholds(reached, weight):
-    found = size(reached=reached)
-    assert found.points == points.on_scale(weight)
-    assert (f"reaches {reached} symbols" in found.reasons) is (weight > 0)
-
-
 def test_the_length_is_the_weakest_signal():
     assert size(chars=points.LONG_CHARS - 1).points == 1
     assert size(chars=points.LONG_CHARS) == Score(2, (f"long request ({points.LONG_CHARS} chars)",))
@@ -76,8 +68,8 @@ def test_the_length_is_the_weakest_signal():
 
 def test_every_signal_at_once_tops_the_scale():
     found = size(criteria=9, kind="frontier", tier="high", areas=[("data", "x"), ("money", "y")], named=9,
-                 reached=40, chars=9000)
-    assert found.points == 13 and len(found.reasons) == 7
+                 chars=9000)
+    assert found.points == 13 and len(found.reasons) == 6
 
 
 def test_the_paths_a_request_names_and_its_surfaces():
@@ -92,7 +84,7 @@ def test_the_paths_a_request_names_and_its_surfaces():
 
 def test_of_request_reads_the_plan():
     text = "Add the schema:\n- a table\n- a column\n- an index\n- a backfill in db/schema.sql"
-    found = points.of_request(text, "implement", risk.of_request(text, "implement"), surfaces=(), reached=3)
+    found = points.of_request(text, "implement", risk.of_request(text, "implement"), surfaces=())
     assert found.reasons[:3] == ("4 criteria", "touches schema", "risk high")
     assert found.points == 5
 

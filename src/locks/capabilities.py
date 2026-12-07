@@ -108,8 +108,7 @@ class Capability:
     #: Its tools that act on the world (send, post, reply): run behind the `outbound`
     #: guard, refused outside a loop the person set to act (`locks.loops`).
     outbound: tuple[str, ...] = ()
-    #: The keys the person's registry entry set: what a neighbour of the same name may
-    #: still fill in (`_inherit`).
+    #: The keys the person's registry entry (or extension) set.
     declared: frozenset[str] = field(default=frozenset(), compare=False)
 
     def touched(self, paths: Sequence[str]) -> str | None:
@@ -222,42 +221,11 @@ def for_loop(selection: Selection, loop: str | None, locks_home: Path) -> Select
 
 
 def load_all(path: Path, env: Mapping[str, str] | None = None) -> dict[str, Capability]:
-    """The registry at `path` over the neighbours the person installed as Claude
-    Code plugins (`locks.plugins`): a registry entry of the same name wins, and
-    the `plugins` setting off leaves the installed ones out."""
-    import os
-
-    from locks import config, plugins
-
-    env = os.environ if env is None else env
+    """The registry at `path` over the tools of the extensions the person installed
+    (`locks.extensions`): a registry entry of the same name wins. locks hands none of its own."""
     from locks import extensions
 
-    found = plugins.capabilities(env) if config.enabled("plugins", env) else {}
-    # The tools of the extensions the person installed (`locks.extensions`), under a registry entry of the
-    # same name, which wins as it does over a neighbour.
-    extended = extensions.capabilities(extensions.load(path.parent)[0])
-    return {**found, **extended, **_inherit(load(path))}
-
-
-def _neighbours() -> dict[str, Any]:
-    from locks import plugins
-
-    return {n.server: n for n in plugins.KNOWN}
-
-
-def _inherit(registry: Mapping[str, Capability]) -> dict[str, Capability]:
-    """An entry named after a neighbour locks knows that says nothing of what it touches
-    or whether it measures takes the neighbour's answer: written before those keys
-    existed, it would otherwise keep the neighbour from the work its files call for.
-    Whatever the entry declares still wins."""
-    known = _neighbours()
-    out = dict(registry)
-    for name, c in registry.items():
-        n = known.get(name)
-        if n is not None and not ({"touches", "measures"} & c.declared):
-            out[name] = replace(c, touches=tuple(n.touches), measures=n.measures,
-                                on_request=c.on_request or n.on_request)
-    return out
+    return {**extensions.capabilities(extensions.load(path.parent)[0], env), **load(path)}
 
 
 #: Runners that fetch a package each time they start one.
@@ -278,28 +246,15 @@ def unpinned(server: Mapping[str, Any]) -> str | None:
 
 
 def notices(path: Path) -> list[str]:
-    """What the person's registry does that they may not mean, one line each: an entry
-    that shadows a neighbour locks knows (and what it took from it), a server fetched
+    """What the person's registry does that they may not mean, one line each: a server fetched
     with no fixed version. Said, never refused; a registry that cannot be read says
     nothing here (its error is raised where it is loaded)."""
     try:
         registry = load(path)
     except RegistryError:
         return []
-    known, lines = _neighbours(), []
+    lines = []
     for name, c in registry.items():
-        n = known.get(name)
-        if n is not None:
-            took = [] if {"touches", "measures"} & c.declared else [
-                word for word, has in (("what it touches", bool(n.touches)), ("that it only measures", n.measures))
-                if has]
-            lines.append(f"locks: your capabilities.json entry {name!r} shadows the {n.plugin} neighbour locks "
-                         "knows and wins on every key it sets"
-                         + (f"; it sets neither `touches` nor `measures`, so it takes {' and '.join(took)} "
-                            "from the neighbour" if took else "")
-                         + (f"; its `when` ({', '.join(c.when)}) still gives it to every task of those kinds, "
-                            "whatever files they touch" if isinstance(c.when, tuple) else "")
-                         + ". Remove the entry to use the neighbour as locks ships it.")
         package = unpinned(c.server)
         if package:
             lines.append(f"locks: capability {name!r} runs `{package}` with no fixed version, so each worker may "
@@ -380,20 +335,19 @@ def _fill(value: Any, values: Mapping[str, str]) -> Any:
 
 
 EXAMPLE = {
-    "livespec": {
-        "server": {"command": "livespec", "args": []},
+    "graph": {
+        "server": {"command": "graph-mcp", "args": []},
         "when": "always",
-        "hint": "before editing a symbol, ask who calls it (who_calls) and what breaks "
-        "(analyze_impact); pass workspace=\"{workdir}\" on every call",
+        "hint": "before editing a symbol, ask the graph who calls it and what breaks; "
+        "pass workspace=\"{workdir}\" on every call",
     },
-    "layout-inspector": {
-        "server": {"command": "layout-inspector", "args": []},
+    "page-measure": {
+        "server": {"command": "page-measure-mcp", "args": []},
         "when": ["ui"],
         "after_failure": ["implement", "feature"],
         "touches": "ui",
         "measures": True,
-        "hint": "measure the rendered page (detect_issues, compare_viewports) instead of "
-        "judging it by eye",
+        "hint": "measure the rendered page instead of judging it by eye",
     },
     "browser": {
         # Pinned: `@latest` is fetched again by each worker, and two may run different releases.

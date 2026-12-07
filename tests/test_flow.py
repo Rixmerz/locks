@@ -16,7 +16,7 @@ def _runner(results):
 
     def runner(text, where, store, options, **kw):
         return run(text, where, store, options, registry={}, launcher=lambda spec: results.pop(0),
-                   classifier=kind("implement"), adapters=[], **kw)
+                   classifier=kind("implement"), **kw)
 
     return runner
 
@@ -52,7 +52,7 @@ def test_a_task_a_person_cancelled_does_not_pause_the_queue(git_repo, store: Sto
 
     def runner(text, where, store, options, **kw):
         return run(text, where, store, options, registry={}, launcher=results.pop(0),
-                   classifier=kind("implement"), adapters=[], **kw)
+                   classifier=kind("implement"), **kw)
 
     report = flow.work(store, runner=runner)
     assert [r.status for r in report.ran] == ["cancelled", "done"]
@@ -460,8 +460,7 @@ def test_pinned_runs_never_teach_the_router(git_repo, store: Store):
 
     for _ in range(3):
         run("x", git_repo, store, Options(start=Cell("opus", "max")), registry={},
-            launcher=lambda spec: WorkerResult(True, None, "ok", "1 passed"), classifier=kind("implement"),
-            adapters=[])
+            launcher=lambda spec: WorkerResult(True, None, "ok", "1 passed"), classifier=kind("implement"))
     assert store.landings("implement") == []
     assert store.list_tasks()[0]["pinned"] == 1
 
@@ -577,11 +576,11 @@ def test_a_task_asked_again_points_at_the_one_that_keeps_its_work(git_repo, stor
 
     from .test_orchestrate import Script
 
-    first = run("migrate the totals to cents", git_repo, store, registry={}, adapters=[],
+    first = run("migrate the totals to cents", git_repo, store, registry={},
                 launcher=Script(WorkerResult(False, F.PERMISSION, "refused", denied=("Bash(x)",)), write="m.py"),
                 classifier=kind("implement"))
     said = []
-    run("migrate the totals to cents", git_repo, store, registry={}, adapters=[], launcher=Script(ok()),
+    run("migrate the totals to cents", git_repo, store, registry={}, launcher=Script(ok()),
         classifier=kind("implement"), progress=said.append)
     assert any(f"task #{first.task_id} asked the same and keeps its work" in s and f"locks resume {first.task_id}" in s
                for s in said)

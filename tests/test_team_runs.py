@@ -81,31 +81,6 @@ def test_a_team_left_with_no_role_falls_back_to_the_bundled_one(git_repo, store)
     assert "roles refused: broken" in reasons
 
 
-def test_a_critical_spec_does_not_upgrade_a_review_into_a_kind_the_team_lacks(git_repo, store):
-    from locks.adapters import Briefing, Status
-
-    class Critical:
-        name = "spec"
-
-        def inspect(self, repo_dir):
-            return Status("spec", "present", True)
-
-        def server(self):
-            return None
-
-        def brief(self, text, repo_dir, status):
-            return Briefing(critical=True)
-
-        def assess(self, *a):
-            return []
-
-    teams.create("reviews", ["reviewer"])
-    teams.use(teams_key(git_repo), "reviews")
-    dry = run("review it", git_repo, store, Options(dry_run=True), registry={}, adapters=[Critical()],
-              classifier=kind("review-routine"))
-    assert dry.plan.kind == "review-routine"
-
-
 def teams_key(path):
     from locks import repo
 

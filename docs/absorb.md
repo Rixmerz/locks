@@ -40,7 +40,7 @@ dashboard and the architecture map.
 | Prompt capture, follow-up folding, nudges, interrupted turns | locks already does it |
 | Fork with context | replays the whole conversation: more spend, not less |
 | The Focus Cards output style | a reply format, not routing or spend |
-| Spec readers, import graph, quick diagram | livespec covers them |
+| Spec readers, import graph, quick diagram | a code index extension covers them |
 | Draw with Archify, the mind map, cards as a second model pass | cosmetic, or a paid pass over text a model already wrote |
 | Smart search with Haiku | the asking agent can search itself; FTS is free |
 | Stale *titles* and language detection | cosmetic |
@@ -52,7 +52,7 @@ dashboard and the architecture map.
 | Import past sessions, idempotently | the transcript reader in phase B |
 | A model-distilled history (problems inferred from finished tasks), accepting only claims that cite a task shown and quote it verbatim | costs tokens; opt-in, after the importer |
 | A scrubbed local copy of every message, searchable after Claude Code deletes logs at 30 days | storage and scrubbing rules |
-| Areas: a human vocabulary over livespec's code regions | the repo map screen |
+| Areas: a human vocabulary over a code index's regions | the repo map screen |
 
 ### Defects not to carry over
 

@@ -137,7 +137,7 @@ def test_tool_artifacts_are_no_work():
     assert not isolate.is_artifact("src/playwright-mcp.ts")
     assert isolate.is_artifact(".fresh-dev/dirty.json")  # a dev-server plugin's own state
     assert not isolate.is_artifact(".playwright-mcp")
-    assert isolate.is_artifact(".mcp-docs/docs.db")  # the database a worker's livespec index builds
+    assert isolate.is_artifact(".mcp-docs/docs.db")  # the database a worker's code index builds
 
 
 def test_a_kept_branch_never_commits_tool_artifacts(git_repo, tmp_path):

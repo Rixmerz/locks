@@ -12,10 +12,10 @@ from locks import capabilities as caps
 @pytest.fixture(autouse=True)
 def stub_commands(tmp_path_factory, monkeypatch):
     """The bare commands these tests register, and the ones `caps.EXAMPLE` runs, are on the PATH, as a real
-    install's: a test never depends on what the machine running it has installed (`livespec`, `layout-inspector`)."""
+    install's: a test never depends on what the machine running it has installed (`graph-mcp`, `acme-tool`)."""
     folder = tmp_path_factory.mktemp("stubs")
     example = {entry["server"]["command"] for entry in caps.EXAMPLE.values()}
-    for name in ("x", "m", "d", "b", "layout-inspector", "npx", *example):
+    for name in ("x", "m", "d", "b", "acme-tool", "npx", *example):
         (folder / name).write_text("#!/bin/sh\n")
         (folder / name).chmod(0o755)
     monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ.get('PATH', '')}")
@@ -30,15 +30,15 @@ def write(tmp_path: Path, data) -> Path:
 def test_selection_by_kind_and_after_failure(tmp_path):
     registry = caps.load(write(tmp_path, caps.EXAMPLE))
     ui = caps.select(registry, "ui", workdir=Path("/w"))
-    assert ui.names == ("livespec", "layout-inspector")
+    assert ui.names == ("graph", "page-measure")
     first = caps.select(registry, "implement", workdir=Path("/w"))
-    assert first.names == ("livespec",)
+    assert first.names == ("graph",)
     retry = caps.select(registry, "implement", failed_before=True, workdir=Path("/w"))
-    assert retry.names == ("livespec", "layout-inspector")
+    assert retry.names == ("graph", "page-measure")
     assert 'workspace="/w"' in first.system_prompt()
-    assert caps.select(registry, "test", workdir=Path("/w")).names == ("livespec",)
+    assert caps.select(registry, "test", workdir=Path("/w")).names == ("graph",)
     asked = caps.select(registry, "test", workdir=Path("/w"), asked=True)
-    assert asked.names == ("livespec", "browser") and "asks to browse" in asked.system_prompt()
+    assert asked.names == ("graph", "browser") and "asks to browse" in asked.system_prompt()
     assert caps.Selection().system_prompt() == ""
 
 
@@ -89,28 +89,18 @@ def test_rendered_ui_is_read_from_folders_and_file_types(path, ui):
     assert caps.matches(path, caps.UI_FILES) is ui
 
 
-def test_an_entry_named_after_a_neighbour_takes_what_it_does_not_declare(tmp_path):
+def test_an_entry_takes_only_what_it_declares_and_an_unpinned_server_is_said(tmp_path):
     # Written before `touches` existed: kinds only, and an unpinned browser beside it.
     old = write(tmp_path, {
-        "layout-inspector": {"server": {"command": "layout-inspector"}, "when": ["implement", "feature"]},
+        "acme-tool": {"server": {"command": "acme-tool"}, "when": ["implement", "feature"]},
         "browser": {"server": {"command": "npx", "args": ["-y", "@playwright/mcp@latest"]}, "when": ["test"]},
     })
-    off = {"LOCKS_PLUGINS": "off"}
-    registry = caps.load_all(old, env=off)
-    inspector = registry["layout-inspector"]
-    assert inspector.measures and inspector.touches and inspector.when == ("implement", "feature")
-    # So a review of a page now gets it, by the files it reads.
-    assert caps.select(registry, "review-routine", paths=["islands/Card.tsx"], reading=True).names == (
-        "layout-inspector",)
+    registry = caps.load_all(old)
+    tool = registry["acme-tool"]
+    assert not tool.measures and not tool.touches and tool.when == ("implement", "feature")
     said = caps.notices(old)
-    assert any("shadows the layout-inspector neighbour" in line
-               and "takes what it touches and that it only measures" in line
-               and "(implement, feature) still gives it" in line for line in said)
-    assert any("'browser' runs `@playwright/mcp@latest` with no fixed version" in line for line in said)
-    # What the entry declares wins, and it is said without "takes".
-    mine = write(tmp_path, {"layout-inspector": {"server": {"command": "x"}, "measures": False}})
-    assert caps.load_all(mine, env=off)["layout-inspector"].measures is False
-    assert "takes" not in caps.notices(mine)[0]
+    assert said == ["locks: capability 'browser' runs `@playwright/mcp@latest` with no fixed version, so each "
+                    "worker may fetch another release; pin it (`name@1.2.3`) to keep what runs the same."]
     assert caps.notices(write(tmp_path, ["not", "an", "object"])) == []
 
 
@@ -151,10 +141,10 @@ def _program(folder, name):
 
 
 def test_a_bare_command_is_runnable_only_when_it_is_on_the_path(tmp_path, monkeypatch):
-    _program(tmp_path / "bin", "layout-inspector-mcp")
+    _program(tmp_path / "bin", "acme-tool-mcp")
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
-    assert caps.runnable({"command": "layout-inspector-mcp"})
-    assert not caps.runnable({"command": "layout-inspector"})
+    assert caps.runnable({"command": "acme-tool-mcp"})
+    assert not caps.runnable({"command": "acme-tool"})
 
 
 def test_a_bare_command_is_looked_up_on_the_servers_own_path(tmp_path, monkeypatch):
@@ -179,6 +169,6 @@ def test_a_server_with_a_bare_command_not_on_the_path_is_not_handed(tmp_path, mo
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     registry = {
         "present": caps.Capability("present", {"command": "present"}),
-        "absent": caps.Capability("absent", {"command": "layout-inspector"}),
+        "absent": caps.Capability("absent", {"command": "acme-tool"}),
     }
     assert set(caps.select(registry, "implement").servers) == {"present"}

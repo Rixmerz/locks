@@ -268,14 +268,14 @@ def test_a_plan_on_trial_starts_on_the_probation_cell_and_climbs_into_the_ladder
     script = Script(WorkerResult(False, orchestrate.Failure.APPROACH, "wrong", cost_usd=0.01), passing(),
                     write="notes.txt")
     report = run("rename the helper in app.py", git_repo, store, registry={}, launcher=script,
-                 classifier=kind("implement"), adapters=[])
+                 classifier=kind("implement"))
     assert report.cells == ["haiku/high", "sonnet/medium"] and report.status == "done"
     planned = store.last_event(report.task_id, "planned")["data"]
     assert planned["probation"] == {"arm": "probation", "cell": "haiku/high"}
     assert planned["ladder"][0] == "haiku/high" and any(r.startswith("on trial at haiku/high") for r in
                                                         planned["reasons"])
     second = run("rename the other helper in app.py", git_repo, store, Options(dry_run=True), registry={},
-                 classifier=kind("implement"), adapters=[])
+                 classifier=kind("implement"))
     assert second.plan.start == Cell("sonnet", "medium") and second.plan.probation["arm"] == "ladder"
 
 
@@ -302,7 +302,7 @@ def test_a_qualified_cell_s_pass_the_sampling_does_not_draw_goes_unchecked_and_s
     _covered(git_repo)  # code a test of the repository references: the risk stays medium, a cheap cell's
     script = Script(passing(), write="app.py")
     report = run("rename the helper in app.py", git_repo, store, Options(start=HAIKU), registry={},
-                 launcher=script, classifier=kind("implement"), adapters=[])
+                 launcher=script, classifier=kind("implement"))
     assert report.status == "done" and len(script.specs) == 1  # no verifier was launched
     sampled, = store.events_of(report.task_id, "verifier_sampled")
     assert sampled["data"]["worker"] == "haiku/high" and sampled["data"]["every"] == 2
@@ -312,7 +312,7 @@ def test_a_qualified_cell_s_pass_the_sampling_does_not_draw_goes_unchecked_and_s
     monkeypatch.setattr(trust, "due", lambda repo_, task_id, every: True)
     script = Script(passing(), check("pass"), write="app.py")
     report = run("rename the other helper in app.py", git_repo, store, Options(start=HAIKU), registry={},
-                 launcher=script, classifier=kind("implement"), adapters=[])
+                 launcher=script, classifier=kind("implement"))
     verified, = store.events_of(report.task_id, "verified")
     assert len(script.specs) == 2 and verified["data"]["worker"] == "haiku/high"
     assert verified["data"]["sampled"].startswith("sampled for its independent check")

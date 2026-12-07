@@ -388,7 +388,7 @@ def test_a_clean_join_whose_check_fails_only_as_at_the_base_needs_no_worker(git_
     old = "echo 'FAIL legacy/old.test.js'; exit 1"
     report = run("Join the parts", git_repo, store, Options(kind="implement", base=base, integrate=JOIN, verify=old),
                  registry={}, launcher=lambda spec: pytest.fail("no worker for a join that only fails as before"),
-                 classifier=kind("implement"), adapters=[])
+                 classifier=kind("implement"))
     assert report.status == "done" and "fails on the joined work only as it does at the base" in report.summary
     assert "fails at the base too, with the same 1 failure:" in report.text()
     # One that adds a failure goes to a worker, told which line is new.
@@ -401,7 +401,7 @@ def test_a_clean_join_whose_check_fails_only_as_at_the_base_needs_no_worker(git_
     new = "echo 'FAIL legacy/old.test.js'; [ -f api.py ] && echo 'FAIL src/api.test.js'; exit 1"
     run("Join the parts again", git_repo, store, Options(kind="implement", base=base, integrate=JOIN, verify=new,
                                                          max_attempts=1),
-        registry={}, launcher=fix, classifier=kind("implement"), adapters=[])
+        registry={}, launcher=fix, classifier=kind("implement"))
     assert "are new with this work, focus on them:\n  - FAIL src/api.test.js" in told[0]
 
 

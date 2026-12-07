@@ -218,8 +218,10 @@ def test_filling_the_plugin_root_leaves_other_values_as_they_are(tmp_path: Path)
     assert filled == {"args": [f"{tmp_path}/x", 3], "on": True, "n": None}
 
 
-def test_a_neighbour_found_on_the_path_has_no_skill_folder():
-    found = plugins.Found(plugins.KNOWN[0], {"command": "x"}, "PATH")
+def test_a_plugin_server_whose_extension_names_no_skill_has_no_skill_folder(tmp_path: Path):
+    (tmp_path / "skills" / "SKILL.md").parent.mkdir()
+    (tmp_path / "skills" / "SKILL.md").write_text("x")
+    found = plugins.Found(plugins.Neighbour("acme-tool", "acme-tool"), {"command": "x"}, "plugin 1.0.0", tmp_path)
     assert found.skill_dir is None
 
 

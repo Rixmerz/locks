@@ -16,12 +16,12 @@
     },
     {
       "id": 2,
-      "prompt": "/locks:insight — workers never call livespec, why?",
+      "prompt": "/locks:insight — workers never call the code index extension's tools, why?",
       "expected_output": "A diagnosis that checks the known mechanisms before calling zero calls a fault.",
       "files": [],
       "expectations": [
-        "The report reads the orientation each brief already carried before calling zero livespec calls a gap",
-        "It reads livespec_index_of on the briefed events, or says the release that wrote them did not record it",
+        "The report reads what each brief already carried before calling zero calls of the extension's tools a gap",
+        "It reads the ext_<name>_arm each briefed event drew, so a task without the extension is not counted as one that ignored it",
         "It does not propose re-indexing a worker's worktree without a record showing the index answered wrongly"
       ]
     },

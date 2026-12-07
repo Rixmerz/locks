@@ -35,7 +35,7 @@ def test_composer_s_vendor_is_a_dependency_folder():
 
 
 def test_a_capability_about_ui_comes_after_a_failure_only_to_work_that_touches_ui():
-    layout = capabilities.Capability("layout-inspector", {}, when=("ui",), after_failure=("feature",),
+    layout = capabilities.Capability("acme-measure", {}, when=("ui",), after_failure=("feature",),
                                      touches=capabilities.UI_FILES, measures=True)
     assert not layout.applies("feature", failed_before=True, paths=["src/api/orders.ts"])
     assert layout.applies("feature", failed_before=True, paths=["components/Button.tsx"])

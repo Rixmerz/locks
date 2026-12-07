@@ -210,7 +210,7 @@ locks roles new implementer-python --extends implementer --match pyproject.toml 
 # a role tuned to what the reports found, carrying a plugin's skill (- reads stdin)
 locks roles new frontend-measured --extends frontend --on-demand some-helper:validation \
   --description "UI work, measured, never judged by eye" --prompt - <<'TXT'
-Measure every screen you change with layout-inspector before you report: no
+Measure every screen you change with the measuring tool you were handed before you report: no
 overlapping boxes, no clipped text, every target at least 44 px. Click every
 control the request names and see its effect. Never change a screen the
 request does not name.
@@ -241,11 +241,11 @@ home, never a repository):
 locks workflow save - --scope user <<'JSON'
 {
   "name": "ui-measured",
-  "description": "A screen change, measured: build it, check it with layout-inspector, fix what it found",
+  "description": "A screen change, measured: build it, measure it, fix what it found",
   "inputs": ["goal"],
   "steps": [
     {"id": "build", "kind": "ui", "role": "frontend-measured", "memory": ["topic:conventions", "problem:12"],
-     "prompt": "{goal}\n\nDone when:\n- layout-inspector finds no overlapping boxes on the screens changed\n- no text is clipped or overflows at 375, 768 and 1280 px\n- every button and link is at least 44 px high\n- every control the goal names is clicked and does what it says"},
+     "prompt": "{goal}\n\nDone when:\n- no boxes overlap on the screens changed, measured\n- no text is clipped or overflows at 375, 768 and 1280 px\n- every button and link is at least 44 px high\n- every control the goal names is clicked and does what it says"},
     {"id": "review", "kind": "review-routine", "role": "strict-reviewer", "needs": ["build"],
      "prompt": "Review, without changing any file, the change for: {goal}\n\nReport each real problem in `findings` with its file and line, measured or shown by a probe (its `proof`); say plainly when there is none."},
     {"id": "refute", "kind": "review-routine", "ledger": "refute", "needs": ["review"],

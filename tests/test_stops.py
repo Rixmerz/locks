@@ -446,17 +446,6 @@ def test_a_paused_lane_holding_work_the_session_queued_is_told_once_per_pause(st
     assert hooks.endings(store, "s", claim="mod") == (None, [])
 
 
-def test_a_step_whose_run_changed_a_spec_is_not_told_the_specs_are_behind(store):
-    from locks import hooks
-
-    run_id = 7
-    spec = store.create_task("specs", status="done", source="locks", repo="r", cwd="/x", session_id="s")
-    store._conn.execute("UPDATE tasks SET workflow_run = ? WHERE id = ?", (run_id, spec["id"]))
-    store.add_event(spec["id"], "finished", status="done", changed=["openspec/specs/a/spec.md"])
-    assert hooks._run_touched_specs(store, {**spec, "workflow_run": run_id})
-    assert not hooks._run_touched_specs(store, {**spec, "workflow_run": None})
-
-
 def _step_task(store: Store, step: str, run_id: int, status: str = "blocked") -> dict:
     return store.create_task(f"step {step}", status=status, source="locks", repo="r", cwd="/x",
                              workflow_run=run_id, workflow_step=step)

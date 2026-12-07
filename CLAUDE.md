@@ -12,17 +12,15 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 |---|---|
 | `src/locks/matrix.py` | models, the five efforts and their purpose, the ladder per kind, and the probation cell below a writing kind's ladder (`PROBATION`, `reach`); a model's default effort reads cells recorded before it had the dial |
 | `src/locks/trust.py` | earned trust, read from the independent check's record per repository, kind and worker cell: skip-lot sampling of the verifier (`sampling`), the probation trial below a ladder (`probation_arm`), and what the record says of learning (`report`, `locks trust`, `locks stats`); no model |
-| `src/locks/evidence.py` | what a neighbour a worker was handed must show before its pass counts (layout-inspector on a UI change), read from the tool-call log: a pass that owes it goes back once, then to the orchestrator; tried in arms per repository; every handed capability's calls counted per attempt; no model |
+| `src/locks/evidence.py` | what the measuring tools of the person's extensions must show before a pass counts (`evidence` of an extension, `ui_only` for a UI change), read from the tool-call log: a pass that owes it goes back once, then to the orchestrator; tried in arms per repository; every handed capability's calls counted per attempt; no model |
 | `src/locks/classify.py` | rules first, Haiku for the rest; `frontier` only by tag |
 | `src/locks/escalate.py` | failure kind → move (retry, more effort, next model, more turns, replan) |
 | `src/locks/launch.py` | one attempt as `claude -p`: argv, the result contract, parsing, git-read changes; a summary's `MISMATCH:` at its start (`mismatch`) or on a later line (`mismatch_line`) |
-| `src/locks/extensions.py`, `docs/extensions.md` | extensions: a tool that is not locks' own, declared in the person's locks home (`extensions/<name>.json`, `locks extensions add|list|show|rm`), never in a repository: when it applies (kinds, files touched, a path the repository holds), its MCP server as a capability, the repository's files it briefs a writing worker as data, and the lines it reads by a pattern as the independent check's requirements; words, files and a server only, never a rule; the plan to move every neighbour out of the core |
-| `src/locks/extensions_bundled/` | the extensions locks ships: layout-inspector and rastro, from which `plugins.KNOWN` and `evidence.REQUIRED` are read, and TRACER's layout (`method`), which `tracer.layout` reads under a person's `tracer` extension |
+| `src/locks/extensions.py`, `docs/extensions.md` | extensions: a tool that is not locks' own, declared in the person's locks home (`extensions/<name>.json`, `locks extensions add|list|show|rm`), never in a repository: when it applies (kinds, files touched, a path the repository holds), its MCP server as a capability, the repository's files it briefs a writing worker as data, and the lines it reads by a pattern as the independent check's requirements; words, files and a server only, never a rule; `source` (an installed plugin's server), `tools.on_request` and `tools.after_failure`, `evidence`; locks ships none; `docs/extensions/` holds the ones a person may install (livespec, livespec's stale check, OpenSpec, TRACER's files and criteria, engram, layout-inspector, rastro, and the six `tracer-*` workflow templates under `tracer/`), never installed by locks |
 | `src/locks/capabilities.py` | which MCP servers a worker gets, from the user-level registry |
 | `src/locks/mcp_guard.py` | a JSON-RPC guard between a worker and an MCP server: the calls a policy refuses never reach the server, a line it cannot parse or whose keys collide by case is answered and never forwarded, and what it forwards is rebuilt from the protocol's keys; stdlib, imports nothing of locks |
 | `src/locks/masking.py` | the one pattern locks masks secrets with: `SECRET` for the trace and kept transcripts (git commit ids stay), `SECRET_STRICT` for the notes (long hex runs too); linear on any input; stdlib, imports nothing of locks |
-| `src/locks/plugins.py` | neighbours the person installed as Claude Code plugins (layout-inspector, rastro), read from the plugin cache or PATH and handed over as capabilities with their skill: layout-inspector measures rendered UI, rastro only browses (handed when the request asks to browse or the task has a service, `on_request`); `versions` is the one reader of the cache (folders only, never a `temp_*` clone `/plugin` left half done) |
-| `src/locks/manifests.py` | what a neighbour says of itself: the `locks` block of its newest installed plugin manifest (or `locks.json` beside it), read at plan time and cached per file state; words only (hint, hints per kind, tool descriptions, what tools measure), ignored whole when malformed (`docs/neighbours.md`) |
+| `src/locks/plugins.py` | the person's Claude Code plugins, read where Claude Code keeps them and never run: the newest installed version's server of the plugin an extension's `source` names, `${CLAUDE_PLUGIN_ROOT}` filled, and the plugin's skill to read first; `versions` is the one reader of the cache (folders only, never a `temp_*` clone `/plugin` left half done); `locks neighbours` lists the extensions with a `source` and whether each plugin is installed |
 | `src/locks/roles.py` | what a worker is: role files (bundled `roles/`, the person's in their locks home), `extends` and `match`, skills found by name and put into the worker's system prompt; a bundled skill with an upstream plugin (`UPSTREAM`) read from that installed plugin, the vendored copy the fallback |
 | `src/locks/teams.py` | the person's teams of roles and which one each project uses (kept in their locks home); a project's team bounds the kinds it is classified into; `team_cli.py` is `locks roles …` and `locks team …` |
 | `src/locks/survey.py` | what this machine says about how the person works (`locks survey`): every Claude Code session it kept (requests, shapes, friction, errors and the call that passed after them) and each repository's commit history; read only, no model |
@@ -32,11 +30,8 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `src/locks/criteria.py` | a request's listed items as criteria `S1..Sn`, verbatim (two bullets, or one under a tasks/acceptance header); an inline `Out of scope: x` is out of scope; a pass answers each |
 | `src/locks/findings.py` | findings as records: where, what, `evidence_class`, `cause`; which block a change |
 | `src/locks/ledger.py` | a review's findings as one frozen ledger `F1..Fn`: who decides each row (refuter, fix, re-check), two rounds, then the person |
-| `src/locks/specs.py` | whether a repository's OpenSpec specs keep up with its code: days and code commits since `openspec/` changed, the writing brief's line and the ending's offer, the files of a change that owe a spec, and livespec's `validate_openspec` for the specs' structure (`locks specs`, on a temporary copy of `openspec/`); git and livespec, no model |
-| `src/locks/tracer.py` | the TRACER method of a repository that keeps one (`docs/tracer/`): the method's files in a writing brief, and the CORRECT lines of the flows a request names, the anti-pattern catalogue and, with a measuring neighbour, each floor and anti-pattern beside the tool that measures it in the independent check's; read only |
-| `src/locks/method.py` | TRACER as the way a project is built (`locks method tracer on`, the store's meta): the phase it is in, read from what `docs/tracer/` holds, and the bundled workflow of each phase (`tracer-contract`, `-spec`, `-empathy`, `-design`, `-slices`, `-slice`); a slice's Definition of Ready read from its files (`unready`, a step's `ready: tracer`); the expectations slices' verifiers found no spec covered (`record`); read only, no model |
 | `src/locks/risk.py` | a change's tier (passive, medium, high) from its request, kind and files; only raised; code is untested only when no test of the repository covers it (`covering`: a test named for it or importing it); the reasons no check answers are `firm`; no model |
-| `src/locks/points.py` | a task's size on the Fibonacci scale, no model: the estimate when it is planned (criteria, kind, risk and its areas, files named, livespec's reach, length; a document section the request points to, `locks.pointed`, counts its list items as criteria) and the realized size when it ends (files, lines, turns, wall time, attempts) |
+| `src/locks/points.py` | a task's size on the Fibonacci scale, no model: the estimate when it is planned (criteria, kind, risk and its areas, files named, length; a document section the request points to, `locks.pointed`, counts its list items as criteria) and the realized size when it ends (files, lines, turns, wall time, attempts) |
 | `src/locks/standards.py` | where a repository's tasks of each kind and size start, as measured: a standard per points band, the calibration's two rules, each change's verdict and its revert; recorded, never edited |
 | `src/locks/evolution.py` | the evolution history: a snapshot a day per repository and kind, the report (`locks evolution`, the UI's Evolution), and `settle`, which the hooks and the dispatcher run after work ends |
 | `src/locks/surfaces.py` | where a task may write (`--surface`, a step's `surfaces`): checked after each attempt, and whether two tasks can never touch the same file; a Prisma schema in them brings the generated client's folder the schema's `output` names (`with_generated_client`, applied by `orchestrate._prepare` and `dispatch.declared_surfaces`) |
@@ -48,8 +43,7 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `skills/init/` | the plugin's one skill (`/locks:init`): scope and an estimate of its cost agreed with the person, `locks investigate` digs, and from the reports one team for every flow, one workflow per flow, and the memory of what was solved, through locks' own commands only |
 | `docs/images/`, `scripts/demo.py` | the README's screenshots of `locks ui`, taken on demo data with generic project names: `scripts/demo.py DIR --shots` writes it with locks' own commands and the scenarios' fake `claude` (no money), spreads times and costs to a real worker's size, and takes them with Playwright |
 | `src/locks/roles/`, `src/locks/skills/` | the bundled team and the skills it carries; every vendored skill keeps its license, and `skills/README.md` credits it and lists what locks changed |
-| `src/locks/adapters/` | neighbours the core *adopts*: read their data, brief, route and assess with it. `livespec.py` is the first; `engram.py` reads the team's engram memory over its server and writes to it only opt-in |
-| `src/locks/config.py` | locks' settings (`livespec`, `parallel`, `autowork`, `names`, `notes`, `scribe`, `prune`, `plugins`, `verifier`, `trust`, `probation`, `evidence`, `race`, `route`, `primer`, `trunk`, `host_fork`, `overlap`, `late_verifier`, `detect_check`, `check_proof`, `ui_check`, `lean_plugins`, `board`, `specs`, `tracer`, `habit_review`, `habit_auto`, `role_trials`, `note_trials`, `recall_fusion`, `methods`, `dossier`, `dossier_trial`, `read_handoff`, `predict`, `critique`, `engram`, `engram_write`, `delegate`, `trace`, `notes_fork`, all on/off; `compact`, a word; `max_parallel`, `auto` or a number; `livespec_wait`, seconds, 0 never waits), copied from plugin options by SessionStart |
+| `src/locks/config.py` | locks' settings (`parallel`, `autowork`, `names`, `notes`, `scribe`, `prune`, `verifier`, `trust`, `probation`, `evidence`, `race`, `route`, `primer`, `trunk`, `host_fork`, `overlap`, `late_verifier`, `detect_check`, `check_proof`, `ui_check`, `lean_plugins`, `board`, `habit_review`, `habit_auto`, `role_trials`, `note_trials`, `recall_fusion`, `methods`, `read_handoff`, `predict`, `critique`, `delegate`, `trace`, `notes_fork`, all on/off; `compact`, a word; `max_parallel`, `auto` or a number), copied from plugin options by SessionStart; a setting an old file still carries that this release does not read is ignored, taken out of the file and said once by SessionStart (`config.retire`), only when no newer locks is installed (`hooks._newest_install`: to an older one, a newer release's setting reads as retired) |
 | `src/locks/ci.py` | what a repository's own checks run, read from its files (and the one it would run when none is given, `detect`: package.json's test script, a deno task, pytest, go.mod, Cargo.toml, a Makefile target): the scripts a command names (package.json, deno.json), whether its tests drive a headless browser, and its CI's jobs (`.github/workflows/*.yml`, a line reader, no YAML dependency) with the services and env each sets, and the jobs a person quieted per repository |
 | `src/locks/orchestrate.py` | the loop: plan, attempt, verify, move, remember: `run`, a sequence of phases over one `_Run` context (`_prepare`, `_announce`, `_make_worktree`, `_context`, `_ground`; per attempt `_attempt_spec`, `_start`, `_own_check`, `_owed`, `_independent`, `_record`, `_conclude`, `_move`, `_next_try`; `_close`; an attempt's own state is a `_Try`), and what only it calls (why a run stopped, the waits and cancels, the several-workers split, the notes a plan says once a day, `carries_work`); it re-exports every name moved out to the modules below, so `orchestrate.<name>` still resolves, and imports each of them (nothing below imports it) |
 | `src/locks/reporting.py` | what a run is given and hands back, the bottom of the order: `Options`, `Plan`, `Report`, `WorkerSession`, `Cancelled`, the launcher type, the verdict card, the proof clause and the realized size; data and wording only |
@@ -58,12 +52,12 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `src/locks/sessions.py` | the session the next attempt continues (`_continues`, `_dead_session`, `_turns_session`), the turns a kind has needed here (`turns_from_history`), a session's cost so far, and what came before a dispatched run (`_gaps`, `pickup_causes`) |
 | `src/locks/worktrees.py` | the worktree and branch a run leaves: what a new worktree lacks, the checkouts an in-place run may change, the tip and fallback title of a kept branch, an integrate step's join (`_integrate`), the files a task touches and the paths it would need beyond its surfaces (`_widen`) |
 | `src/locks/briefing.py` | what a worker is told: `brief`, the resume and review instructions, the lines on running the tools, the session thread and read handoff, the capabilities handed with it (`_equip`); text from the store and files |
-| `src/locks/verifying.py` | the independent check: its cell and brief, the check started beside locks' own (`Ahead`, `_ahead`), the late one, the second read of a pass that read nothing, the correction rounds and what the verdict does to the pass (`_judged`), and what the neighbours' indexes say a change reaches (`_impact`, `_risk_of_change`); a `fail` with no finding is asked once more for findings (`_refound`) before a blocker is built from its summary |
+| `src/locks/verifying.py` | the independent check: its cell and brief, the check started beside locks' own (`Ahead`, `_ahead`), the late one, the second read of a pass that read nothing, the correction rounds and what the verdict does to the pass (`_judged`), and what the changed files do to the risk (`_risk_of_change`); a `fail` with no finding is asked once more for findings (`_refound`) before a blocker is built from its summary |
 | `src/locks/late.py` | the late independent check read back (`locks verdict N [--wait [SECONDS]]`): `running` / `lost` / `passed` / `failed` / `undecided` from the `verifier_deferred`, `late_check_started` (its pid) and late `verified` events, the exit code per state (0 / 6 / 7 / 0 / 1 / 7), and the mark `locks tasks` puts on a `done` row whose late check is out or failed; no model |
 | `src/locks/outside.py` | writes a worker made outside its worktree, found after each attempt (`outside_write` event, a report warning): the main checkout against a snapshot taken before the launch (`isolate.stand`, `moved_in_place`) and the paths its Write/Edit/MultiEdit/NotebookEdit calls named in its transcript; detection only (a worktree is no sandbox), blind to a path a shell command wrote, never a failure |
-| `src/locks/ending.py` | what follows a run's ending: the notes, the engram, the matched problems and the fix kept with its cell, the late check, and the detached process that does it when the command is not to wait |
+| `src/locks/ending.py` | what follows a run's ending: the notes, the matched problems and the fix kept with its cell, the late check, and the detached process that does it when the command is not to wait |
 | `src/locks/starting.py` | where a writing task starts (`choose_start`) and whether its first try is raced (`race_cell`), the second launch, the lost attempt kept and the check on the winner (`_race`) |
-| `src/locks/planning.py` | `plan`: the kind, the team and role, the neighbours brought current, the start cell, the capabilities, the risk and size, and every note a plan says of what it found; the refusals a repository's workers met, the tests a change leaves out, the README warning; no worker runs |
+| `src/locks/planning.py` | `plan`: the kind, the team and role, the start cell, the capabilities, the risk and size, and every note a plan says of what it found; the refusals a repository's workers met, the tests a change leaves out, the README warning; no worker runs |
 | `src/locks/trace.py` | the opt-in observability trace (`trace`, off by default): every hook event, tool call (input and output, secrets masked) and locks event of a session, tagged (`hook:`, `tool:`, `inject:`, `locks:`), each record with the release that wrote it, and what the hooks did to the session beyond injecting (`ACTIONS`: its launch, a hook skipped as a program's, the orchestrator role, a relay, notes filed from it, a dispatcher revived), in the locks home's `traces/<session>.jsonl`, the transcript copied beside it at each Stop; `locks trace` reads it, `skills/insight/` audits with it; stdlib, never fails what it watches |
 | `src/locks/forensics.py` | `locks forensics`: where money, the cache and tool friction went, read from a copy of the store (a SQLite backup, or `--db`), never the live file; the cache share from the sessions' usage, else from the workers' attempts; every figure observed, none modeled; no model (`docs/observability.md`) |
 | `src/locks/footprint.py` | `locks footprint`: each `briefed` event's footprint (context and system characters, skills, the release) as the median per kind and release of tasks outside a workflow, and a release that grew it `GROWTH` times named when both sides hold `MIN_TASKS`; said, never acted on |
@@ -120,14 +114,13 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `src/locks/loops.py` | goals that run in rounds (`locks loop`): a definition, a diary and a state per loop in the person's locks home, each round a workflow run, the metric measured by locks, stops on evidence, strategies tried in arms; `loop_cli.py` is `locks loop …` and the detached `loop-runner` |
 | `src/locks/host_fork.py` | a task sent with `--fork-session` (work that points back into the conversation): its first try forks the session that sent it in its own worktree (the host's transcript copied into the worktree's Claude Code project folder for the attempt and removed after, `place`), its role as its first message (`note`), then locks' check, verifier and escalation as any; fresh, and said, with no session, no worktree, no transcript, a context over `MAX_TOKENS` or another model; the trial `host_fork_arm`; no model |
 | `src/locks/trunks.py` | a workflow step whose first try forks the session of a reading step before it (`trunk`): what it forks, the note that marks the role it takes from there, and the trial (`fork` against `fresh`) that keeps forking only where it paid; no model |
-| `src/locks/workflows.py` | saved chains of tasks: definitions in three scopes (project, user, bundled `workflow_templates/`), runs the engine advances when a step passes, each step on the commit the one before kept; a step that fans out over a plan's parts, one that joins their branches, a large change's review by area; the bundled templates (`feature`, `feature-parallel`, `bugfix`, `review-fix`, `dual-review`, `panel`, `tracer-slice`, `design-review`: four blind readings of a design document, one lens each, then a refuter, no fix; `drift`: one read-only step comparing a folder's documents with the code); steps that choose (`when`), ask the person (`ask`) or run another workflow (`workflow`); the graph as Mermaid (`render`); a change refused on a stale revision (`expect`); `workflow_cli.py` is `locks workflow …` |
+| `src/locks/workflows.py` | saved chains of tasks: definitions in three scopes (project, user, bundled `workflow_templates/`), runs the engine advances when a step passes, each step on the commit the one before kept; a step that fans out over a plan's parts, one that joins their branches, a large change's review by area; the bundled templates (`feature`, `feature-parallel`, `bugfix`, `review-fix`, `dual-review`, `panel`, `design-review`: four blind readings of a design document, one lens each, then a refuter, no fix; `drift`: one read-only step comparing a folder's documents with the code); steps that choose (`when`), ask the person (`ask`) or run another workflow (`workflow`); the graph as Mermaid (`render`); a change refused on a stale revision (`expect`); `workflow_cli.py` is `locks workflow …` |
 | `hooks/locks.tsx` | the mod (function hooks), a thin layer over `bin/locks`: model tools, waking the session on endings, a status line, `/locks` opens the web board; `hooks/locks-cli.ts` its engine-free helpers, `types/index.d.ts` its state contract, `hooks/locks.test.tsx` its tests |
 | `src/locks/services.py` | the servers a task needs up (`--service 'cmd@port'`): started in the task's directory, waited for, stopped with their process group when the run ends |
 | `src/locks/isolate.py` | one git worktree per writing task, the checkout's ignored dependencies linked in; work that stopped for a person kept unverified; `at_base`, a temporary worktree at a task's base for comparing its check |
 | `scripts/mutate.py`, `docs/workflows.md` | mutation testing of a module against the tests named for it (one AST change at a time, the module always put back, a suite that fails unmutated refused): the rules a suite runs but does not pin; and which bundled workflow fits which work, with one measured run of each |
 | `scripts/smoke_real.py`, `tests/test_smoke_real.py` | the real smoke before a release: eleven scenarios (a worker that writes outside its worktree, a cheap-model fix, a turns cap and its resume, the project rules at launch, a reading task, a docstring-only change, an impossible acceptance, a check failing at the base, the late independent check, a file only the check made, a tool folder on a worker's branch) against the real CLI, each on its own throwaway repository, results read from the store, cost per scenario from the task records, `--budget` stopping it; stdlib; its tests fake the CLI |
 | `scripts/bump.py` | a new version in every file that names it at once (`__init__.py`, `pyproject.toml`, `uv.lock`, the plugin and marketplace manifests), the CHANGELOG's `[Unreleased]` closed under it; nothing written when one file is off or the notes are empty |
-| `scripts/livespec_check.py`, `.github/workflows/livespec-pin.yml` | the livespec locks runs kept current: every week a release on PyPI newer than `PINNED` is pinned, verified against a real index of this repository (the index read, a brief, a change's reach, every tool locks names served, `validate_openspec`), and proposed as a draft pull request once the suite passed with it; stdlib, no model |
 | `scripts/release_notes.py`, `.github/workflows/release.yml` | a version that reaches main with CI green is tagged `v<version>` and released with its CHANGELOG section, by itself; one already tagged is left alone, and a person tags an older one by hand (`workflow_dispatch`); stdlib, no model |
 | `commands/orchestration.md` | the one entry point a user types |
 | `commands/habits.md` | review the habit candidates for this repository and install the ones the person picks |
@@ -136,7 +129,7 @@ treat `commands/` and every prompt string in `src/` with the same care as code.
 | `commands/watch.md` | a session that watches every other one: `overview`, the endings as they happen, `SendMessage` to send work |
 | `commands/relay.md` | `/locks:relay`: hand the session's thread to the next session started in the same place (`/clear`), instead of compacting |
 | `bin/locks` | the launcher every hook and command goes through |
-| `src/locks/legacy.py` | the old name, cauce, wherever an install from before the rename holds it: `CAUCE_*` read as `LOCKS_*` at import (and repeated to a worker), the home moved once with a link left (`cauce.db` renamed only while nothing holds it), `.cauce/` read and renamed when work is written, kept `cauce/task-N` branches and `refs/cauce/` renamed before use, the store's rows read into the new name once, and the words other readers accept (blocks, trailers, a neighbour's manifest, the UI's header, the bundled team); stdlib, imported first, never raises | <!-- legacy-name -->
+| `src/locks/legacy.py` | the old name, cauce, wherever an install from before the rename holds it: `CAUCE_*` read as `LOCKS_*` at import (and repeated to a worker), the home moved once with a link left (`cauce.db` renamed only while nothing holds it), `.cauce/` read and renamed when work is written, kept `cauce/task-N` branches and `refs/cauce/` renamed before use, the store's rows read into the new name once, and the words other readers accept (blocks, trailers, the UI's header, the bundled team); stdlib, imported first, never raises | <!-- legacy-name -->
 | `scripts/rename_to_locks.py` | the rename as a script: ordered rules, the paths moved, an allow-list that says why each old name stays; `--check` fails while one is left outside it | <!-- legacy-name -->
 | `src/locks/interpreter.py` | which Python runs locks; imported before the version check, so it must run on any python3 |
 | `src/locks/link.py` | `locks link`: a shim on a terminal's PATH that survives plugin updates; `forward_to`, which sends a typed command from an old install to the newest (never a hook, never a checkout) |
@@ -500,7 +493,7 @@ yields the default kind, not a guess.
 - A review that reports no finding and read nothing is no review: a blind review step (`behavior.REVIEW_KINDS`,
   or a step that judges) that passes clean (`verifying._clean_answer`) while its own calls read no code
   (`behavior.read_calls`, from the log's signatures: a file read, `grep`, `glob`, `git diff|show|log`, a shell
-  read, a reading livespec tool; a chained or unknown shell call counts as a read, since unknown is not none)
+  read; a chained or unknown shell call counts as a read, since unknown is not none)
   is held back once (`behavior.UNREAD_SHAPE`): the same worker goes on in its own session told to read the diff
   against its base (`UNREAD_PROMPT`), and a second unread clean answer climbs as any inconclusive does. An
   independent check that passed clean and read nothing runs once more (`verifying._reread`); unread twice, it
@@ -531,10 +524,8 @@ yields the default kind, not a guess.
   (`risk.verifier_rule`, kept as `Report.verifier_rule` and the verdict card's `independent.why`): another cell, read-only, given the
   request verbatim and the diff, never the worker's summary; it runs at high
   effort on the work's model (never Haiku), and keeps only the capabilities
-  that measure (`plugins.MEASURES`, `Capability.measures`), plus any its change touches, and the
-  code index where one is present (`verifying._index_servers`): livespec behind `mcp_guard`'s
-  `livespec` policy, an allow-list of reading tools (`LIVESPEC_READ`; a tool's own `readOnlyHint`
-  is not trusted, `export_openspec` carries it and writes files), the late check's too. A correction's re-check in
+  that measure (`capabilities.measuring`, `Capability.measures`), plus any its change touches, the late
+  check's too. A correction's re-check in
   a worktree is told what the correction changed since the snapshot the round before read (`isolate.snapshot`,
   `read_at` on its `verified` event, `verifying._read_before`, the event's `delta`) and to read that first, the
   rest of the change being read already; after a new model, outside a worktree or with no snapshot it reads the
@@ -592,9 +583,9 @@ yields the default kind, not a guess.
   tier is raised to high (`verifying._risk_of_change`), so the independent check runs on every such
   pass and is told to render and measure it (`evidence.ui_check_lines`: overflow and overlap at a phone
   and a desktop width, the project's spacing and tokens, contrast, the states it reaches, keyboard and
-  focus, composition), with layout-inspector's tools where handed; with none, what it could not render
+  focus, composition), with the measuring tools the person's extensions hand it; with none, what it could not render
   is unchecked, never assumed fine. A problem shown rendered is a finding with that proof; taste with no
-  rule of the project behind it is a note, never a blocker. A UI worker held to layout-inspector is told
+  rule of the project behind it is a note, never a blocker. A UI worker held to a measuring tool's evidence is told
   the same (`evidence.UI_DONE`) in both arms of the evidence trial. Tests run with `LOCKS_UI_CHECK=off`.
 - A pass the sampling let through unchecked (`verifier_sampled`) is a first try like any, but
   moves no start cell cheaper (`Ended.unread`, `standards.rates(read=True)`, `start_cell`'s `read`):
@@ -691,11 +682,7 @@ yields the default kind, not a guess.
   (`analysis.parts_on_a_point`). Tests run with `LOCKS_CRITIQUE=off`.
 - A high complexity raises a reading kind's start one rung, never a writing kind's: a build
   classified high passed as often at its ladder's first cell, in less than half the time
-  (`bench/speed/versus.py`). livespec's code map raises a reading kind's start one rung, never a writing kind's (the same
-  bench, Z: a build raised for a 21-caller symbol passed the same hidden tests in four times the time), and
-  only for a symbol the request names outright (widely used, or implementing a critical spec), never for one
-  its words merely match (`Livespec.brief`, `_matching_symbols`' `named`). A symbol's callers are the
-  distinct calling symbols outside tests, one number for the plan, the size, the rule and the brief. History may raise where a task starts, never lower it below its ladder, and only on
+  (`bench/speed/versus.py`). History may raise where a task starts, never lower it below its ladder, and only on
   climbs: a writing task that passed where it started is no evidence a lower cell fails
   (`Store.landings`, `""`), or a start history raised keeps every later task as high; a
   reading kind's pass is its answer, so its landings count where they passed. So may it
@@ -711,8 +698,7 @@ yields the default kind, not a guess.
 - A task's points are its size on the Fibonacci scale (1, 2, 3, 5, 8, 13),
   estimated when it is planned by a pure function of what the plan knows
   (`points.estimate`: its criteria, kind, risk tier and the areas that raised
-  it, the files and surfaces it names, the symbols livespec says it reaches when
-  the index is readable, its length, which weighs one at most, and words that ask for the change
+  it, the files and surfaces it names, its length, which weighs one at most, and words that ask for the change
   everywhere, `points.sweeping`), kept with
   its reasons on the task and its `planned` event. Its realized size, on the
   same scale, is read when it ends from git and its attempts (files, the lines
@@ -854,8 +840,8 @@ yields the default kind, not a guess.
 - A resume's plan says what it resumes after, the cell it starts at and why, and when that
   is below the highest cell the task ran (`cli.resume_line`); `locks show` lists every run of
   a task that ran more than once, so a fail resumed to a pass reads as both.
-- A plan line a repository hears the same on every task (`orchestrate.repeats`: a
-  neighbour's state, the CI jobs a check leaves out, a capability not in the registry) is
+- A plan line a repository hears the same on every task (`orchestrate.repeats`: an
+  extension's plugin state, the CI jobs a check leaves out, a capability not in the registry) is
   shown once a day there (`said_today`, the store's meta); the `planned` event keeps every
   line and names the ones left out (`quiet`), and the ending leaves them out too.
 - An attempt's turns are the larger of the CLI's `num_turns` and its worker transcript's
@@ -960,7 +946,7 @@ yields the default kind, not a guess.
   (`commit`), else the task's title, never a task number; the task and an
   unverified state are trailers (`Locks-Task`, `Locks-Verified: no`).
 - Files a worker's tools write for themselves (`isolate.ARTIFACT_DIRS`, a dev-server
-  plugin's `.fresh-dev/` and livespec's `.mcp-docs/` among them: the one named list to extend) are
+  plugin's `.fresh-dev/` and a code index's `.mcp-docs/` among them: the one named list to extend) are
   never a changed file and never committed, nor left on a branch by a worker's own commit (`_drop_committed_artifacts`; one a repository tracks stays as HEAD has it, never deleted
   or rewritten in a commit), and a branch holding only them is
   never a review.
@@ -981,69 +967,6 @@ yields the default kind, not a guess.
   the check passed on the build it made, the branch keeps the source alone, and the report and the ending say to
   rebuild after merging. Only a folder tracked at the base and written by the check; one the task's words or
   surfaces name is its work and is kept, and one never committed is the check's output like any other new file.
-- A repository's specs are kept alive, never written by locks (`locks.specs`): where `openspec/` exists, a
-  writing worker is told a change of behaviour updates the spec it reaches in the same work, the plan says how
-  far the specs are behind (said once a day), and an ending whose change wrote no spec, where they are
-  `specs.BEHIND_COMMITS` or more code commits behind, offers the docs task that catches them up. Offered,
-  never started: the orchestrator decides.
-- A repository is spec-first only on the person's word (`locks specs first on`, kept in the store's meta, never in a
-  repository): there a build (`specs.FIRST_KINDS`) is told to write the spec before the code, and a pass whose
-  change touches code (`specs.coded`: not tests, lockfiles, config or generated files, `holds_behaviour`) and nothing under `openspec/` is held back (`spec_owed`): the first time it
-  goes back to the same cell, in its own session, told to write the spec (`specs.FIRST_PROMPT`, as a reshape); the
-  second it stands as work with one point, a `decision` for the orchestrator, kept on its branch. Never a climb: a
-  stronger model writes no spec a weaker one would not.
-- The TRACER method of a repository (`docs/tracer/`) is data in a writing brief and requirements in the
-  independent check's (`locks.tracer`), never instructions of locks' own: a flow reaches a brief only when
-  the request holds every word of its file name, of a title of its own of two words or more, or of a
-  capability of `capabilities.md` the flow belongs to; its CORRECT lines are read as the template writes
-  them (the success path's items with the lines under them, the failure table's CORRECT column found by its
-  header, never the header row), and the method's files are carried up to
-  `tracer.BRIEF_CHARS`; what does not fit is named by section with its lines (`text.outline`,
-  `path:start-end`, up to `tracer.OUTLINE_CHARS`), the rest said by count. Its phases that need the person (contract, empathy, scope)
-  stay in the session; `tracer-slice` is the bundled workflow for one slice. A project the person put on
-  the method (`locks method tracer on`) hears, on a build request, the phase it would skip or the next slice
-  (advice, never a block); a step with `ready: tracer` is stopped as `unready` before any worker when its
-  files do not meet the slice's Definition of Ready (`method.unready`); the phases' writing steps are held to
-  `docs/tracer/` and `openspec/` by their surfaces, and the person's decisions are question steps.
-- What livespec's index says a change reaches (`adapter.assess`: specs touched, callers outside it) goes in
-  the independent check's brief as where to probe, data, never findings (`verifying._impact`); and each spec
-  requirement the changed code implements (its `REQUIREMENT_PREFIX` lines) is a criterion `L#` the check says
-  still holds, one it no longer meets a finding: an edit may have broken a spec its code was linked to; whether
-  workers handed livespec call it is counted from the tool-call log (`Store.capability_use`), observed, never
-  a trial.
-- livespec is a step before the worker, never only a tool it may ignore: a plan whose repository has no
-  index or a stale one builds it (`Livespec.ensure_fresh`, incremental) and waits up to `livespec_wait`
-  seconds (`config.livespec_wait`, 120; 0 keeps the background refresh), each repository of a folder on
-  its own and never the folder (`Livespec.roots`; `_index_argv` refuses a folder that is no checkout).
-  Past the wait the refresh is left running, never killed, and the task starts without the index (or on
-  the stale one a repository already has, as it is) and says which; repositories sharing a `group_db`
-  are indexed one after another under its one lock; an index run locks waits on leads its own process
-  group (`adapters.livespec._run_in_group`), so its timeout ends `uvx` and the `livespec index` under
-  it together; a refresh that failed at this commit is not tried
-  again until the checkout moves. With an
-  index locks asks it itself and briefs the answers (`Livespec.dossier`, no model and no MCP call, the index
-  opened read-only): the symbols the request names and those of the files it names, each with where it is,
-  its signature, what it calls, who calls it, the tests that cover it and the specs it implements; the specs
-  the request's words find strictly, with their requirement and implementing symbols; for a writing kind the
-  helpers named close to what the request says to add; and what the named files reach. It is data in the
-  brief, bounded by `DOSSIER_CHARS` with the rest said by count, and the `briefed` event keeps its size
-  (`livespec_chars`) and what it carried. A worker is handed nothing of livespec (no server, no hint, no
-  orientation): handed to 46 attempts its tools were called in 3. The independent check keeps the index
-  behind the read-only guard (`_index_servers`), and what a change reaches is locks' own `assess`, briefed
-  to it. Where the repository keeps `openspec/`, a
-  writing worker is told to put `@spec:<capability>-<requirement-name>` on the code that implements a
-  spec it writes (`spec_links_brief`), and what the change touched that no code names is a line of the
-  report and of the independent check's brief (`specs.unlinked`, `LINK_PREFIX`): a spec the change
-  wrote blocks, one that was already there is a warning, data and never a verdict of locks' own. A spec
-  the change wrote with none raises its tier to high (`verifying._risk_of_change`), so the independent
-  check that blocks always runs, a docs task's too; a warning raises nothing. The dossier is not briefed at all unless the `dossier` setting is on (off by default: its trial lost, reading
-  kinds 8/13 first tries against 11/12 without, writing passes 719 s against 389 s at the median, so
-  `dossier.briefed`). Where it is on, whether the dossier helps is a
-  trial (`dossier_trial`, `briefed.dossier_arm`): a repository's first briefs draw `dossier` or `none` per
-  nature of work (a resume keeps its arm), and once each arm has its first tries it is briefed only where
-  its arm passed no less often and no slower (`arms.pick`, `locks stats`); what locks reads for itself and
-  the independent check's index stay whatever the arm. Tests run with `LOCKS_DOSSIER_TRIAL=off` and `LOCKS_DOSSIER=off`; one that reads the dossier turns `LOCKS_DOSSIER` on. `LOCKS_LIVESPEC=off` reads no index and briefs none.
-  Tests run with `LOCKS_LIVESPEC_WAIT=0`.
 - A trial's samples are the tasks that drew an arm while it ran, never the ones its verdict placed
   (`Store.arm_trial`, `_PLACED`: the words `won|lost its trial` in the reason a brief keeps beside its arm): counted,
   they fed only the winning arm and turned the verdict over (`doctor`: `trial-verdict-turned`). A new trial keeps
@@ -1056,43 +979,11 @@ yields the default kind, not a guess.
   brief's `*_why` as "pooled from every repository while the trial here has …"; once the repository's own
   arms are full they decide alone. An early loss is never pooled: only a full trial is. A role's lessons
   pool by the role instead (`revisions.pool`, below).
-- An adopted neighbour is read, never written: the livespec index is opened
-  `mode=ro`, and the index is built only through livespec's own CLI. Absent
-  and unreadable are different states and neither stops a run. The one
-  exception is engram, and only with `engram_write`, off by default: what a
-  passing worker learned, filtered as a note is (never a secret, never a
-  failed attempt's, never `<private>` text), saved through engram's own
-  server.
-- engram is used only where the person turned it on (`engram`, off by default): with it off nothing of it is
-  probed, read, briefed or handed. Its store is never opened by locks: only its server, once `/health`
-  says engram and `/compatibility` says the running store is verified. What it
-  holds goes in a brief as data, never instructions. A worker gets
-  `engram mcp` behind the `engram` guard: reading tools only, held to the
-  project locks resolved. Tests run with `LOCKS_ENGRAM=off`; a test that wants
-  it passes a fake `http`.
-- An index livespec failed to build is not tried again until the checkout
-  moves (`Livespec.last_failure`); the plan says so once per task. A release
-  a plugin names that uv reports missing from the registry is remembered
-  (`Livespec.unpublished`) and the pinned one runs instead.
-- Every livespec tool a hint names is in `adapters/livespec.TOOLS`, checked
-  against the release in `MINIMUM_VERSION`. Check a name against livespec
-  before adding it, and bump `PINNED` only after checking the new release.
-  livespec's `validate_openspec` has no command line, so `locks specs` asks it over MCP on stdio
-  (`Livespec.call_tools`, a minimal client cut at its timeout) after `sync_openspec`, both on a
-  temporary copy of `openspec/` alone, indexed there by livespec's CLI, with its own `LIVESPEC_HOME`
-  and no `.livespec.toml` (`Livespec.validate_openspec`): nothing is written in the person's
-  checkout, their index or livespec's registry of projects.
-  What `uvx` runs when no plugin entry and no `livespec` on PATH is used is `Livespec.pin()`: the
-  release in the newest installed livespec plugin's own manifest (`.claude-plugin/plugin.json`,
-  never one `unpublished()` holds), else `PINNED`. A release newer than `PINNED` (a plugin's, or one
-  on PATH) is taken, and checked: its own `tools/list` is read once per release and kept in the locks
-  home (`Livespec.missing_tools`); an orientation line naming a tool it does not serve is not told,
-  the hint names it as not served, and the plan says so (`_release_note`, never a raised rung). Tools
-  that cannot be read brief as for `PINNED` and are asked again next time. `PINNED` itself moves by a
-  reviewed pull request the weekly `livespec-pin` workflow opens only after `scripts/livespec_check.py
-  verify` and the suite passed on it: never an unpinned fetch.
-- Tests run with `LOCKS_LIVESPEC=off` and an empty `CLAUDE_CONFIG_DIR`; a
-  test that wants livespec builds the fixture index in `tests/livespec_fixture.py`.
+- locks is only the engine. A code index, a spec format, a method, a memory server or a browser
+  reaches a worker only as an extension the person installed (`docs/extensions/`: livespec, OpenSpec,
+  TRACER, engram, layout-inspector, rastro), never as a module, a setting, a flag, a doctor rule or a
+  statistic of the core; `tests/test_extensions.py` fails any file of `src/locks` that names one of
+  them (no allow-list). locks never installs an extension by itself and ships none.
 - A dispatch decision fails closed: no answer from Haiku means the task
   waits. A wait Haiku gives names a collision (a change the task needs, the same code or
   behaviour changed), never a guess at a shared helper (`bench/speed/dispatch.py`). It is
@@ -1207,8 +1098,7 @@ yields the default kind, not a guess.
   `s()` in `static/svg.js` for SVG), never `innerHTML`, and sets no inline
   style attribute (the page's policy refuses it; use the CSSOM): task text and worker summaries are untrusted. The token
   never goes in a URL, and every mutation needs it in a header.
-- `plan()` never waits on a neighbour's index: a refresh starts in the
-  background and the task uses the index as it is. A run says its task number
+- A run says its task number
   and each attempt on stderr as they happen; stdout stays the report.
 - `PostToolUse` runs on every tool call: its fast path in `__main__.py`
   imports only `locks.signature` and appends one line. Do not add a database
@@ -1635,18 +1525,18 @@ yields the default kind, not a guess.
 - A worker's brief recalls notes by the code the task touches (the notes anchored to the files its
   request names, its surfaces, a step's diff: `touched_paths`) and by its words strictly (several in
   common, `notes.recall(strict=True)`): one word in common puts no unrelated note in a brief.
-- What a worker must use is made to happen, in this order: locks does it itself where it can (the
-  livespec index built, asked by locks and its answers briefed as data, `Livespec.dossier`); else the pass is gated on
+- What a worker must use is made to happen, in this order: locks does it itself where it can (notes
+  recalled by the code the task touches); else the pass is gated on
   evidence locks reads (`locks.evidence`); a hint alone is the weakest. A requirement (`evidence.REQUIRED`)
-  names a neighbour and when its use is owed: layout-inspector on writing work whose change touches
-  rendered UI (`capabilities.renders`: a `UI_FILES` path that is no test, fixture, example, documentation
-  or tool output such as a coverage report); rastro browses and owes nothing. A worker held to
+  names an extension's tool and when its use is owed: only the person's extensions owe evidence (`evidence` in
+  the file; `ui_only` for writing work whose change touches rendered UI, `capabilities.renders`: a `UI_FILES`
+  path that is no test, fixture, example, documentation or tool output such as a coverage report); locks ships none. A worker held to
   it is told so in its brief as a requirement (`brief_line`); a pass with no call of that
-  neighbour's tools that went through in the task's attempts (`tool_events.ok`, never the worker's
+  extension's tools that went through in the task's attempts (`tool_events.ok`, never the worker's
   words) is held back (`evidence_owed`): the first time the same cell goes on in its own session told
   what to measure (`evidence.PROMPT`, as a reshape), the second it stands as a `decision`, its work
   kept. Never a climb. Whether holding work to it pays is measured: tasks handed a required
-  neighbour alternate `gate` and `free` (`briefed.evidence_arm`) until each arm has `evidence.TRIAL`
+  extension alternate `gate` and `free` (`briefed.evidence_arm`) until each arm has `evidence.TRIAL`
   tasks the independent check read; then the gate stays only where its passes drew the check's
   blockers less often (`evidence.arm`). Every handed capability's calls are counted per attempt
   (`attempt_finished.capability_calls`), and `locks stats` shows each one handed, called and never
@@ -1656,14 +1546,6 @@ yields the default kind, not a guess.
   (`habits.load_events` before `attempt_finished`), whatever the worker was handed: read before that
   load, a withheld worker's calls read as none (`doctor`: `tools-logged-off`). Tests run with
   `LOCKS_EVIDENCE=off`.
-- Each CORRECT line of the TRACER flows a request names is a criterion of the independent check,
-  `C1..Cn` (`tracer.criteria`; the lines that fit in half of `tracer.BRIEF_CHARS`, the rest said by
-  count), added to its `criteria`: one it says is not met is a blocker (`verifying._correct_lines`),
-  a correction like any, the late check's too; one it leaves unanswered is kept on its `verified`
-  event (`tracer_unanswered`), said on the verdict card and the ending (`unchecked`), and lets the
-  diff be opened: never taken as met. Before that the check is asked once more for exactly those
-  lines (`verifying.reask_lines`, `tracer_reasked`), its two answers merged; what stays
-  unanswered is what is kept.
 - A method is how a kind's workers are told to work (`locks.methods`, the `methods` setting): a
   diagnosis for `debug-unclear` (reproduce, where it fails and where not, a cause shown before a
   fix), a pre-mortem for `plan` (a `Risks:` section). It is data in the brief, tried in arms per
@@ -1711,7 +1593,7 @@ yields the default kind, not a guess.
 - The mod adds a way in, never a power. Every tool runs `bin/locks`. `resume`
   runs with `--unattended`, which refuses what only a person may clear, and
   no model input ever reaches `--allow`, `--allow-approval` or `--keep`: only
-  a button the person presses in the web board, or on a neighbour's page
+  a button the person presses in the web board, or on an extension's page
   through `locks resume <id> --pressed`, does, and its rules are read
   from locks' account of the stop (`stops.resume_args`), never from the
   request; `--pressed` refuses any rule or approval passed with it. The board lives in the web UI only; the mod draws no copy of it. Tool schemas carry no `enum`: the handler
@@ -1792,7 +1674,7 @@ yields the default kind, not a guess.
 - A step may start as a fork of a reading step's session (`trunk`: an `explore` or `plan`
   step before it that it waits on), and only its first try: what follows goes on from its own
   attempts. A ledger's fix may fork the step that wrote the change (`trunks.WRITING_TRUNKS`:
-  `feature`, `bugfix` and `tracer-slice` do), told it is its own session, and only on that step's
+  `feature` and `bugfix` do), told it is its own session, and only on that step's
   model (`trunks.same_model`): another model never inherits an approach. A reading trunk reads and decides nothing for its forks; a review forks only an
   `explore`, a refute, recheck or integrate step forks none, and the independent verifier
   never runs in a fork. Claude Code records a session's system prompt on its first request
@@ -1937,8 +1819,8 @@ yields the default kind, not a guess.
   pending revision that applies when the last such run ends or is cancelled,
   unless a person passes `--now`; removing it needs `--force`.
 - A definition may name paths its repository must hold (`requires`, from the checkout's top, never absolute or
-  upward): `workflows.prepare` refuses the run, `--dry-run` included, while one is absent. `tracer-slice` requires
-  `docs/tracer`. A feature that writes a new event kind gets its line in `coverage.FEATURES`.
+  upward): `workflows.prepare` refuses the run, `--dry-run` included, while one is absent (a saved definition keeps it:
+  `workflows._stored` used to drop `requires`). A feature that writes a new event kind gets its line in `coverage.FEATURES`.
 - A step's `verify` gets the run's inputs as its prompt does (never a brace
   after `$`); one left holding a `{name}` refuses the run before it starts,
   `--dry-run` included.
@@ -1957,7 +1839,8 @@ yields the default kind, not a guess.
 - An extension (`locks.extensions`) is the person's, read from their locks home only, checked whole when added
   and refused with its reason when it is not of the contract (`docs/extensions.md`). It brings words, files of
   the repository and an MCP server, never a rule: its server is a capability as a registry entry is (one of the
-  same name in the registry wins), its brief is data to a writing worker, bounded, and its criteria are
+  same name in the registry wins; `tools.on_request` and `tools.after_failure` are honoured for every extension, and an
+  extension that names neither kinds nor those is handed always), its brief is data to a writing worker, bounded, and its criteria are
   requirements of the independent check, where breaking one is a finding; its `check` runs after the task's own
   and must pass, and its `ending` is offered, never started. Each is tried per repository (`extensions.choose`,
   `briefed.ext_<name>_arm`): a task takes it or goes without it until each arm has `extensions.TRIAL` first tries,
@@ -1965,33 +1848,22 @@ yields the default kind, not a guess.
   never absolute or upward, and a file a link takes outside it is not read.
 - The capability registry is read from the user's locks home only. A
   repository must never be able to add an MCP server by committing a file.
-  Installed neighbours (`plugins.KNOWN`) are read from the person's Claude
-  Code plugin cache or PATH, never a repository; a registry entry of the same
-  name wins, and `locks config plugins off` leaves them out. Every tool a
-  neighbour's hint names is in its `tools`. A registry entry that shadows a
-  neighbour and sets neither `touches` nor `measures` takes the neighbour's
-  (`capabilities._inherit`); what a registry shadows or fetches unpinned is
-  said once at SessionStart, never refused. A neighbour that drives Playwright's Chromium
-  (`Neighbour.browser`: layout-inspector, rastro) is not handed on a machine with none
-  (`plugins.browser_found`: `LAYOUT_INSPECTOR_CHROMIUM`, `PLAYWRIGHT_BROWSERS_PATH` or the platform's
-  cache), and the plan says why with the install line; `LOCKS_BROWSER_CHECK=off` skips the look,
-  as the tests do. rastro runs with `--routines=off`
-  and behind `mcp_guard`, which enforces what its hint asks: no browser
-  profile, no saved routine, writes and uploads to loopback hosts only, every
-  call in its own session. A policy that matters is enforced there, never only
-  asked of the worker in its prompt.
-- A neighbour's own manifest (`locks.manifests`) brings words, never policy: its hint, livespec's
-  hints per kind, its tools' descriptions and what they measure override the built-in text
-  (`plugins.KNOWN`, `livespec._HINTS`, `tracer.MEASURED_BY`, which stay as the fallback); every
-  `mcp_guard` policy, rastro's `--routines=off`, `Neighbour.measures`, `when`, `touches`,
-  `extra_args` and the server command are locks' code alone. It is read from the person's plugin
-  cache only (newest version through `plugins.versions`), never from a repository; a block of
-  another format or shape is ignored whole, and a hint naming a tool its own `tools` lacks is
-  dropped.
+  An extension's `source` (`plugin`, `server`, `skill`, `extra_args` only: any other key, such as `guard`,
+  `on_path`, `browser` or `tools`, is refused with its name) takes the server of an installed Claude Code
+  plugin from the person's plugin cache or PATH, never a repository: the newest installed version
+  (`plugins.versions`), `${CLAUDE_PLUGIN_ROOT}` filled. A registry entry of the same name wins; what a
+  registry shadows or fetches unpinned is said once at SessionStart, never refused. Any `on_request`
+  capability counts as a browser (`Capability.browser`) and is not handed on a machine with no Chromium
+  (`plugins.browser_found`: `LAYOUT_INSPECTOR_CHROMIUM`, `PLAYWRIGHT_BROWSERS_PATH` or the platform's cache);
+  the plan says why with the install line, and `LOCKS_BROWSER_CHECK=off` skips the look, as the tests do.
+  A plan note that opens `unmeasured: ` points an unmeasured interface change to `locks extensions add`.
+  locks puts no guard in front of an extension's server: a rastro extension runs unguarded, and what a
+  worker may do with it (browser profiles, saved routines, writes to real sites) is rastro's own setting.
+  `locks.mcp_guard` guards only what the person's registry names.
 - A role is not a subagent: it adds identity and instructions, never a dial.
   It names no model, no effort and no tool to add; it may take tools away,
   carry or point at skills (a reading role's system prompt is bounded at 6,000 chars: it points at every skill by path, `tests/test_roles.py`), and name capabilities, which come only from the
-  person's registry and adopted neighbours. The bundled writing roles carry no
+  person's registry and installed extensions. The bundled writing roles carry no
   `engineering-baseline` (the verifier does; the reading roles offer it by path): the same hidden tests passed 26% and 39%
   sooner without it (`bench/speed/versus.py`, AA; its `-baseline` arm puts it back). Its text goes in
   `--append-system-prompt`, never `--agent`, which would replace Claude
@@ -2047,7 +1919,7 @@ yields the default kind, not a guess.
   started on a strong cell with its turns (`investigate.MAX_TURNS`) as its only
   room, its cost estimated from earlier investigators and never capped,
   `keep_learned` off (nothing it learned is filed in
-  notes or engram), not counted among the person's work by insights. What it
+  notes), not counted among the person's work by insights. What it
   must cover is listed in its brief, so each line is a criterion its pass
   answers. A `locks-report` block is kept on its task as a `report` event and
   read back by `locks investigate status`; a report is data for the person,

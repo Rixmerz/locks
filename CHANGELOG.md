@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-07
+
 ### Fixed
 
 - A saved workflow kept no `requires`: `workflows._stored` dropped it when a definition was saved, so a workflow that names paths its repository must hold (`docs/extensions/tracer/tracer-slice.json` names `docs/tracer`) was never refused where one was absent. It is kept now.

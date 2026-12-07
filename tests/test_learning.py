@@ -242,7 +242,9 @@ def test_recall_fuses_what_the_code_and_the_words_found(store: Store):
     plain = [n["id"] for n in notes.recall(store, "r", "exports stream rows batches", paths=["cache.py"], limit=1)]
     fused = [n["id"] for n in notes.recall(store, "r", "exports stream rows batches", paths=["cache.py"], limit=2,
                                            fuse=True)]
-    assert plain == [a] and set(fused) == {a, b}
+    # What the words found comes before what only the code found, in either order.
+    assert plain == [b]
+    assert set(fused) == {a, b}
 
 
 def test_the_recall_order_alternates_then_stays_where_it_did_no_worse(store: Store):
@@ -277,6 +279,12 @@ def test_a_brief_whose_code_and_words_found_different_notes_records_its_order(gi
         store.add_anchor(anchored, "app.py")
     store.add_note(key, "code", "Greeting", "The greeting banner prints hello in the app", author="person",
                    filed_by="person")
+    # Found by both the code and the words, below the words' best: fusion puts it first, the words' order second.
+    both = store.add_note(key, "code", "Banner", "The banner prints hello from app.py", author="person",
+                          filed_by="person")
+    store.add_anchor(both, "app.py")
+    for topic in ("invoices are numbered per tenant", "exports stream in batches", "deploys go out on tuesdays"):
+        store.add_note(key, "business", topic, topic, author="person", filed_by="person")
     report = run("Change the greeting banner in app.py so it prints hello", git_repo, store, registry={},
                  launcher=Script(ok(), write="app.py"), classifier=kind("implement"))
     briefed = store.events_of(report.task_id, "briefed")[0]["data"]

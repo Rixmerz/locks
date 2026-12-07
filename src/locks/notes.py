@@ -38,6 +38,7 @@ the topic its words point to (`filed_by: rule`), with no links.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -693,8 +694,12 @@ def recall(
     latest of the topic. `strict` keeps only notes sharing several words with
     the query, for a hook that must not put loose matches in front of a model. `fuse` orders the
     notes found by the code and by the words by reciprocal rank fusion (`fused`), so a note both
-    find comes first and the words' best is not cut by every anchored one; else anchored first."""
+    find comes first and the words' best is not cut by every anchored one; else the words' best first.
+    Either way a note the words found (ranked by `_by_words`) comes before one only the code found, and
+    a note to review after every current and candidate one."""
     chosen: dict[int, str] = {}
+    state: dict[int, str] = {}
+    score: dict[int, float] = {}
     by_code: list[int] = []
     by_words: list[int] = []
     paths = list(dict.fromkeys(paths))
@@ -702,40 +707,31 @@ def recall(
     for note in store.notes(project, states=states, ids=anchored):
         about = sorted({a["path"] for a in store.note_anchors([note["id"]]) if a["path"] in set(paths)})
         chosen.setdefault(int(note["id"]), "about " + ", ".join(about[:3]))
+        state[int(note["id"])] = note["state"]
         by_code.append(int(note["id"]))
     if query.strip():
-        ranked = store.search_notes(project, query, limit=50)
-        rows = {n["id"]: n for n in store.notes(project, topics=in_topics, states=states, ids=ranked)}
         wanted = set(words(query))
         need = min(3, len(wanted))
         if strict:
             wanted = distinctive(store, project, wanted, states)
-        for note_id in ranked:
-            note = rows.get(note_id)
-            if note is None:
-                continue
-            if strict and len(wanted & set(words(f"{note['title']} {note['text']}"))) < need:
-                continue
+        for note_id in _by_words(store, project, query, wanted, need if strict else 1,
+                                 in_topics=in_topics, states=states, state=state, score=score):
             if note_id in chosen and note_id in by_code:
                 chosen[note_id] += " and matches the question"
             chosen.setdefault(note_id, "matches the question")
-            by_words.append(int(note_id))
+            by_words.append(note_id)
     elif not anchored:
         for note in store.notes(project, topics=in_topics, states=states, limit=limit):
             chosen.setdefault(int(note["id"]), "latest in its topic")
+            state[int(note["id"])] = note["state"]
     ordered = (fused([by_code, by_words], [i for i in chosen if i not in by_code and i not in by_words])
-               if fuse else list(chosen))
+               if fuse else [*by_words, *(i for i in chosen if i not in by_words)])
+    # What the request's own words found comes before what only its files found, and a note to review (its
+    # code changed since) after every current and candidate one: neither takes a place they would have.
+    found_by_words = set(by_words)
+    ordered.sort(key=lambda i: (state.get(i) == "review", i not in found_by_words))
     if len(ordered) > limit:
-        # What the cut leaves out is weighed by what workers said they relied on here (issue #123):
-        # the notes past the limit a worker named before come in ahead of ones none named.
-        relied = store.notes_relied(project)
-        head, tail = ordered[:limit], ordered[limit:]
-        promoted = sorted((n for n in tail if relied.get(n)), key=lambda n: -relied[n])
-        unnamed = sorted((n for n in head if not relied.get(n)), key=head.index, reverse=True)
-        for incoming, outgoing in zip(promoted, unnamed, strict=False):
-            if relied[incoming] >= RELIED_TO_PROMOTE:
-                head[head.index(outgoing)] = incoming
-        ordered = head
+        ordered = _cut(ordered, limit, store.notes_relied(project), score, state)
     picked = ordered[:limit]
     if hops > 0 and picked:
         extra = max(2, limit // 2)
@@ -756,6 +752,51 @@ def recall(
     return expand(store, picked, chosen)
 
 
+def _cut(ordered: list[int], limit: int, relied: Mapping[int, int], score: Mapping[int, float],
+         state: Mapping[int, str]) -> list[int]:
+    """The first `limit` notes, the ones past it workers named as relied on here (issue #123) taking the
+    place of ones none named: never of a note the request's words score higher, and a note to review
+    never of a current or candidate one."""
+    head, tail = ordered[:limit], ordered[limit:]
+    unnamed = sorted((n for n in head if not relied.get(n)), key=head.index, reverse=True)
+    for incoming in sorted((n for n in tail if relied.get(n, 0) >= RELIED_TO_PROMOTE), key=lambda n: -relied[n]):
+        outgoing = next((n for n in unnamed if score.get(n, 0.0) <= score.get(incoming, 0.0)
+                         and (state.get(incoming) != "review" or state.get(n) == "review")), None)
+        if outgoing is not None:
+            unnamed.remove(outgoing)
+            head[head.index(outgoing)] = incoming
+    return head
+
+
+#: How many of a project's live notes recall reads its words from: every one a project keeps, in practice.
+NOTES_SCANNED = 100_000
+
+
+def _by_words(store: Store, project: str, query: str, wanted: set[str], need: int, *,
+              in_topics: Sequence[str] | None, states: Sequence[str], state: dict[int, str],
+              score: dict[int, float]) -> list[int]:
+    """The notes sharing at least `need` of the `wanted` words, best first: each scored by the words it
+    shares, a word weighing more the fewer notes hold it (inverse document frequency), so a note about
+    what the request is about comes before one that shares only its common words. The full-text
+    search's order breaks ties, and a note only it found (by a stem) comes after. Fills `state` and `score`."""
+    rows = store.notes(project, topics=in_topics, states=states, limit=NOTES_SCANNED)
+    held = {int(n["id"]): set(words(f"{n['title']} {n['text']}")) for n in rows}
+    state.update({int(n["id"]): n["state"] for n in rows})
+    df: dict[str, int] = {}
+    for h in held.values():
+        for w in wanted & h:
+            df[w] = df.get(w, 0) + 1
+    weight = {w: math.log((len(held) + 1) / n) for w, n in df.items()}
+    searched = [i for i in store.search_notes(project, query, limit=50) if i in held]
+    rank = {nid: r for r, nid in enumerate(searched)}
+    scored = {nid: sum(weight[w] for w in wanted & h) for nid, h in held.items() if len(wanted & h) >= need}
+    score.update(scored)
+    best = sorted(scored, key=lambda nid: (-scored[nid], rank.get(nid, len(rank))))
+    # ponytail: a full scan per recall, fine for the hundreds of notes a project keeps; an index of
+    # word frequencies would replace it if a project ever keeps tens of thousands.
+    return best + [i for i in searched if i not in scored and need <= 1]
+
+
 #: A word this share of a project's notes or more hold is its common vocabulary, no evidence a note
 #: is about a prompt (issue #127: notes on compaction recalled for a prompt about merging a stage).
 COMMON_SHARE = 0.2
@@ -765,7 +806,7 @@ COMMON_MIN_NOTES = 5
 
 def distinctive(store: Store, project: str, wanted: set[str], states: Sequence[str] = LIVE) -> set[str]:
     """The words of a query fewer than `COMMON_SHARE` of the project's notes hold."""
-    held = [set(words(f"{n['title']} {n['text']}")) for n in store.notes(project, states=states)]
+    held = [set(words(f"{n['title']} {n['text']}")) for n in store.notes(project, states=states, limit=NOTES_SCANNED)]
     if len(held) < COMMON_MIN_NOTES:
         return wanted
     return {w for w in wanted if sum(w in h for h in held) < COMMON_SHARE * len(held)}
@@ -825,7 +866,8 @@ def line(note: Mapping[str, Any], *, text_chars: int = 400) -> str:
         out += (" (WRITTEN ON WORK NOT MERGED where this task starts: what it says of the code may not be in "
                 "your checkout; read the code before relying on it)")
     if note["state"] == "review":
-        out += f" (TO REVIEW: {note.get('state_reason') or 'its code changed'})"
+        out += (f" (TO REVIEW: {note.get('state_reason') or 'its code changed'}) (unproven: the code it is about "
+                "changed since it was written; read that code before relying on it)")
     elif note["state"] == CANDIDATE:
         out += " (unproven: a worker learned it and no later task confirmed it yet)"
     if note.get("anchors"):
@@ -940,7 +982,8 @@ def brief_lines(found: Sequence[Mapping[str, Any]]) -> list[str]:
         return []
     return ["What this project's notes say about it (locks memory, kept from earlier work; check a note against "
             "the code before relying on it, and trust the code when they disagree):",
-            *(f"- {line(n)}" for n in found)]
+            # A note to review comes after every current and candidate one, whatever order it was found in.
+            *(f"- {line(n)}" for n in sorted(found, key=lambda n: n.get("state") == "review"))]
 
 
 def index_text(store: Store, project: str, *, latest: int = 6) -> str | None:

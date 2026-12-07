@@ -177,26 +177,31 @@ def whole_line(d: Mapping[str, Any]) -> str:
 
 
 #: A token shaped like code, as a request writes it: a symbol (snake_case, camelCase, an error's
-#: name such as ModuleNotFoundError, `a::b`), a dotted name or file (`hooks.py`, `locks.hooks`), letters
-#: and digits together (`e2e`, `ES2020`), a flag (`--verify`).
+#: name such as ModuleNotFoundError, `a::b`), a dotted name or file (`hooks.py`, `locks.hooks`, the
+#: file a path ends in), letters and digits together (`e2e`, `ES2020`), a flag (`--verify`).
 _SHAPED = re.compile(r"\w_\w|[a-z][A-Z]|\w\.\w|\w::\w|[A-Za-z]\d|\d[A-Za-z]|^--\w")
+#: Split at a slash too: `frontend/backend` in prose names no file, `src/x/hooks.py` names `hooks.py`.
 _TOKEN = re.compile(r"[\w#.:-]+")
 #: What a request quotes as code: a command, a tool's name, an error's text.
 _CODE = re.compile(r"`([^`]+)`")
-#: A path, whose last part names the file or folder.
-_PATH = re.compile(r"[\w.-]+(?:/[\w.-]+)+")
+#: Files nearly every repository holds: shaped like code, and no evidence of one problem across projects
+#: (another project's dead end that asked to update README.md and CHANGELOG.md reached a brief here).
+_EVERY_REPOSITORY = frozenset((
+    "readme.md", "changelog.md", "claude.md", "agents.md", "contributing.md", "license.md",
+    "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "tsconfig.json",
+    "pyproject.toml", "uv.lock", "requirements.txt", "cargo.toml", "go.mod", "docker-compose.yml",
+))
 
 
 def specific_words(text: str) -> set[str]:
     """The words of `text` that tell one problem from another wherever it was met: code-shaped
-    tokens, the last part of a path, and every word it quotes as code, folded as `words` folds
-    them. Status words ("que tenemos", "listo", "hasta ahora") are none.
-    ponytail: shape only, no lexicon; a tool or an error text named in bare prose ("pytest fails",
-    "connection refused") is no specific word until it is quoted as code."""
-    found = [m.group(0).rsplit("/", 1)[-1] for m in _PATH.finditer(text)]
-    found += [w for m in _CODE.finditer(text) for w in words(m.group(1), keep_stopwords=True)]
+    tokens and every word it quotes as code, folded as `words` folds them, less the files every
+    repository holds. Status words ("que tenemos", "listo", "hasta ahora") are none.
+    ponytail: shape only, no lexicon; a tool, a folder or an error text named in bare prose ("pytest
+    fails", "connection refused") is no specific word until it is quoted as code."""
+    found = [w for m in _CODE.finditer(text) for w in words(m.group(1), keep_stopwords=True)]
     found += [t for t in _TOKEN.findall(text) if _SHAPED.search(t)]
-    return {w for t in found for w in words(t, keep_stopwords=True)}
+    return {w for t in found for w in words(t, keep_stopwords=True)} - _EVERY_REPOSITORY
 
 
 def _problem_words(problem: Mapping[str, Any]) -> set[str]:

@@ -73,9 +73,13 @@ def test_a_worker_sees_its_cell_s_dead_ends_and_the_session_only_the_shared_ones
 
 
 def test_the_prompt_hook_tells_the_session_only_what_is_shared(store: Store):
-    ui = store.open_problem("websocket reconnect loop in the dashboard", repo="github.com/x/y")
+    # The session's own repository (no directory: no key), so only the cell decides.
+    ui = store.open_problem("websocket reconnect loop in the dashboard", repo=None)
     _met(store, ui, role="implementer", areas=("ui",))
     assert prompt(store, "the websocket reconnect loop is back in the dashboard") is None
+    _met(store, ui, role="debugger", areas=("data",), task=9)
+    reply = prompt(store, "the websocket reconnect loop is back in the dashboard", prompt_id="p2")
+    assert "fixes already tried against problems like this one" in json.dumps(reply)
 
 
 def test_a_workflow_step_is_matched_by_its_goal_never_its_template(store: Store):
@@ -397,6 +401,20 @@ def test_a_specific_word_is_shaped_like_code_never_a_status_word():
     assert cells.specific_words("que tenemos listo hasta ahora? todo listo") == set()
     assert cells.specific_words("ModuleNotFoundError in src/locks/hooks.py, `ruff check` and run_queued") == {
         "modulenotfounderror", "hooks.py", "ruff", "check", "run_queued"}
+    # A slash in prose names no file, and the files every repository holds tell no project's problem apart.
+    assert cells.specific_words("the frontend/backend split, README.md, CHANGELOG.md and CLAUDE.md") == set()
+
+
+def test_another_repository_s_dead_end_matched_only_on_files_every_repository_holds_is_not_shown(store: Store):
+    """A landing's dead end that asked to update README.md, CHANGELOG.md and CLAUDE.md reached a brief here."""
+    problem = store.open_problem("the booking section of the site needs its docs updated", repo="github.com/o/landing")
+    store.add_fix(problem, "MISMATCH: the task asks to update README.md, CHANGELOG.md and CLAUDE.md", "failed",
+                  repo="github.com/o/landing", why="spec_bug", task_id=1, role="implementer", areas=("docs",))
+    text = "update the docs section: README.md, CHANGELOG.md and CLAUDE.md are out of date"
+    assert cells.dead_ends(store, text, repo="github.com/x/here", role="implementer", areas=("docs",)) == []
+    # In its own repository the same match still shows.
+    assert [d["problem_id"] for d in cells.dead_ends(store, text, repo="github.com/o/landing", role="implementer",
+                                                     areas=("docs",))] == [problem]
 
 
 def test_this_repository_s_dead_end_with_a_real_match_still_shows(store: Store, git_repo):

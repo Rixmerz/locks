@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "name": "livespec",
+  "description": "livespec's code index as a worker's tool: call graph, impact, spec to code (needs `uv`; runs the release it names)",
+  "when": {"kinds": ["implement", "feature", "refactor", "debug-repro", "debug-unclear", "ui", "test", "explore", "plan"]},
+  "tools": {
+    "server": {"command": "uvx", "args": ["livespec@0.36.0"]},
+    "hint": "pass workspace=\"{workdir}\" on every call; when the repository is not indexed yet, index_project first; before editing a symbol, who_calls and analyze_impact; get_spec_implementation for the spec it serves; quick_orient for an overview"
+  }
+}

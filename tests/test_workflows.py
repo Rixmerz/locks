@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -17,7 +18,6 @@ from .test_orchestrate import bad, kind, ok
 def _no_critique(monkeypatch):
     # These tests script the launcher's results one per worker; a plan's reader would take the next.
     monkeypatch.setenv("LOCKS_CRITIQUE", "off")
-
 
 
 def _worker(results, seen, suffix=".txt"):
@@ -41,7 +41,7 @@ def _runner(results, seen, suffix=".txt"):
 
     def runner(text, where, store, options, **kw):
         return run(text, where, store, options, registry={}, launcher=launch, classifier=kind("implement"),
-                   adapters=[], **kw)
+                   **kw)
 
     return runner
 
@@ -555,7 +555,7 @@ def test_a_step_runs_as_the_role_it_names_only_when_the_project_s_team_has_it(gi
     roles_seen: list[str] = []
 
     def runner(text, where, store, options, **kw):
-        report = run(text, where, store, options, registry={}, launcher=lambda spec: ok(), adapters=[],
+        report = run(text, where, store, options, registry={}, launcher=lambda spec: ok(),
                      classifier=kind("review-critical"), **kw)
         roles_seen.append(report.plan.role.name)
         return report
@@ -609,30 +609,6 @@ def test_a_review_step_is_blind_and_the_step_after_it_gets_its_findings_as_recor
     assert "- build (task #" in polish["prompt"]
 
 
-def test_a_review_of_a_change_checks_the_spec_links_where_workers_were_told_to_make_them(
-        git_repo, store: Store, kicks, monkeypatch):
-    from locks import specs
-
-    from .livespec_fixture import build
-    from .test_specs import _spec_repo
-
-    monkeypatch.setenv("LOCKS_LIVESPEC", "on")
-    _spec_repo(git_repo)
-    build(git_repo)
-    _save(CHAIN, git_repo)
-    workflows.start(store, "chain", git_repo, {"goal": "the export"})
-    seen: list[dict] = []
-    flow.work(store, runner=_runner([ok("built it"), ok("no problems"), ok("polished")], seen))
-    building, review = seen[0], seen[1]
-    assert specs.LINK_CHECK in review["prompt"] and specs.LINK_CHECK not in building["prompt"]
-    # With no livespec index there, workers were never told to link: the review is not asked to check it.
-    (git_repo / ".mcp-docs" / "docs.db").unlink()
-    workflows.start(store, "chain", git_repo, {"goal": "the export again"})
-    again: list[dict] = []
-    flow.work(store, runner=_runner([ok("built it"), ok("no problems"), ok("polished")], again))
-    assert len(again) >= 2 and all(specs.LINK_CHECK not in step["prompt"] for step in again)
-
-
 def test_a_review_with_no_change_to_read_gets_what_came_before(git_repo, store: Store, kicks):
     _save({"name": "critique", "inputs": ["goal"], "steps": [
         {"id": "plan", "prompt": "Plan {goal}", "kind": "plan"},
@@ -679,7 +655,7 @@ def test_a_confirmed_row_the_fix_only_wrote_down_stays_open_and_goes_to_the_pers
 
     def runner(text, where, store, options, **kw):
         return run(text, where, store, options, registry={}, launcher=launch, classifier=kind("implement"),
-                   adapters=[], **kw)
+                   **kw)
 
     started = workflows.start(store, "feature", git_repo, {"goal": "the chart"})
     flow.work(store, runner=runner)
@@ -802,11 +778,11 @@ def test_the_run_check_reaches_a_step_with_no_kind_once_it_is_known_to_write(git
 
     # A step classified into a writing kind runs the run's check, and a red one is no pass.
     red = run("add the export", git_repo, store, Options(run_verify="exit 1", max_attempts=1), registry={},
-              launcher=_worker([ok("built it")], []), classifier=kind("implement"), adapters=[])
+              launcher=_worker([ok("built it")], []), classifier=kind("implement"))
     assert red.status == "failed" and "`exit 1` exited 1" in store.attempts(red.task_id)[0]["summary"]
     # One classified into a reading kind never gets it.
     read = run("explain the export", git_repo, store, Options(run_verify="exit 1"), registry={},
-               launcher=_worker([ok("it works so")], []), classifier=kind("explore"), adapters=[])
+               launcher=_worker([ok("it works so")], []), classifier=kind("explore"))
     assert read.status == "done"
 
 
@@ -925,7 +901,7 @@ def test_a_step_says_how_far_its_branch_is_behind_the_base_and_nothing_is_merged
 
     def runner(text, where, store, options, **kw):
         return run(text, where, store, options, registry={}, launcher=launch, classifier=kind("implement"),
-                   adapters=[], **kw)
+                   **kw)
 
     report = flow.work(store, runner=runner)
     assert [r.status for r in report.ran] == ["done", "done"]
@@ -968,7 +944,7 @@ def test_a_run_that_stops_at_a_step_measures_its_branches_at_its_end(git_repo, s
 
     def runner(text, where, store, options, **kw):
         return run(text, where, store, options, registry={}, launcher=launch, classifier=kind("implement"),
-                   adapters=[], **kw)
+                   **kw)
 
     report = flow.work(store, runner=runner)
     assert [r.status for r in report.ran] == ["done", "blocked"]
@@ -1023,7 +999,7 @@ def _parts_runner(results, seen):
 
     def runner(text, where, store, options, **kw):
         return run(text, where, store, options, registry={}, launcher=launch, classifier=kind("implement"),
-                   adapters=[], **kw)
+                   **kw)
 
     return runner
 
@@ -1380,7 +1356,7 @@ def test_a_large_change_with_no_parts_is_reviewed_whole(git_repo, store: Store, 
 
     def runner(text, where, store, options, **kw):
         return run(text, where, store, options, registry={}, launcher=launch, classifier=kind("implement"),
-                   adapters=[], **kw)
+                   **kw)
 
     started = workflows.start(store, "wide", git_repo, {"goal": "the export"})
     flow.work(store, runner=runner)
@@ -1415,7 +1391,7 @@ def test_generated_files_get_no_review_of_their_own(git_repo, store: Store, kick
 
     def runner(text, where, store, options, **kw):
         return run(text, where, store, options, registry={}, launcher=launch, classifier=kind("implement"),
-                   adapters=[], **kw)
+                   **kw)
 
     started = workflows.start(store, "built", git_repo, {"goal": "the export"})
     build = store.run_tasks(started["id"])[0]
@@ -1516,7 +1492,7 @@ def test_a_later_fix_round_starts_from_what_the_round_before_it_kept(git_repo, s
 
     def runner(text, where, store, options, **kw):
         return run(text, where, store, options, registry={}, launcher=launch, classifier=kind("implement"),
-                   adapters=[], **kw)
+                   **kw)
 
     started = workflows.start(store, "feature", git_repo, {"goal": "the chart"})
     flow.work(store, runner=runner)
@@ -1543,7 +1519,7 @@ def test_a_step_whose_branch_was_deleted_brings_it_back_or_stops(git_repo, store
 
     def runner(text, where, store, options, **kw):
         return run(text, where, store, options, registry={}, launcher=launch, classifier=kind("implement"),
-                   adapters=[], **kw)
+                   **kw)
 
     # Something deletes the build's branch before `advance` queues the next step.
     real = workflows.advance
@@ -1684,7 +1660,7 @@ def test_a_re_check_the_fix_s_own_check_already_answered_runs_no_worker(git_repo
 
     def runner(text, where, store, options, **kw):
         return run(text, where, store, options, registry={}, launcher=launch, classifier=kind("implement"),
-                   adapters=[], **kw)
+                   **kw)
 
     started = workflows.start(store, "feature", git_repo, {"goal": "the chart"})
     flow.work(store, runner=runner)
@@ -1722,7 +1698,7 @@ def test_a_row_the_fix_s_check_finds_open_earns_the_fix_a_correction(git_repo, s
 
     def runner(text, where, store, options, **kw):
         return run(text, where, store, options, registry={}, launcher=launch, classifier=kind("implement"),
-                   adapters=[], **kw)
+                   **kw)
 
     started = workflows.start(store, "feature", git_repo, {"goal": "the chart"})
     flow.work(store, runner=runner)
@@ -1760,17 +1736,33 @@ def test_the_bundled_design_review_has_four_lenses_and_a_refuter(git_repo, store
 
 
 def test_a_run_whose_definition_requires_a_path_the_repository_lacks_starts_nothing(git_repo, store):
-    """tracer-slice in a repository with no docs/tracer/ spent a worker to hear the method was not there."""
-    with pytest.raises(workflows.WorkflowError, match=r"needs docs/tracer in this repository.*nothing was started"):
-        workflows.prepare(store, "tracer-slice", git_repo, {"slice": "add quote()"})
+    """A method's workflow in a repository without its folder spent a worker to hear the method was not there."""
+    _save({"name": "acme-slice", "inputs": ["slice"], "requires": ["docs/acme"],
+           "steps": [{"id": "build", "prompt": "build {slice}"}]}, git_repo)
+    with pytest.raises(workflows.WorkflowError, match=r"needs docs/acme in this repository.*nothing was started"):
+        workflows.prepare(store, "acme-slice", git_repo, {"slice": "add quote()"})
     assert store.list_tasks() == []
-    (git_repo / "docs" / "tracer").mkdir(parents=True)
-    assert workflows.prepare(store, "tracer-slice", git_repo, {"slice": "add quote()"})["defn"]
+    (git_repo / "docs" / "acme").mkdir(parents=True)
+    assert workflows.prepare(store, "acme-slice", git_repo, {"slice": "add quote()"})["defn"]
+
+
+def test_the_example_method_workflows_are_definitions_a_person_can_save():
+    folder = Path(__file__).resolve().parents[1] / "docs" / "extensions" / "tracer"
+    found = sorted(folder.glob("*.json"))
+    assert len(found) == 6, found
+    for path in found:
+        defn = workflows.normalize(json.loads(path.read_text(encoding="utf-8")))
+        assert defn["name"] == path.stem, path
+
+
+def test_a_step_that_still_holds_a_retired_ready_gate_loads_without_it():
+    defn = workflows.normalize({"name": "x", "steps": [{"id": "a", "prompt": "p", "ready": "acme"}]})
+    assert "ready" not in defn["steps"][0]
 
 
 def test_requires_is_a_list_of_paths_inside_the_repository():
     defn = {"name": "x", "inputs": ["goal"], "steps": [{"id": "a", "prompt": "do {goal}"}]}
-    assert workflows.normalize({**defn, "requires": ["docs/tracer/", "docs/tracer"]})["requires"] == ["docs/tracer"]
+    assert workflows.normalize({**defn, "requires": ["docs/acme/", "docs/acme"]})["requires"] == ["docs/acme"]
     for wrong in (["/etc"], ["../up"], "docs", [3]):
         with pytest.raises(workflows.WorkflowError, match="requires is a list of paths"):
             workflows.normalize({**defn, "requires": wrong})

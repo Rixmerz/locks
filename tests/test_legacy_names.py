@@ -6,7 +6,6 @@ This file is on `scripts/rename_to_locks.py`'s allow-list: it writes what an old
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import sqlite3
@@ -18,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from locks import compact, compaction, habits, isolate, launch, legacy, link, manifests, project, store, teams
+from locks import compact, compaction, habits, isolate, launch, legacy, link, project, store, teams
 from locks.store import Store
 from locks.ui import server
 
@@ -292,59 +291,7 @@ def test_an_old_compaction_marker_is_still_its_own():
     assert compact.NOT_TYPED_RE.match("/compact [cauce-compaction #3] something")
 
 
-# --- 6. a neighbour's manifest ----------------------------------------------------------
-
-BLOCK = {"format": 1, "tools": {"detect_issues": "finds overlaps"}, "hint": "run detect_issues"}
-
-
-def _install(plugin: str, version: str, manifest: dict, beside: dict | None = None,
-             beside_name: str = "cauce.json") -> Path:
-    root = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "plugins" / "cache" / "rixmerz" / plugin / version
-    (root / ".claude-plugin").mkdir(parents=True)
-    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": plugin, **manifest}))
-    if beside is not None:
-        (root / ".claude-plugin" / beside_name).write_text(json.dumps(beside))
-    return root
-
-
-def test_a_neighbour_s_old_block_is_read_and_a_new_one_comes_first():
-    manifests._CACHE.clear()
-    _install("layout-inspector", "1.0.0", {"cauce": BLOCK})
-    assert manifests.read("layout-inspector").hint == "run detect_issues"
-    manifests._CACHE.clear()
-    _install("layout-inspector", "1.1.0", {"cauce": {**BLOCK, "hint": "old detect_issues"},
-                                           "locks": {**BLOCK, "hint": "new detect_issues"}})
-    assert manifests.read("layout-inspector").hint == "new detect_issues"
-    manifests._CACHE.clear()
-    _install("layout-inspector", "1.2.0", {}, beside={**BLOCK, "hint": "file detect_issues"})
-    assert manifests.read("layout-inspector").hint == "file detect_issues"
-    manifests._CACHE.clear()
-    _install("layout-inspector", "1.3.0", {}, beside={**BLOCK, "hint": "newer file detect_issues"},
-             beside_name="locks.json")
-    (Path(os.environ["CLAUDE_CONFIG_DIR"]) / "plugins/cache/rixmerz/layout-inspector/1.3.0/.claude-plugin/cauce.json"
-     ).write_text(json.dumps({**BLOCK, "hint": "old file detect_issues"}))
-    assert manifests.read("layout-inspector").hint == "newer file detect_issues"
-
-
-# --- 7. engram ------------------------------------------------------------------------------
-
-def test_engram_writes_under_the_new_key_and_reads_whatever_wrote_it(tmp_path):
-    from .test_engram import Fake, engram
-
-    hits = [{"id": 3, "type": "learning", "title": "Cents everywhere", "content": "Saved by cauce.",
-             "state": "active", "tool_name": "cauce"}]
-    fake = Fake(**{"GET /search": (200, hits)})
-    adapter = engram(fake)
-    status = adapter.inspect(tmp_path)
-    assert "Cents everywhere" in "\n".join(adapter.brief("cents prices everywhere", tmp_path, status).lines)
-    adapter.remember(["Prices are kept in cents."], project="shop", task_id=5, title="t", directory=tmp_path)
-    saved = fake.posted("/observations")[0]
-    assert saved["tool_name"] == "locks"
-    assert saved["operation_id"] == hashlib.sha256(b"locks|shop|5|Prices are kept in cents.").hexdigest()[:32]
-    assert fake.posted("/sessions")[0]["id"] == "locks-task-5"
-
-
-# --- 8. plugin installs and the old command --------------------------------------------
+# --- 7. plugin installs and the old command --------------------------------------------
 
 def _plugin(config: Path, name: str, version: str) -> Path:
     root = config / "plugins" / "cache" / "rixmerz" / name / version
@@ -424,7 +371,7 @@ def test_the_old_command_is_said_once_in_the_session(tmp_path, monkeypatch):
     assert len(calls) == 1 and (tmp_path / hooks.ERROR_LOG).exists()
 
 
-# --- 9. the UI --------------------------------------------------------------------------
+# --- 8. the UI --------------------------------------------------------------------------
 
 @pytest.fixture
 def ui(_isolated_home):
@@ -454,7 +401,7 @@ def test_an_older_ui_of_the_old_name_is_found_on_its_port(monkeypatch):
     assert server.listener(8765, run=lambda *a, **k: next(answers)) == 4242
 
 
-# --- 10. the store's contents -------------------------------------------------------------
+# --- 9. the store's contents --------------------------------------------------------------
 
 def _downgrade(db: Path) -> None:
     """Write back what an old install wrote: its `source`, its stops' `by`, its branches."""
@@ -561,10 +508,9 @@ def test_an_old_install_s_task_its_branch_and_its_folder_carry_over_to_locks(git
         PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", XDG_DATA_HOME=str(xdg), HOME=str(tmp_path / "home"),
         CLAUDE_CONFIG_DIR=str(tmp_path / "claude-config"), FAKE_CLAUDE_SCRIPT=str(script),
         FAKE_CLAUDE_LOG=str(tmp_path / "calls.jsonl"), **{f"CAUCE_{k}": "off" for k in (
-            "LIVESPEC", "VERIFIER", "TRUST", "PROBATION", "EVIDENCE", "NOTES", "NAMES", "AUTOWORK", "PARALLEL",
+            "VERIFIER", "TRUST", "PROBATION", "EVIDENCE", "NOTES", "NAMES", "AUTOWORK", "PARALLEL",
             "RACE", "ROUTE", "PRIMER", "TRUNK", "OVERLAP", "LATE_VERIFIER", "ROLE_TRIALS", "NOTE_TRIALS",
-            "METHODS", "RECALL_FUSION", "HABIT_REVIEW", "HABIT_AUTO", "ENGRAM", "ENGRAM_WRITE", "LEAN")},
-        CAUCE_LIVESPEC_WAIT="0")
+            "METHODS", "RECALL_FUSION", "HABIT_REVIEW", "HABIT_AUTO", "LEAN")})
     # The old install ran a task that stopped with its work kept.
     first = _run(env, git_repo, "run", "--kind", "implement", "make the greeting file for the app")
     assert "#1" in first.stdout + first.stderr, first.stdout + first.stderr

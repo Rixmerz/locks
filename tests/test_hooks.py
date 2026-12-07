@@ -141,49 +141,41 @@ def test_the_launcher_runs_a_hook_as_its_own_process(tmp_path):
     store.close()
 
 
-def test_session_start_freshens_an_adopted_index_in_the_background(store, git_repo, tmp_path):
-    from locks.adapters import ABSENT, PRESENT, Status
-
-    class Fake:
-        name = "livespec"
-
-        def __init__(self, state, stale=False):
-            self.state, self.stale, self.started = state, stale, []
-
-        def inspect(self, repo_dir):
-            return Status(self.name, self.state, stale=self.stale)
-
-        def server(self):
-            return {"command": "livespec"}
-
-        def refresh_in_background(self, repo_dir, log):
-            self.started.append(log)
-            return True
-
-    root = tmp_path / "root"
-    event = {"session_id": "s", "cwd": str(git_repo), "source": "startup"}
-    stranger = Fake(ABSENT)
-    hooks.session_start(event, store, root, {}, adapters=[stranger])
-    assert not stranger.started  # a repository that does not use locks is left alone
-    from locks import project
-
-    project.enroll(git_repo)
-    for fake, word in ((Fake(ABSENT), "indexing"), (Fake(PRESENT, stale=True), "refreshing")):
-        answer = hooks.session_start(event, store, root, {}, adapters=[fake])
-        assert word in answer["hookSpecificOutput"]["additionalContext"] and fake.started
-    quiet = Fake(PRESENT)
-    assert hooks.session_start(event, store, root, {}, adapters=[quiet]) is None and not quiet.started
-    outside = Fake(ABSENT)
-    hooks.session_start({**event, "cwd": str(tmp_path)}, store, root, {}, adapters=[outside])
-    assert not outside.started  # never index a directory that is not a repository
-
-
 def test_session_start_copies_plugin_options(store, tmp_path):
     from locks import config
 
-    env = {"LOCKS_HOME": str(tmp_path / "h"), "CLAUDE_PLUGIN_OPTION_LIVESPEC": "false"}
-    hooks.session_start({"session_id": "s"}, store, tmp_path / "h", env, adapters=[])
-    assert config.load(env)["livespec"] is False
+    env = {"LOCKS_HOME": str(tmp_path / "h"), "CLAUDE_PLUGIN_OPTION_NOTES": "false"}
+    hooks.session_start({"session_id": "s"}, store, tmp_path / "h", env)
+    assert config.load(env)["notes"] is False
+
+
+def test_session_start_says_once_the_settings_an_old_file_carries_that_are_read_no_more(store, tmp_path):
+    from locks import config
+
+    # The plugin option an old install's settings still hold is never written back into the file.
+    env = {"LOCKS_HOME": str(tmp_path / "h"), "CLAUDE_PLUGIN_OPTION_DOSSIER_TRIAL": "true"}
+    config.save({"notes": True}, env)
+    path = tmp_path / "h" / config.CONFIG_FILE
+    path.write_text(path.read_text().replace('"notes": true', '"notes": true, "dossier_trial": true'))
+    first = hooks.session_start({"session_id": "s"}, store, tmp_path / "h", env) or {}
+    assert "dossier_trial" in json.dumps(first)
+    again = hooks.session_start({"session_id": "s2"}, store, tmp_path / "h", env) or {}
+    assert "dossier_trial" not in json.dumps(again)
+    assert config.load(env)["notes"] is True
+
+
+def test_an_older_install_takes_no_setting_out_of_the_file(store, tmp_path, monkeypatch):
+    # A newer release's setting reads as retired to an older one: only the newest takes any out.
+    from locks import config, link
+
+    env = {"LOCKS_HOME": str(tmp_path / "h")}
+    config.save({"notes": True}, env)
+    path = tmp_path / "h" / config.CONFIG_FILE
+    path.write_text(path.read_text().replace('"notes": true', '"notes": true, "a_newer_setting": true'))
+    monkeypatch.setattr(link, "installed", lambda env, old=False: [((999, 0, 0), tmp_path / "x" / "bin" / "locks")])
+    said = hooks.session_start({"session_id": "s"}, store, tmp_path / "h", env) or {}
+    assert "a_newer_setting" not in json.dumps(said)
+    assert '"a_newer_setting": true' in path.read_text()
 
 
 def test_session_start_puts_locks_on_the_sessions_path(store, tmp_path):
@@ -193,25 +185,25 @@ def test_session_start_puts_locks_on_the_sessions_path(store, tmp_path):
     (plugin / "bin" / "locks").chmod(0o755)
     env_file = tmp_path / "session.env"
     env = {"CLAUDE_PLUGIN_ROOT": str(plugin), "PATH": "/usr/bin", "CLAUDE_ENV_FILE": str(env_file)}
-    assert hooks.session_start({"session_id": "s"}, store, tmp_path / "h", env, adapters=[]) is None
+    assert hooks.session_start({"session_id": "s"}, store, tmp_path / "h", env) is None
     first, line = env_file.read_text().splitlines(keepends=True)
     assert first == "export LOCKS_SESSION_ID=s\n"  # `locks run` typed in the session is that session's
     assert line.startswith("export PATH=") and str(plugin / "bin") in line and line.endswith(':"$PATH"\n')
     # Already resolvable: the path is not written twice.
     on_path = {**env, "PATH": str(plugin / "bin")}
-    hooks.session_start({"session_id": "s"}, store, tmp_path / "h", on_path, adapters=[])
+    hooks.session_start({"session_id": "s"}, store, tmp_path / "h", on_path)
     assert env_file.read_text().count("export PATH=") == 1
     # No env file: the model is given the full path.
     bare = {"CLAUDE_PLUGIN_ROOT": str(plugin), "PATH": "/usr/bin"}
-    context = hooks.session_start({"session_id": "s"}, store, tmp_path / "h", bare, adapters=[])
+    context = hooks.session_start({"session_id": "s"}, store, tmp_path / "h", bare)
     assert str(plugin / "bin" / "locks") in context["hookSpecificOutput"]["additionalContext"]
     unwritable = {**bare, "CLAUDE_ENV_FILE": str(tmp_path / "missing" / "x.env")}
-    context = hooks.session_start({"session_id": "s"}, store, tmp_path / "h", unwritable, adapters=[])
+    context = hooks.session_start({"session_id": "s"}, store, tmp_path / "h", unwritable)
     assert "not on PATH" in context["hookSpecificOutput"]["additionalContext"]
     # Not a plugin run, or a plugin without the launcher: nothing to do.
-    assert hooks.session_start({"session_id": "s"}, store, tmp_path / "h", {"PATH": "/usr/bin"}, adapters=[]) is None
+    assert hooks.session_start({"session_id": "s"}, store, tmp_path / "h", {"PATH": "/usr/bin"}) is None
     hollow = {**bare, "CLAUDE_PLUGIN_ROOT": str(tmp_path)}
-    assert hooks.session_start({"session_id": "s"}, store, tmp_path / "h", hollow, adapters=[]) is None
+    assert hooks.session_start({"session_id": "s"}, store, tmp_path / "h", hollow) is None
 
 
 def test_the_launcher_follows_a_symlink_and_names_a_missing_python(tmp_path):
@@ -445,22 +437,18 @@ def test_locks_s_own_notices_are_no_turn_and_a_lost_turn_is_nothing_to_resume(st
     assert "y ahora que resultado da? (turn)" in capsys.readouterr().out
 
 
-def test_session_start_says_what_the_registry_shadows_once(store, tmp_path):
+def test_session_start_says_what_the_registry_does_once(store, tmp_path):
     root = tmp_path / "h"
     root.mkdir()
     (root / "capabilities.json").write_text(json.dumps({
-        "layout-inspector": {"server": {"command": "layout-inspector"}, "when": ["implement"]}}))
+        "acme-tool": {"server": {"command": "npx", "args": ["li@latest"]}, "touches": "ui"}}))
 
     def said():
-        out = hooks.session_start({"session_id": "s"}, store, root, {}, adapters=[])
+        out = hooks.session_start({"session_id": "s"}, store, root, {})
         return (out or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
 
-    assert "shadows the layout-inspector neighbour" in said()
-    assert "shadows" not in said()
-    (root / "capabilities.json").write_text(json.dumps({
-        "layout-inspector": {"server": {"command": "npx", "args": ["li@latest"]}, "touches": "ui"}}))
-    again = said()
-    assert "with no fixed version" in again and "takes" not in again
+    assert "'acme-tool' runs `li@latest` with no fixed version" in said()
+    assert "with no fixed version" not in said()
 
 
 def test_an_ending_names_what_was_already_broken_and_the_bugfix_that_would_take_it_on(store: Store):
@@ -559,9 +547,6 @@ def test_an_independent_check_that_read_nothing_twice_is_said_so_and_lets_the_di
     assert "independent check read nothing twice, the pass stands on locks' own check" in lines[0]
     assert not any("blocker(s) left" in line for line in lines)
     assert lines[-1].endswith("open the diff only where it says something was not checked or not met")
-    # Its TRACER lines nobody checked are still said.
-    unchecked = hooks.verdict_lines({**held, "independent": {**held["independent"], "unchecked": ["C2"]}})
-    assert "  TRACER CORRECT lines nobody checked: C2" in unchecked
 
 
 def test_a_command_line_flag_or_a_bare_slash_command_is_no_turn(store: Store, tmp_path):
@@ -689,7 +674,7 @@ def test_problems_already_there_in_files_changed_since_are_not_offered(store: St
 def test_a_session_start_and_a_prompt_keep_the_version_the_session_s_hooks_run(store, tmp_path):
     from locks import __version__, link
 
-    hooks.session_start({"session_id": "s1"}, store, tmp_path / "h", {"LOCKS_HOME": str(tmp_path / "h")}, adapters=[])
+    hooks.session_start({"session_id": "s1"}, store, tmp_path / "h", {"LOCKS_HOME": str(tmp_path / "h")})
     assert link.session_loaded(tmp_path / "h", "s1") == __version__
     link.record_loaded(store.path.parent, "s2", "0.1.0")
     hooks.user_prompt_submit({"session_id": "s2", "prompt": "hola", "prompt_id": "p"}, store)

@@ -91,9 +91,9 @@ def environment(base: Path) -> dict[str, str]:
     (bin_dir / "claude").chmod(0o755)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("LOCKS_", "CLAUDE"))}
     return {**env, "PATH": f"{bin_dir}{os.pathsep}{env['PATH']}", "PYTHONPATH": str(ROOT / "src"),
-            "LOCKS_HOME": str(base / "home"), "LOCKS_AUTOWORK": "off", "LOCKS_LIVESPEC": "off",
+            "LOCKS_HOME": str(base / "home"), "LOCKS_AUTOWORK": "off",
             "LOCKS_VERIFIER": "off", "LOCKS_LATE_VERIFIER": "off", "LOCKS_NOTES": "off", "LOCKS_NAMES": "off",
-            "LOCKS_HABIT_REVIEW": "off", "LOCKS_BROWSER_CHECK": "off", "LOCKS_AUTOSPLIT": "off",
+            "LOCKS_HABIT_REVIEW": "off", "LOCKS_AUTOSPLIT": "off",
             "LOCKS_SCRIPTED_CHECK": "off", "CLAUDE_CONFIG_DIR": str(base / "claude"),
             "GIT_AUTHOR_NAME": "demo", "GIT_AUTHOR_EMAIL": "demo@example.invalid",
             "GIT_COMMITTER_NAME": "demo", "GIT_COMMITTER_EMAIL": "demo@example.invalid",

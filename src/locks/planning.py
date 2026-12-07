@@ -1,87 +1,35 @@
 """The plan of a task, made before any attempt: its kind (rules, then Haiku for the rest), the team and
-the role that fills it, the neighbours' indexes brought current, the cell it starts on, the
+the role that fills it, the cell it starts on, the
 capabilities handed to it, the risk and the size it is expected to be, and every note the plan says
 of what it found. Classification and reads only: no worker runs here."""
 from __future__ import annotations
 
-import concurrent.futures
-import contextlib
 import hashlib
 import os
 import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
 
 from locks import allow as allow_rules
 from locks import capabilities as caps
 from locks import ci, config, grants, habits, isolate, models, notes, repo, roles, runtime, standards, teams, trust
-from locks import dossier as dossier_mod
 from locks import extensions as extensions_mod
 from locks import points as points_mod
 from locks import predict as predict_mod
 from locks import risk as risk_mod
-from locks import specs as specs_mod
-from locks import surfaces as surfaces_mod
-from locks import tracer as tracer_mod
-from locks.adapters import ABSENT, UNREADABLE, Adapter, Status, default_adapters
-from locks.adapters.livespec import is_test_path
 from locks.checking import FLAKE_FIX_RUNS, flake_fix_runs, known_flaky
 from locks.classify import Classification, by_rules, classify, narrow, opens_with_change
 from locks.matrix import PROBATION, READ_ONLY_KINDS, ladder_for, reach
 from locks.needs import _beside_ci, _unmeasured, _unmet, asks_to_browse, declares_read_only
 from locks.reporting import Options, Plan
 from locks.sessions import TURN_HISTORY, turns_from_history
-from locks.starting import _index_of, choose_start, race_cell
+from locks.starting import choose_start, race_cell
 from locks.store import Store, home
-from locks.text import clip
 from locks.worktrees import _spans, touched_paths
 
 #: A task this large (points) starts on more turns after one earlier task of its kind here outgrew
 #: them, not two: a large first try that runs out costs the most to repeat.
 LARGE_POINTS = 8
-
-
-def adopted(options: Options, adapters: Sequence[Adapter] | None) -> list[Adapter]:
-    if adapters is not None:
-        return list(adapters)
-    return default_adapters(os.environ, livespec=options.livespec)
-
-
-def _bring_current(adapter: Adapter, status: Status, repo_dir: Path, options: Options,
-                   say: Callable[[str], None] | None) -> tuple[Status, list[str]]:
-    """An adopted neighbour's index made current before the worker starts: built or refreshed and
-    waited for up to the person's `livespec_wait`, so the worker orients by it; started in the
-    background when that is 0 or the neighbour has no way to wait. The status afterwards, and what
-    the plan says. Past the wait the task starts without the index, said, and the index keeps building."""
-    # An unreadable index (a `group_db` with no `project` table, issue #123) is rebuilt as a
-    # missing one is: a worker briefed on it would get nothing from it.
-    missing = (status.state in (ABSENT, UNREADABLE) and getattr(adapter, "indexes", True)
-               and getattr(adapter, "indexable", lambda _d: True)(repo_dir) and adapter.server() is not None)
-    if not (missing or status.stale):
-        return status, []
-    what = "index" if missing else "refresh"
-    meanwhile = "this task runs without it" if missing else "this task uses the index as it is"
-    failed = getattr(adapter, "last_failure", lambda _d: None)(repo_dir)
-    if failed:
-        # Said once: a failure every plan repeats until the checkout moves is noise.
-        if options.dry_run or not getattr(adapter, "failure_said", lambda _d: False)(repo_dir):
-            return status, [f"{adapter.name}: its last index here failed ({clip(failed, 160)}); not "
-                            f"tried again until the checkout moves; {meanwhile}"]
-        return status, []
-    if adapter.server() is None:
-        return status, [f"{adapter.name}: cannot {what} here; {meanwhile}"]
-    wait_s = config.livespec_wait(os.environ)
-    ensure = getattr(adapter, "ensure_fresh", None) if wait_s > 0 else None
-    if options.dry_run:
-        where = f"before the worker starts (waits up to {wait_s} s)" if ensure else "in the background"
-        return status, [f"{adapter.name}: would {what} {where}"]
-    if ensure is not None:
-        done = ensure(repo_dir, wait_s, say=say)
-        return adapter.inspect(repo_dir), [line for found in done if (line := found.line())]
-    if adapter.refresh_in_background(repo_dir, home() / f"{adapter.name}-index.log"):
-        return status, [f"{adapter.name}: {what}ing in the background; {meanwhile}"]
-    return status, [f"{adapter.name}: already {what}ing in the background; {meanwhile}"]
 
 
 #: Kinds whose worker reads and answers: one given a request that orders a change cannot do it.
@@ -105,68 +53,35 @@ def _caller_kind(options: Options, text: str) -> Classification:
 
 
 def plan(text: str, repo_dir: Path, store: Store, options: Options, registry: Mapping[str, caps.Capability],
-         *, classifier: Callable[[str], Classification] | None = None,
-         adapters: Sequence[Adapter] | None = None, say: Callable[[str], None] | None = None) -> Plan:
+         *, classifier: Callable[[str], Classification] | None = None) -> Plan:
     catalog = roles.load()
     team, members, team_notes = _team(options, repo.key(repo_dir), catalog)
     covered = roles.kinds_of(members)
 
-    def classified() -> Classification:
-        if options.kind:
-            return narrow(_caller_kind(options, text), covered)
-        if classifier is not None:
-            return narrow(classifier(text), covered)
-        return classify(text, use_model=options.use_model_classifier, cwd=home(), kinds=covered)
-
-    # The kind and the neighbours' indexes are found side by side: neither needs the other, and each
-    # waits on a process (Haiku's answer, ~4 s; an index built or refreshed, up to `livespec_wait`).
-    # A real plan took 13.7 s doing them one after the other.
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        pending = pool.submit(classified)
-        brought = [(adapter, *_bring_current(adapter, adapter.inspect(repo_dir), repo_dir, options, say))
-                   for adapter in adopted(options, adapters)]
-        classification = pending.result()
+    if options.kind:
+        classification = narrow(_caller_kind(options, text), covered)
+    elif classifier is not None:
+        classification = narrow(classifier(text), covered)
+    else:
+        classification = classify(text, use_model=options.use_model_classifier, cwd=home(), kinds=covered)
     kind = classification.kind
 
     neighbour_notes: list[str] = []
-    statuses: list[Status] = []
-    active: list[tuple[Adapter, Status]] = []
     context: list[str] = []
-    dossier_stats: dict[str, int] | None = None
-    raise_rungs, critical = 0, False
-    # The symbols the request reaches, when an index could say: None when none could.
-    reached: int | None = None
-    for adapter, status, index_notes in brought:
-        neighbour_notes += index_notes
-        statuses.append(status)
-        if not status.present:
-            continue
-        active.append((adapter, status))
-        briefing = adapter.brief(text, repo_dir, status)
-        context += briefing.lines
-        raise_rungs = max(raise_rungs, briefing.raise_rungs)
-        critical = critical or briefing.critical
-        if briefing.reached is not None:
-            reached = max(reached or 0, briefing.reached)
-        neighbour_notes += briefing.reasons
-
-    if critical and kind == "review-routine" and (not covered or "review-critical" in covered):
-        kind = "review-critical"
-        neighbour_notes.append("the code under review implements a critical spec: reviewed as critical")
     role, why = roles.pick(kind, members, repo_dir)
     neighbour_notes += team_notes
     risk = risk_mod.of_request(text, kind)
-    size = points_mod.of_request(text, kind, risk, surfaces=options.surfaces, reached=reached, where=repo_dir)
+    size = points_mod.of_request(text, kind, risk, surfaces=options.surfaces, where=repo_dir)
     size = points_mod.corrected(size, kind, *standards.size_ratio(store, repo.key(repo_dir), kind))
     if role is not None:
         missing = [s for s in (*role.skills, *role.on_demand) if roles.find_skill(s) is None]
         if missing:
             neighbour_notes.append(f"role {role.name}: skill(s) {', '.join(missing)} not found; put each in "
                                    f"{home() / 'skills'}/<name>/SKILL.md or install it for Claude Code")
-        absent = [c for c in role.capabilities if c not in registry and c not in {a.name for a, _ in active}]
+        absent = [c for c in role.capabilities if c not in registry]
         if absent:
             neighbour_notes.append(f"role {role.name}: capability {', '.join(absent)} is not in your registry "
-                                   "or an adopted neighbour here; the workers run without it")
+                                   "here; the workers run without it")
     if len(text) >= points_mod.LONG_CHARS and size.points > points_mod.on_scale(0):
         # Said so a session can trim it: length alone moves a request up the scale (issue #118).
         neighbour_notes.append(f"its length ({len(text):,} characters) adds to its size ({size.points} points), "
@@ -190,14 +105,6 @@ def plan(text: str, repo_dir: Path, store: Store, options: Options, registry: Ma
                 store.landings(kind, climbs=kind not in READ_ONLY_KINDS),
                 writes=kind not in READ_ONLY_KINDS, kind=kind,
             )
-        # The index raises a reading kind's start only, as a high complexity does: a build whose named
-        # symbol had many callers started a rung up and passed the same hidden tests in four times the
-        # time (`bench/speed/versus.py`, Z). The reasons stay in the plan either way.
-        if raise_rungs and kind in READ_ONLY_KINDS:
-            raised = min(_index_of(ladder, start) + raise_rungs, len(ladder) - 1)
-            if ladder[raised] != start:
-                start = ladder[raised]
-                reasons.append(f"one rung up for what the code index found ({start.label})")
     if standard is not None:
         reasons += standard.reasons
     turns = None
@@ -302,12 +209,6 @@ def plan(text: str, repo_dir: Path, store: Store, options: Options, registry: Ma
             context += notes.constraint_lines(kept_rules)
             neighbour_notes.append(f"constraints: {len(kept_rules)} this project keeps")
             known = [*known, *kept_rules]
-    # A repository that follows TRACER (`docs/tracer/`): its writing workers read the method first.
-    if kind not in READ_ONLY_KINDS and config.enabled("tracer", os.environ) and (
-            method := tracer_mod.brief_lines(repo_dir, text)):
-        context += method
-        neighbour_notes.append(f"tracer: this repository follows TRACER; its audience, floors, anti-patterns "
-                               f"and {len(tracer_mod.flows_for(repo_dir, text))} named flow(s) go in the brief")
     # The extensions the person installed (`locks.extensions`) that apply, each taken by its trial; a writing
     # worker gets their files, as data.
     extended, extension_arms = extensions_mod.choose(
@@ -317,53 +218,15 @@ def plan(text: str, repo_dir: Path, store: Store, options: Options, registry: Ma
         neighbour_notes.append("extensions: " + ", ".join(e.name for e in extended))
     if kind not in READ_ONLY_KINDS and (given := extensions_mod.brief_lines(extended, repo_dir)):
         context += given
-    # A repository that keeps OpenSpec specs: its writing workers keep the ones they reach.
-    if kind not in READ_ONLY_KINDS and config.enabled("specs", os.environ) and (
-            drifted := specs_mod.drift(repo_dir, options.base or "HEAD")):
-        first = kind in specs_mod.FIRST_KINDS and specs_mod.first(store, key)
-        context += specs_mod.brief_lines(drifted, first=first)
-        for adapter, _ in active:
-            # Where the index can read them, a spec the work writes is linked to its code (`@spec:` comments).
-            context += getattr(adapter, "spec_links_brief", lambda _dir: [])(repo_dir)
-        if first:
-            neighbour_notes.append("spec-first: this repository accepts no build without its spec; a pass that "
-                                   "writes none goes back to its worker once, then to the orchestrator")
-        if drifted.behind:
-            neighbour_notes.append(f"specs: {drifted.text()}; the worker is told to keep the ones it reaches")
-    # What the neighbours' indexes hold on the request, asked by locks before the worker starts and
-    # briefed as data (`Livespec.dossier`): the worker is not handed the index to ask it itself.
-    named = touched_paths(text, options)
-    dossier_text = ""
-    for adapter, status in active:
-        make = getattr(adapter, "dossier", None)
-        if make is None:
-            continue
-        try:
-            found = make(text, repo_dir, status, kind=kind, paths=named)
-        except Exception:  # an index that cannot say costs the plan nothing
-            found = None
-        if found is not None and found.text:
-            dossier_text = "\n\n".join(filter(None, [dossier_text, found.text]))
-            dossier_stats = {"chars": found.chars, "symbols": found.symbols, "specs": found.specs}
-            if dossier_mod.briefed():
-                neighbour_notes.append(f"{adapter.name}: {found.symbols} symbol(s) and {found.specs} spec(s) "
-                                       "from its index are in the brief"
-                                       + ("; the dossier trial decides whether the worker gets them"
-                                          if dossier_mod.enabled() else ""))
-            else:
-                neighbour_notes.append(f"{adapter.name}: {found.symbols} symbol(s) and {found.specs} spec(s) "
-                                       "from its index read by locks; the brief carries none (`dossier` is off)")
-    if options.surfaces:
-        reasons += _tests_left_out(options.surfaces, repo_dir, active)
     selected = _with_role(caps.select(registry, kind, workdir=repo_dir, paths=touched_paths(text, options),
                                       reading=kind in READ_ONLY_KINDS,
                                       asked=asks_to_browse(text, options)), role, registry, repo_dir)
-    names = tuple(dict.fromkeys([*selected.names, *(a.name for a, _ in active)]))
+    names = tuple(dict.fromkeys(selected.names))
     # A cheaper cell below the ladder, on trial where the first rung already passes here
     # (`trust.probation_arm`); one a standard made the start (`standards.rungs_of`) climbs into the ladder.
     arm, arm_why = trust.probation_arm(
         store, key, kind, size.points, start, tier=risk.tier,
-        eligible=(options.start is None and not raise_rungs and not options.resume_why and options.isolate
+        eligible=(options.start is None and not options.resume_why and options.isolate
                   and not options.launch_dir and not options.ledger and not options.integrate and not options.parts))
     if arm == "probation":
         start = PROBATION[kind]
@@ -383,41 +246,12 @@ def plan(text: str, repo_dir: Path, store: Store, options: Options, registry: Ma
     if race_why:
         reasons.append(race_why)
     return Plan(kind, classification, ladder, start, reasons + neighbour_notes, names,
-                tuple(context), tuple(statuses), tuple(active), tuple(known), role, team, why,
+                tuple(context), tuple(known), role, team, why,
                 risk, turns, size, standard.data() if standard is not None else None, race,
                 probation={"arm": arm, "cell": PROBATION[kind].label} if arm else None,
                 withheld=tuple(int(n["id"]) for n in withheld), recalled=recalled or None,
-                dossier=dossier_stats, dossier_text=dossier_text, predicted=predicted,
+                predicted=predicted,
                 extensions=tuple(extended), extension_arms=extension_arms)
-
-
-#: The most tests outside a task's surfaces its plan names.
-LEFT_OUT_TESTS = 6
-
-
-def _tests_left_out(surfaces: Sequence[str], repo_dir: Path,
-                    active: Sequence[tuple[Any, Any]]) -> list[str]:
-    """The plan's warning when the index says tests exercise the files in a task's surfaces and
-    the surfaces leave them out: a change of behaviour there fails them, and a worker cannot fix
-    them. Nothing without an index or such a test. A surface that is a glob or a folder names no
-    file the index can be asked about."""
-    files = {s for s in surfaces if not any(c in s for c in "*?[")}
-    tests: list[str] = []
-    for adapter, status in active:
-        reach = getattr(adapter, "_reach", None)
-        found: Any = ()
-        if reach is not None and files:
-            with contextlib.suppress(Exception):  # an index that cannot say costs the plan nothing
-                found = reach(files, status)
-        if not isinstance(found, str) and found:
-            tests += [p for (p,) in found[1] if is_test_path(p) and not surfaces_mod.allows(surfaces, p)]
-    tests = list(dict.fromkeys(tests))
-    if not tests:
-        return []
-    more = len(tests) - LEFT_OUT_TESTS
-    return [f"this task's surfaces leave out {len(tests)} test(s) the index says exercise them: "
-            + ", ".join(tests[:LEFT_OUT_TESTS]) + (f" and {more} more" if more > 0 else "")
-            + "; a change of behaviour there needs them in its surfaces"]
 
 
 def _team(options: Options, key: str | None, catalog: roles.Catalog) -> tuple[str, list[roles.Role], list[str]]:

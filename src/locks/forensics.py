@@ -109,15 +109,10 @@ def friction(conn: sqlite3.Connection, days: int) -> dict[str, Any]:
 
 
 def traced(env: Mapping[str, str], limit: int = 50) -> dict[str, Any]:
-    """What the opt-in trace shows across its newest sessions: livespec tools called, context injected."""
+    """What the opt-in trace shows across its newest sessions: context injected."""
     sessions = trace.sessions(env)[:limit]
-    livespec: Counter[str] = Counter()
-    injected = 0
-    for row in sessions:
-        info = trace.summary(env, row["session_id"])
-        livespec.update(info["livespec_calls"])
-        injected += info["injected"]
-    return {"sessions": len(sessions), "livespec_calls": dict(livespec.most_common()), "injected": injected}
+    injected = sum(trace.summary(env, row["session_id"])["injected"] for row in sessions)
+    return {"sessions": len(sessions), "injected": injected}
 
 
 def notes_trial(conn: sqlite3.Connection) -> dict[str, Any]:

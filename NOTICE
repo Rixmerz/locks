@@ -3,10 +3,6 @@ Copyright 2026 Rixmerz
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
-locks runs livespec (https://github.com/Rixmerz/livespec) as a separate
-program and reads its index; it does not include livespec's code, which is
-licensed under the GNU Affero General Public License v3.0.
-
 locks includes skills written by others, each under its own license, kept in
 src/locks/skills/ with its license file and the list of what locks changed
 (src/locks/skills/README.md):

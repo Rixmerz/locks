@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from locks import analysis, behavior, habits, mcp_guard, signature
+from locks import analysis, behavior, habits, signature
 from locks.store import Store
 
 
@@ -31,13 +31,12 @@ READING = [
         "grep -rn needle .", "FOO=1 git diff",
         # A chain is signed by its first program, and a command no program can be read from is unknown.
         "cd /repo && git diff main", "")],
-    ("mcp__livespec__search", {}), ("mcp__livespec__get_symbol_source", {}),
 ]
 NOT_READING = [
     ("Bash", {"command": "ls"}), ("Bash", {"command": "git status"}), ("Bash", {"command": "pytest -q"}),
-    ("Edit", {"file_path": "a.py"}), ("Write", {"file_path": "a.py"}), ("mcp__layout-inspector__x", {}),
-    # livespec's tools that change the index or the specs are not reads.
-    ("mcp__livespec__export_openspec", {}), ("mcp__livespec__sync_openspec", {}),
+    ("Edit", {"file_path": "a.py"}), ("Write", {"file_path": "a.py"}), ("mcp__acme-measure__x", {}),
+    # An MCP server's tools are no read of the code by locks' count, whatever they do.
+    ("mcp__graph__search", {}),
     ("LS", {}), ("WebFetch", {}), ("TodoWrite", {}),
 ]
 
@@ -59,10 +58,10 @@ def test_a_profile_reads_how_far_a_worker_read_before_it_wrote_and_its_fix_loops
 
 def test_a_worker_that_only_read_has_no_first_write_and_repeats_are_counted():
     calls = [call("bash", "bash:ls", 0), call("bash", "bash:ls", 1), call("bash", "bash:ls", 2),
-             call("mcp__livespec__search", "mcp:livespec.search", 3)]
+             call("mcp__graph__search", "mcp:graph.search", 3)]
     got = behavior.profile(calls)
     assert "calls_before_edit" not in got and got["unchecked_end"] is False and got["check_runs"] == 0
-    assert got["repeat_max"] == 3 and got["tools"] == {"shell": 3, "mcp:livespec": 1}
+    assert got["repeat_max"] == 3 and got["tools"] == {"shell": 3, "mcp:graph": 1}
     assert behavior.profile([]) == {}
     one = behavior.profile([call("read", "read:py", 0)])
     assert "gap_max_s" not in one and one["repeat_max"] == 1
@@ -159,14 +158,10 @@ def test_read_calls_leaves_out_calls_that_read_nothing(tool, tool_input):
 
 def test_read_calls_adds_up_a_mixed_attempt_and_a_call_that_failed_still_read():
     sigs = [signed("Read", file_path="a.py"), bash("ls"), bash("git diff main"), signed("Edit", file_path="a.py"),
-            signed("mcp__livespec__search"), signed("mcp__livespec__export_openspec"), bash("cd /r && git diff")]
+            signed("mcp__graph__search"), bash("cd /r && git diff")]
     calls = [call("x", sig, i, ok=int(i != 2)) for i, sig in enumerate(sigs)]
-    assert behavior.read_calls(calls) == 4
+    assert behavior.read_calls(calls) == 3
     assert behavior.read_calls([]) == 0
-    # The livespec reads are the guard's own list: a tool it adds is a read here too.
-    assert {"export_openspec", "sync_openspec"}.isdisjoint(mcp_guard.LIVESPEC_READ)
-    for tool in mcp_guard.LIVESPEC_READ:
-        assert behavior.read_calls([{"sig": signed(f"mcp__livespec__{tool}")}]) == 1, tool
 
 
 def test_a_profile_carries_read_calls_after_rereads_and_an_attempt_that_read_nothing_has_zero():

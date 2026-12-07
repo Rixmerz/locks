@@ -14,7 +14,6 @@ from locks import isolate, launch, roles, stops
 from locks import late as late_mod
 from locks import points as points_mod
 from locks import risk as risk_mod
-from locks.adapters import Adapter, Status
 from locks.classify import Classification
 from locks.escalate import Decision
 from locks.matrix import READ_ONLY_KINDS, Cell
@@ -41,8 +40,6 @@ class Options:
     kind: str | None = None
     start: Cell | None = None
     dry_run: bool = False
-    #: None reads the `livespec` setting (on by default).
-    livespec: bool | None = None
     #: Permission rules a person granted the workers, e.g. `Bash(npm run build)`.
     allow_tools: tuple[str, ...] = ()
     #: The project's own rules (`grants.project_rules`) are not applied for this run (`--no-project-allow`);
@@ -63,8 +60,8 @@ class Options:
     step_role: str | None = None
     #: A workflow step's part in a review ledger (`locks.ledger`): its role, round and rows.
     ledger: dict | None = None
-    #: What a passing worker learned is filed in the project's notes (and engram, when
-    #: writing there is on). Off for a task whose findings wait on a person's agreement.
+    #: What a passing worker learned is filed in the project's notes. Off for a task whose
+    #: findings wait on a person's agreement.
     keep_learned: bool = True
     #: Bring the person's uncommitted changes into a new worktree: work the task
     #: builds on that no commit holds yet.
@@ -91,8 +88,6 @@ class Options:
     reviewed_next: bool = False
     #: The session's word that the task is one piece (`--whole`): out of turns, it gets more.
     whole: bool = False
-    #: A TRACER slice (`ready: tracer` on its step): its Definition of Ready is read before any worker.
-    ready: str | None = None
     #: What follows a run's ending (filing what it learned, the late independent check) goes on
     #: in a child process, so the command that started it returns at its ending (`locks run`,
     #: `run-queued`). Off, it runs in this process before `run` returns (tests, the bench).
@@ -122,12 +117,11 @@ class Options:
         values = {"verify": None if self.detected else self.verify, "kind": self.kind,
                   "allow_approval": self.allow_approval, "allow_tools": list(self.allow_tools),
                   "no_project_allow": self.no_project_allow,
-                  "livespec": self.livespec, "no_isolate": not self.isolate, "role": self.role,
+                  "no_isolate": not self.isolate, "role": self.role,
                   "step_role": self.step_role, "surfaces": list(self.surfaces),
                   "ledger": self.ledger, "add_dirs": list(self.add_dirs), "services": list(self.services),
                   "run_verify": self.run_verify, "parts": self.parts, "integrate": self.integrate,
                   "touches": list(self.touches), "reviewed_next": self.reviewed_next, "whole": self.whole,
-                  "ready": self.ready,
                   # What `flow.queued_options` reads back: a resume stored without them lost them
                   # for every resume after it (a step's start cell, its turns, its base commit).
                   "start": self.start.label if self.start else None, "max_turns": self.max_turns,
@@ -137,8 +131,6 @@ class Options:
         kept = {k: v for k, v in values.items() if v not in (None, [], False)}
         if not self.keep_learned:
             kept["keep_learned"] = False  # a task whose findings wait on a person's word
-        if self.livespec is False:
-            kept["livespec"] = False  # a person's --no-livespec, not the setting's default
         return kept
 
 
@@ -150,11 +142,8 @@ class Plan:
     start: Cell
     reasons: list[str]
     capabilities: tuple[str, ...]
-    #: What adopted neighbours said before the first attempt, for the brief.
+    #: What the plan found before the first attempt, for the brief.
     context: tuple[str, ...] = ()
-    neighbours: tuple[Status, ...] = ()
-    #: The adopted neighbours that are present, with their status.
-    active: tuple[tuple[Adapter, Status], ...] = ()
     #: The project's notes the workers are shown.
     notes: tuple[dict, ...] = ()
     #: The role the workers run as, and the team it came from.
@@ -182,12 +171,6 @@ class Plan:
     recalled: dict | None = None
     #: Lines of the plan this repository already heard today (`said_today`): kept, not shown again.
     quiet: frozenset[str] = frozenset()
-    #: What the neighbours' indexes held on the request, read by locks and briefed as data
-    #: (`Livespec.dossier`): its size in characters, the symbols and the specs it carried.
-    dossier: dict[str, int] | None = None
-    #: The dossier's text, kept apart from `context`: a task's first brief carries it or not by the
-    #: dossier trial (`locks.dossier`), and a task's `dossier` stats say what it would carry.
-    dossier_text: str = ""
     #: The start raised one rung on this repository's record of the task's shape (`locks.predict`), with
     #: its evidence; None when the start came from the rules alone.
     predicted: dict[str, Any] | None = None
@@ -343,15 +326,12 @@ class Report:
         lines.append(f"risk {self.plan.risk.tier}" + (f": {'; '.join(self.plan.risk.reasons)}"
                                                       if self.plan.risk.reasons else ""))
         lines.append(f"points {self.plan.points.line()}")
-        lines += [line for status in self.plan.neighbours if (line := status.line()) not in self.plan.quiet]
         if self.plan.quiet:
             lines.append(f"({len(self.plan.quiet)} note(s) this repository already heard today left out: "
                          f"`locks show {self.task_id}` keeps them)")
         if self.task_id is None:
             # A dry run shows what the first worker would be handed.
             lines += self.plan.context
-            if self.plan.dossier_text:
-                lines.append(self.plan.dossier_text)
         if self.plan.capabilities:
             lines.append(f"capabilities {', '.join(self.plan.capabilities)}")
         for i, (cell, move) in enumerate(zip(self.cells, [*self.moves, ""], strict=False), 1):
@@ -483,8 +463,6 @@ def verdict_card(store: Store, task_id: int, report: Report, options: Options, v
         data = verified["data"] or {}
         independent = {"ran": True, "passed": bool(data.get("passed")), "blocking": int(data.get("blocking") or 0),
                        **({"undecided": str(data["undecided"])} if data.get("undecided") else {}),
-                       # CORRECT lines of the request's flows it left unanswered: no one checked them.
-                       **({"unchecked": list(data["tracer_unanswered"])} if data.get("tracer_unanswered") else {}),
                        # It reported no finding twice and read no code either time (`_reread`): it decided nothing.
                        **({"unread": True} if data.get("unread") else {})}
     elif (skipped := store.last_event(task_id, "verifier_sampled")) is not None:

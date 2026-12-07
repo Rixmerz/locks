@@ -39,7 +39,6 @@ from typing import Any, NamedTuple
 
 from locks import after, dispatch, isolate, ledger, project, repo, surfaces, trunks
 from locks import findings as findings_mod
-from locks import specs as specs_mod
 from locks.escalate import MAX_TURNS_CEILING
 from locks.matrix import KINDS, READ_ONLY_KINDS, Cell
 from locks.store import Store, home
@@ -58,7 +57,7 @@ TOP_KEYS = frozenset({"name", "description", "inputs", "steps", "version", "requ
 #: approvals and capabilities are the person's flags on `run`, never a file's.
 STEP_KEYS = frozenset({"id", "title", "prompt", "kind", "needs", "verify", "start", "max_turns",
                        "memory", "role", "surfaces", "ledger", "fanout", "integrate", "trunk",
-                       "when", "ask", "options", "workflow", "with", "ready"})
+                       "when", "ask", "options", "workflow", "with"})
 #: A question step (`ask`) waits on the person and a sub-workflow step (`workflow`) runs another
 #: saved workflow: neither runs a worker of its own, so neither takes a worker's fields.
 ASK_KEYS = frozenset({"id", "title", "needs", "when", "ask", "options"})
@@ -75,8 +74,9 @@ OPTION = re.compile(r"^[a-z0-9][a-z0-9 ._-]{0,39}$")
 SUBFLOW_DEPTH = 3
 #: Keys an older locks took in a step and nothing reads any more: a definition or
 #: a run's frozen copy that still holds one loads, and the key is dropped. A step
-#: has no dollar limit: its room is its turns.
-LEGACY_STEP_KEYS = frozenset({"budget_usd"})
+#: has no dollar limit: its room is its turns; and no readiness gate of a method (`ready`):
+#: a method's readiness is its own workflow's first step.
+LEGACY_STEP_KEYS = frozenset({"budget_usd", "ready"})
 #: What a step may carry from locks' memory into its brief: a project note by
 #: id, every live note of a topic, or a problem with every fix tried on it.
 MEMORY_REF = re.compile(r"^(?:(note|problem):)?(\d{1,9})$|^topic:([a-z0-9][a-z0-9_-]{0,39})$")
@@ -324,8 +324,6 @@ def normalize(defn: Mapping[str, Any], name: str | None = None) -> dict[str, Any
         if step.get("role") is not None and (not isinstance(step["role"], str)
                                              or not re.match(r"^[a-z0-9][a-z0-9_-]{0,63}$", step["role"])):
             errors.append(f"{where}: role is a role's name (`locks roles list`)")
-        if step.get("ready") is not None and step["ready"] != "tracer":
-            errors.append(f"{where}: ready is \"tracer\": the slice's Definition of Ready, checked before a worker")
         if step.get("surfaces") is not None:
             try:
                 if not isinstance(step["surfaces"], list):
@@ -702,7 +700,9 @@ def _stored(defn: Mapping[str, Any]) -> dict[str, Any]:
         steps.append(out)
         before.append(step["id"])
     return {"name": defn["name"], "version": defn.get("version", 1), "description": defn.get("description", ""),
-            "inputs": defn.get("inputs", []), "steps": steps}
+            "inputs": defn.get("inputs", []),
+            # What a run needs in the repository (`prepare`): a saved copy that dropped it started anywhere.
+            **({"requires": list(defn["requires"])} if defn.get("requires") else {}), "steps": steps}
 
 
 def copy_to(source: str, target: str, cwd: str | Path | None, *, scope: str = DEFAULT_SCOPE,
@@ -1179,12 +1179,9 @@ def _read_step(store: Store, run: Mapping[str, Any], defn: Mapping[str, Any], st
             base = _joining(store, run, defn, step, latest, reads)["base"] or base
         if not step.get("fanout"):
             _areas(store, run, defn, step, latest, options, reads)
-        if kind.startswith("review"):
-            if not step.get("ledger") and options.get("origin") and base and base != options["origin"] \
-                    and run["cwd"] and Path(run["cwd"]).is_dir():
-                _generated_note(store, run, options["origin"], base, reads)
-            if options.get("origin"):
-                _links_expected(run, reads)
+        if kind.startswith("review") and not step.get("ledger") and options.get("origin") and base \
+                and base != options["origin"] and run["cwd"] and Path(run["cwd"]).is_dir():
+            _generated_note(store, run, options["origin"], base, reads)
         if kind.startswith("review") or step.get("ledger"):
             _touches(run, options, base, None, reads)
 
@@ -1637,10 +1634,6 @@ def _touches(run: Mapping[str, Any], options: Mapping[str, Any], base: str | Non
     return [path for _, path in _numstat(run, origin, base, reads) or ()][:TOUCHES_MAX]
 
 
-def _links_expected(run: Mapping[str, Any], reads: Reads | None) -> bool:
-    return bool(_reading(reads, ("links", str(run["cwd"])), lambda: specs_mod.links_expected(run["cwd"], os.environ)))
-
-
 def _headline(inputs: Mapping[str, str]) -> str:
     """What a step's task is called after its bracket: the first line of the run's goal (its
     first input when it has none), so the runs of one workflow read apart on every list; the
@@ -1734,10 +1727,6 @@ def _queue_step(store: Store, run: Mapping[str, Any], defn: Mapping[str, Any], s
     elif base and options.get("origin") and base != options["origin"]:
         body += ("\n\nEverything this workflow changed so far is in this checkout: "
                  f"`git diff {options['origin'][:12]}` shows it.")
-    if str(step.get("kind") or "").startswith("review") and options.get("origin") and \
-            _links_expected(run, reads):
-        # Workers here were told to link the specs they write to their code: a review checks that they did.
-        body += "\n\n" + specs_mod.LINK_CHECK
     touches = _touches(run, options, base, area, reads) if (str(step.get("kind") or "").startswith("review")
                                                      or step.get("ledger")) else None
     trunk_for = trunks.is_trunk(defn, step["id"]) and trunks.enabled()
@@ -1755,8 +1744,6 @@ def _queue_step(store: Store, run: Mapping[str, Any], defn: Mapping[str, Any], s
         "run_verify": options.get("verify") if not step.get("kind") and not step.get("verify")
         and step.get("ledger") in (None, "fix") else None,
         "max_turns": step.get("max_turns"),
-        # A TRACER slice: its Definition of Ready is read from the files before any worker (`method.unready`).
-        "ready": step.get("ready"),
         "allow_tools": options.get("allow_tools") or None, "allow_approval": options.get("allow_approval") or None,
         "base": base, "step_role": step.get("role"),
         # Another repository a run queued after work there reads (`after.reads`).

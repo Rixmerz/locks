@@ -27,8 +27,8 @@ PARTS = (
 def plan_spec(**changes) -> launch.LaunchSpec:
     base = dict(
         prompt="plan it", cell=Cell("sonnet", "high"), launch_dir=Path("/work"), max_turns=60, timeout_s=3600,
-        disallowed_tools=("WebFetch",), allowed_tools=("Bash(git status)", "mcp__livespec", "mcp__rastro__look"),
-        mcp_servers={"livespec": {"command": "x"}}, append_system_prompt="you plan", criteria=("S1", "S2"),
+        disallowed_tools=("WebFetch",), allowed_tools=("Bash(git status)", "mcp__graph", "mcp__acme-browser__look"),
+        mcp_servers={"graph": {"command": "x"}}, append_system_prompt="you plan", criteria=("S1", "S2"),
         verdicts=("F1",), verdict_words=("fixed",), parts=True, report=True, persist_session=True,
         resume_session="sess-plan", resume_note="go on", fork_session=True,
         env={"LOCKS_WORKER_TASK": "4", "LOCKS_WORKER_ATTEMPT": "1"})

@@ -18,7 +18,7 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "locks"
 
 def test_every_option_a_resume_stores_reads_back_the_same():
     full = Options(max_attempts=3, verify="make check", kind="feature", start=Cell("opus", "high"),
-                   allow_approval=True, livespec=False, allow_tools=("Bash(x:*)",), isolate=False, max_turns=99,
+                   allow_approval=True, allow_tools=("Bash(x:*)",), isolate=False, max_turns=99,
                    base="abc123", role="architect", step_role="builder", surfaces=("api/**",),
                    ledger={"role": "fix", "round": 1, "ids": ["F1"]}, keep_learned=False, carry=True,
                    add_dirs=("/other",), services=("serve@8000",), run_verify="make test", parts=True,
@@ -209,8 +209,7 @@ def test_the_cell_a_check_or_a_sampled_pass_names_is_the_one_trust_reads_back(gi
     subprocess.run(["git", "add", "-A"], cwd=git_repo, check=True)
     subprocess.run(["git", "commit", "-qm", "a test"], cwd=git_repo, check=True)
     report = run("rename the helper in notes", git_repo, store, Options(start=haiku), registry={},
-                 launcher=Script(passing(), check("pass"), write="notes.py"), classifier=kind("implement"),
-                 adapters=[])
+                 launcher=Script(passing(), check("pass"), write="notes.py"), classifier=kind("implement"))
     found, = trust.inspections(store, None)
     assert (found.task, found.cell, found.outcome) == (report.task_id, "haiku/high", "clean")
     store.add_event(report.task_id, "verifier_sampled", seq=1, worker="haiku/high", every=2)
@@ -247,8 +246,16 @@ def test_the_evidence_arm_a_brief_keeps_is_the_one_its_trial_reads_back(git_repo
 
     monkeypatch.setenv("LOCKS_EVIDENCE", "on")
     monkeypatch.setattr(evidence, "arm", lambda store, repo, task_id: ("free", "free for the test"))
-    registry = {"layout-inspector": caps.Capability(
-        "layout-inspector", {"command": sys.executable}, hint="measure the page")}
+    # A made-up measuring tool an extension of the person's says is owed, taken without its own trial.
+    from locks import extensions
+    from locks.store import home
+
+    extensions.home_dir(home()).mkdir(parents=True, exist_ok=True)
+    (extensions.home_dir(home()) / "acme-measure.json").write_text(json.dumps({
+        "format": 1, "name": "acme-measure", "evidence": {"what": "a measurement by acme-measure"}}))
+    monkeypatch.setattr(extensions, "choose", lambda store, repo, found, seed: (list(found), {}))
+    registry = {"acme-measure": caps.Capability(
+        "acme-measure", {"command": sys.executable}, hint="measure the page")}
     report = run("Rename the helper in notes", git_repo, store, registry=registry,
                  launcher=Script(passing(), write="notes.txt"), classifier=kind("implement"))
     task = store.get_task(report.task_id)
@@ -336,21 +343,6 @@ def test_every_field_read_from_an_event_is_one_some_place_writes():
                 written.add(node.slice.value)
     dropped = {key: sorted(where) for key, where in read.items() if key not in written and key not in OUTSIDE_KEYS}
     assert dropped == {}, dropped
-
-
-def test_the_arm_a_brief_drew_for_its_dossier_is_what_the_trial_reads_back(store):
-    from locks import dossier
-
-    # The keys the run writes on `briefed` (orchestrate) are the ones the trial reads.
-    assert re.search(r"\*\*dossier_brief", (SRC / "orchestrate.py").read_text())
-    assert (dossier.KEY, dossier.NATURE_KEY) == ("dossier_arm", "dossier_nature")
-    task = store.create_task("t", status="done", source="locks", repo="r", kind="implement")
-    store.add_event(task["id"], "briefed", **{dossier.KEY: "none", dossier.NATURE_KEY: "write"})
-    store.add_attempt(task["id"], cell="sonnet/high", max_turns=10, passed=True, duration_s=4.0)
-    store.add_event(task["id"], "attempt_finished", seq=1, passed=True, input_tokens=5, output_tokens=1)
-    found = dossier.trial(store, "r", "write")
-    assert found["none"]["tasks"] == 1 and found["none"]["passed"] == 1 and found["dossier"]["tasks"] == 0
-    assert dossier.trial(store, "r", "read")["none"]["tasks"] == 0
 
 
 def test_show_json_keeps_the_release_the_cost_and_how_each_attempt_went(store):

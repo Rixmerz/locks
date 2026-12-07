@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from locks import legacy, plugins, workflows
+from locks import legacy, workflows
 from locks.store import Store
 
 #: The profile where every adaptive setting is on (`LOCKS_TEST_ALL_ON=1`): read once, before any
@@ -22,9 +21,9 @@ SWITCHES = (
     "LOCKS_PARALLEL", "LOCKS_AUTOWORK", "LOCKS_NAMES", "LOCKS_NOTES", "LOCKS_VERIFIER", "LOCKS_TRUST",
     "LOCKS_PROBATION", "LOCKS_EVIDENCE", "LOCKS_NOTE_TRIALS", "LOCKS_METHODS", "LOCKS_RECALL_FUSION",
     "LOCKS_RACE", "LOCKS_ROUTE", "LOCKS_PRIMER", "LOCKS_TRUNK", "LOCKS_OVERLAP", "LOCKS_LATE_VERIFIER",
-    "LOCKS_LEAN", "LOCKS_ROLE_TRIALS", "LOCKS_HABIT_REVIEW", "LOCKS_HABIT_AUTO", "LOCKS_ENGRAM",
-    "LOCKS_ENGRAM_WRITE", "LOCKS_TRACE", "LOCKS_NOTES_FORK", "LOCKS_AUTOSPLIT", "LOCKS_PREDICT",
-    "LOCKS_CRITIQUE", "LOCKS_DOSSIER_TRIAL", "LOCKS_DOSSIER", "LOCKS_READ_HANDOFF", "LOCKS_HOST_FORK",
+    "LOCKS_LEAN", "LOCKS_ROLE_TRIALS", "LOCKS_HABIT_REVIEW", "LOCKS_HABIT_AUTO",
+    "LOCKS_TRACE", "LOCKS_NOTES_FORK", "LOCKS_AUTOSPLIT", "LOCKS_PREDICT",
+    "LOCKS_CRITIQUE", "LOCKS_READ_HANDOFF", "LOCKS_HOST_FORK",
     "LOCKS_UI_CHECK", "LOCKS_LEAN_PLUGINS", "LOCKS_DETECT_CHECK", "LOCKS_CHECK_PROOF",
 )
 
@@ -41,14 +40,6 @@ def _isolated_home(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory,
         monkeypatch.delenv(name)
     monkeypatch.setenv("LOCKS_HOME", str(home))
     monkeypatch.delenv("LOCKS_HOOKS_OFF", raising=False)
-    # livespec is on by default in real use. Here it is off unless a test turns
-    # it on with a fake: a real `uvx livespec index` in a unit test is minutes
-    # of network and indexing nobody asked for.
-    monkeypatch.setenv("LOCKS_LIVESPEC", "off")
-    # And a task never waits on an index before its worker: a test that wants the wait sets it.
-    monkeypatch.setenv("LOCKS_LIVESPEC_WAIT", "0")
-    # A browser neighbour is handed as if the machine had Chromium: a test that wants the check sets it.
-    monkeypatch.setenv("LOCKS_BROWSER_CHECK", "off")
     # The hooks run as for a person's session whatever runs the suite (a locks worker is a `claude -p`
     # with no terminal): a test that wants the look passes a fake process reader.
     monkeypatch.setenv("LOCKS_SCRIPTED_CHECK", "off")
@@ -77,13 +68,6 @@ def _isolated_home(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory,
     monkeypatch.delenv("CLAUDECODE", raising=False)  # a resume in a session shell runs shielded
     monkeypatch.delenv("LOCKS_SHIELDED", raising=False)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
-    # A neighbour the person put on PATH (rastro in ~/.local/bin) is theirs, as their plugin cache is:
-    # read through the real environment it is on no PATH. A test that wants one passes its own env.
-    from locks import plugins
-
-    on_disk = plugins.find
-    monkeypatch.setattr(plugins, "find", lambda neighbour, env: on_disk(
-        neighbour, {**env, "PATH": ""} if env is os.environ else env))
     # The dispatcher's level starts at what the machine holds: in a test, a fixed machine
     # of three CPUs whose memory, disk and load say nothing (calm), whatever runs the suite.
     from locks import capacity
@@ -97,23 +81,6 @@ def _isolated_home(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory,
     }.items():
         monkeypatch.setenv(var, value)
     return home
-
-
-@pytest.fixture(autouse=True)
-def _no_host_neighbours(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The programs locks adopts when they are on the PATH (`plugins.KNOWN`: `rastro`) are not
-    found because the machine happens to have them: a test that wants one puts its own on a PATH
-    it sets. Without this, `capabilities` and a plan's warnings change with what is installed
-    where the suite runs (three tests failed on a machine with `rastro` in `~/.local/bin`)."""
-    real = shutil.which
-    hidden = {n.on_path[0] for n in plugins.KNOWN if n.on_path}
-    host = {str(Path(entry)) for entry in os.environ.get("PATH", "").split(os.pathsep) if entry}
-
-    def which(cmd, *args, **kwargs):
-        found = real(cmd, *args, **kwargs)
-        return None if found and cmd in hidden and str(Path(found).parent) in host else found
-
-    monkeypatch.setattr(shutil, "which", which)
 
 
 @pytest.fixture

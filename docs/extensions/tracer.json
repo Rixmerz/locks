@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "name": "tracer",
+  "description": "the TRACER method where a repository keeps it (docs/tracer/): its audience, identity, design system, client content, component floors and anti-pattern catalogue in a writing worker's brief, and each one-line CORRECT line of its critical flows a requirement of the independent check",
+  "when": {
+    "exists": "docs/tracer"
+  },
+  "brief": {
+    "files": [
+      "docs/tracer/audiences.md",
+      "docs/tracer/identity.md",
+      "docs/tracer/design-system.md",
+      "docs/tracer/content.md",
+      "docs/tracer/floors.md",
+      "docs/tracer/anti-patterns.md"
+    ],
+    "chars": 8000
+  },
+  "criteria": {
+    "files": [
+      "docs/tracer/flows/*.md"
+    ],
+    "pattern": "^[ \\t]*(?:[-*+][ \\t]+)?\\**CORRECT\\**[ \\t]*:\\**[ \\t]*(\\S.*)$"
+  }
+}

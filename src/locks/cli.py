@@ -282,7 +282,6 @@ def cmd_run(args: argparse.Namespace) -> int:
         kind=args.kind,
         start=Cell.parse(args.start) if args.start else None,
         dry_run=args.dry_run,
-        livespec=args.livespec,
         allow_tools=tuple(args.allow or ()),
         no_project_allow=bool(getattr(args, "no_project_allow", False)),
         role=args.role,
@@ -957,10 +956,7 @@ def cmd_extensions(args: argparse.Namespace) -> int:
         return 0
     if not found and not refused:
         print(f"no extensions installed (`locks extensions add FILE`; they live in {extensions.home_dir(where)})")
-    shipped = [e.name for e in extensions.bundled()]
-    print(f"shipped with locks: {', '.join(shipped)}; adapters with code of their own: "
-          + ", ".join(extensions.ADAPTERS) + "; optional parts, each off by its setting: "
-          + ", ".join(extensions.OPTIONAL))
+    print("locks ships no extension; optional parts, each off by its setting: " + ", ".join(extensions.OPTIONAL))
     for ext in found:
         brings = [w for w, on in (("tools", ext.server is not None), ("brief", bool(ext.brief_files)),
                                   ("criteria", bool(ext.criteria_pattern))) if on]
@@ -997,66 +993,6 @@ def cmd_ci(args: argparse.Namespace) -> int:
         print(f"{name}: could not be read")
     if not found and not unreadable:
         print("no CI jobs found in .github/workflows")
-    return 0
-
-
-def cmd_specs(args: argparse.Namespace) -> int:
-    """How far a repository's OpenSpec specs are behind its code, and whether it is spec-first:
-    a build that writes no spec there goes back to its worker once, then to the orchestrator."""
-    from locks import specs
-
-    where = Path(args.repo or os.getcwd()).resolve()
-    key = repo.key(where)
-    store = Store.open()
-    try:
-        if args.specs_command == "first" and args.state is not None:
-            specs.set_first(store, key, args.state == "on")
-        first = specs.first(store, key)
-    finally:
-        store.close()
-    found = specs.drift(where)
-    if found is None:
-        if first:
-            print(f"spec-first is on for this repository, but nothing is enforced: there is no `{specs.OPENSPEC}/` "
-                  f"here. A build is held back for its spec only once `{specs.OPENSPEC}/` exists.")
-        else:
-            print(f"no `{specs.OPENSPEC}/` here: nothing to keep up")
-        return 0
-    print(f"specs: {found.text()}" + (" — behind" if found.behind else ""))
-    print("spec-first: " + ("on (a build that writes no spec is not accepted)" if first
-                            else "off (`locks specs first on` makes builds here owe their spec)"))
-    for line in specs.structure(where):
-        print(line)
-    return 0
-
-
-def cmd_method(args: argparse.Namespace) -> int:
-    """Whether the project is on TRACER, the phase it is in (read from `docs/tracer/`), its slices and the
-    workflow of the phase; `locks method tracer on|off` is the person's word, kept in the store's meta."""
-    from locks import method
-
-    where = Path(args.repo or os.getcwd()).resolve()
-    key = repo.key(where)
-    store = Store.open()
-    try:
-        if args.state is not None:
-            method.set_on(store, key, args.state == "on")
-        is_on = method.on(store, key)
-        kept = method.record(store, key)
-    finally:
-        store.close()
-    print("method: " + ("TRACER (build requests here hear the phase they skip, and slices are checked "
-                        "ready before a worker)" if is_on else "none (`locks method tracer on` puts this "
-                                                             "project on TRACER)"))
-    found = method.state(where, is_on=is_on)
-    for line in found.lines():
-        print("  " + line)
-    if line := kept.line():
-        print(line)
-        for example in kept.examples:
-            print(f"  - {example}")
-    if found.present:
-        print(found.advice())
     return 0
 
 
@@ -1100,7 +1036,7 @@ def cmd_pr(args: argparse.Namespace) -> int:
 
 
 #: What a piece keeps of the options of the task it splits: never its hold, start, turns or surfaces.
-_SPLIT_KEEPS = ("verify", "kind", "allow_tools", "add_dirs", "services", "livespec", "role", "carry")
+_SPLIT_KEEPS = ("verify", "kind", "allow_tools", "add_dirs", "services", "role", "carry")
 
 
 def cmd_split(args: argparse.Namespace) -> int:
@@ -1804,22 +1740,18 @@ def cmd_capabilities(args: argparse.Namespace) -> int:
     if args.example:
         print(json.dumps(capabilities.EXAMPLE, indent=2))
         return 0
-    from locks import plugins
-
     path = home() / "capabilities.json"
     registry = capabilities.load(path)
-    found = plugins.installed() if config.enabled("plugins", os.environ) else {}
-    if not registry and not found:
-        print(f"no capabilities registered in {path} (see `locks capabilities --example`), "
-              "and no neighbour installed as a Claude Code plugin")
     every = capabilities.load_all(path)
+    if not every:
+        print(f"no capabilities registered in {path} (see `locks capabilities --example`), "
+              "and no extension of yours hands a tool (`locks extensions`)")
     for c in every.values():
-        when = c.when if c.when == "always" else ", ".join(c.when)
+        when = c.when if c.when == "always" else ", ".join(c.when) or (
+            "on request" if c.on_request else "by what it touches")
         extra = f"; after a failed {', '.join(c.after_failure)}" if c.after_failure else ""
-        source = "your capabilities.json" if c.name in registry else f"installed: {found[c.name].source}"
+        source = "your capabilities.json" if c.name in registry else "your extension"
         print(f"{c.name:<20} {when}{extra}  ({source})")
-    if not config.enabled("plugins", os.environ):
-        print("installed plugins are left out: `locks config plugins on` hands them to workers")
     for line in capabilities.notices(path):
         print(line.removeprefix("locks: "))
     return 0
@@ -1852,15 +1784,6 @@ def cmd_config(args: argparse.Namespace) -> int:
             # A number is only a ceiling: what runs under it already moves by itself.
             print("a ceiling only: the level under it already adapts to the API, memory, disk and load "
                   "(`locks lanes` says where it is and why); `auto` puts no ceiling over it")
-        return 0
-    if args.key == "livespec_wait":
-        seconds = config.seconds_word(args.value)
-        if seconds is None:
-            print("expected whole seconds from 0: how long a task waits for livespec's index before its worker "
-                  "starts (0 never waits)", file=sys.stderr)
-            return 1
-        config.save({args.key: seconds})
-        print(f"{args.key} = {json.dumps(seconds)}")
         return 0
     if args.key in config.CHOICES:
         picked = config.word(args.key, args.value)
@@ -1954,28 +1877,21 @@ def _config_model(args: argparse.Namespace) -> int:
 
 
 def cmd_neighbours(args: argparse.Namespace) -> int:
-    where = Path(args.repo or os.getcwd())
-    for key in ("livespec", "engram", "engram_write"):
-        print(f"{key} setting: {'on' if config.enabled(key, os.environ) else 'off'}")
-    from locks.adapters.engram import Engram
-    from locks.adapters.livespec import Livespec
+    from locks import extensions, plugins
 
-    # engram is probed only when the person turned it on (`engram` setting, off by default).
-    for adapter in (Livespec(), *([Engram()] if config.enabled("engram", os.environ) else [])):
-        status = adapter.inspect(where)
-        print(status.line())
-        server = adapter.server()
-        print(f"  runs as: {' '.join([server['command'], *server.get('args', [])]) if server else 'nothing found'}")
-    from locks import plugins
-
-    for neighbour in plugins.KNOWN:
+    # The installed plugins the person's extensions take a server from (`source`): locks knows none of its own.
+    sourced = [e for e in extensions.load(home())[0] if e.source is not None]
+    if not sourced:
+        print("no extension of yours takes its server from an installed plugin (`source`, docs/extensions.md)")
+    for ext in sourced:
+        neighbour = plugins._neighbour(ext)
         found = plugins.find(neighbour, os.environ)
         if found is None:
-            print(f"{neighbour.plugin}: not installed (claude plugin install {neighbour.plugin}@rixmerz)")
+            print(f"{ext.name}: plugin {neighbour.plugin} is not installed, so its server is not handed")
             continue
         runs = " ".join([found.server["command"], *found.server.get("args", [])])
         skill = f"; skill {found.skill_dir}" if found.skill_dir else ""
-        print(f"{neighbour.plugin}: {found.source}\n  runs as: {runs}{skill}")
+        print(f"{ext.name}: {found.source}\n  runs as: {runs}{skill}")
     return 0
 
 
@@ -2147,14 +2063,6 @@ def cmd_work(args: argparse.Namespace) -> int:
                                        and not report.at_limit else "; a fresh dispatcher takes the rest")
     print(report.text())
     return 0 if all(r.status == "done" for r in report.ran) else 1
-
-
-def cmd_index_livespec(args: argparse.Namespace) -> int:
-    """A background refresh, run detached by SessionStart under the index's lock."""
-    from locks.adapters.livespec import Livespec
-
-    print(Livespec().refresh(Path(args.dir)))
-    return 0
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -2656,8 +2564,7 @@ def cmd_extract_notes(args: argparse.Namespace) -> int:
                     got = base(*a, **kw)
                     answered.append(got)
                     return got
-            filed = notes.extract(store, key, args.session, Path(args.transcript), repo_dir=where,
-                                  symbols_of=notes.livespec_symbols(where), ask=ask)
+            filed = notes.extract(store, key, args.session, Path(args.transcript), repo_dir=where, ask=ask)
             if side and answered and answered[0][0] is not None:
                 notes_fork.tally(store, key, side, kept=sum(1 for f in filed if f.get("new")),
                                  usd=float(answered[0][1]))
@@ -3143,15 +3050,11 @@ def cmd_trace(args: argparse.Namespace) -> int:
     for a in info["actions"]:
         rest = {k: v for k, v in a.items() if k not in ("ts", "action")}
         print(f"  {a.get('ts')}  {a['action']}  {clip(json.dumps(rest, ensure_ascii=False), 160)}")
-    for title, key in (("by tag", "by_tag"), ("tools called", "tools"), ("livespec tools called", "livespec_calls"),
-                       ("locks events", "locks_events")):
+    for title, key in (("by tag", "by_tag"), ("tools called", "tools"), ("locks events", "locks_events")):
         print(f"{title}:" + ("" if info[key] else " none"))
         for name, count in info[key].items():
             print(f"  {count:>5}  {name}")
     print(f"context injected by hooks: {info['injected']}")
-    print(f"livespec index events: {len(info['livespec_events'])}")
-    for e in info["livespec_events"]:
-        print(f"  task {e.get('task_id')}: {clip(json.dumps(e, ensure_ascii=False), 200)}")
     print(f"briefs that carried notes: {len(info['notes_briefed'])}")
     print("tokens:" + ("" if info["tokens"] else " no transcript kept yet"))
     for model, t in info["tokens"].items():
@@ -3206,8 +3109,7 @@ def cmd_forensics(args: argparse.Namespace) -> int:
             print(f"brief footprint: {kind} grew {g['ratio']}x from {g['from']} to {g['to']}")
     tr = info["trace"]
     if tr["sessions"]:
-        print(f"trace: {tr['sessions']} sessions, {tr['injected']} injections, livespec calls "
-              + (", ".join(f"{k} {v}" for k, v in tr["livespec_calls"].items()) or "none"))
+        print(f"trace: {tr['sessions']} sessions, {tr['injected']} injections")
     for place, arms in info["notes_fork"]["projects"].items():
         print(f"notes fork trial {place}: " + ", ".join(
             f"{a} {v.get('filings', 0)} filings, {v.get('kept', 0)} kept, ${v.get('usd', 0):.2f}"
@@ -3349,11 +3251,6 @@ def build_parser() -> argparse.ArgumentParser:
                        help="a server the task needs up, started before the work and stopped after: "
                             "'npm run dev@4200' (repeatable)")
         p.add_argument("--no-model", action="store_true", help="classify with the rules only")
-        switch = p.add_mutually_exclusive_group()
-        switch.add_argument("--livespec", dest="livespec", action="store_true", default=None,
-                            help="use livespec for this task even if the setting is off")
-        switch.add_argument("--no-livespec", dest="livespec", action="store_false",
-                            help="leave livespec out of this task")
 
     p = sub.add_parser("run", help="run a task: classify, attempt, escalate, remember")
     run_args(p)
@@ -3534,9 +3431,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--release", action="store_true", help="drop the role")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_orchestrator)
-    p = sub.add_parser("index-livespec", help=argparse.SUPPRESS)
-    p.add_argument("dir")
-    p.set_defaults(func=cmd_index_livespec)
 
     p = sub.add_parser("name-session", help=argparse.SUPPRESS)
     p.add_argument("id")
@@ -3751,7 +3645,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_skills)
 
     p = sub.add_parser("trace", help="the opt-in observability trace: traced sessions, or one session's "
-                                     "hooks, tools, livespec calls, notes, injected context and tokens")
+                                     "hooks, tools, notes, injected context and tokens")
     p.add_argument("session", nargs="?", help="a traced session's id")
     p.add_argument("--raw", action="store_true", help="every record, one JSON line each")
     p.add_argument("--tag", help="with --raw, only records whose tag starts with this (hook:, tool:, locks:…)")
@@ -3779,7 +3673,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--repo", help="the repository (default: the current directory)")
     p.set_defaults(func=cmd_allow)
 
-    p = sub.add_parser("config", help="show or change a setting: locks config livespec off; "
+    p = sub.add_parser("config", help="show or change a setting: locks config notes off; "
                                       "locks config compact suggest|auto|off; "
                                       "locks config model sonnet <model id>|default; "
                                       "locks config mode <model|default> <mode>|reset")
@@ -3788,8 +3682,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("extra", nargs="?", help="for `model`: the model id to pin the alias to, or `default`")
     p.set_defaults(func=cmd_config)
 
-    p = sub.add_parser("neighbours", help="what locks sees of the neighbours it adopts")
-    p.add_argument("--repo")
+    p = sub.add_parser("neighbours", help="the installed plugins your extensions take a server from")
     p.set_defaults(func=cmd_neighbours)
 
     hb = sub.add_parser("habits", help="repeated tool sequences, and the hooks a person installs from them")
@@ -3904,7 +3797,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("extensions", help="tools other than locks' own brought into its flow: list, show, add, rm")
     ext_sub = p.add_subparsers(dest="ext_command")
-    ext_sub.add_parser("list", help="the installed extensions, the shipped ones and the adapters (the default)")
+    ext_sub.add_parser("list", help="the installed extensions and the shipped ones (the default)")
     q = ext_sub.add_parser("add", help="check an extension file and install it in the locks home")
     q.add_argument("file")
     for name in ("show", "rm"):
@@ -3922,21 +3815,6 @@ def build_parser() -> argparse.ArgumentParser:
         q = ci_sub.add_parser(name, help=what)
         q.add_argument("jobs", nargs="+", help="a job's name, or file/name")
     p.set_defaults(func=cmd_ci)
-
-    p = sub.add_parser("specs", help="how far this repository's OpenSpec specs are behind its code; "
-                                     "`first on` makes every build here owe its spec")
-    p.add_argument("--repo", help="the checkout (default: here)")
-    specs_sub = p.add_subparsers(dest="specs_command")
-    q = specs_sub.add_parser("first", help="spec-first here: on, off, or with neither, whether it is")
-    q.add_argument("state", nargs="?", choices=("on", "off"))
-    p.set_defaults(func=cmd_specs)
-
-    p = sub.add_parser("method", help="the TRACER phase this project is in, read from docs/tracer/, and the "
-                                      "workflow that does it; `tracer on` puts the project on the method")
-    p.add_argument("name", nargs="?", choices=("tracer",), help="the method")
-    p.add_argument("state", nargs="?", choices=("on", "off"))
-    p.add_argument("--repo", help="the checkout (default: here)")
-    p.set_defaults(func=cmd_method)
 
     p = sub.add_parser("pr", help="push the branch a task kept and open a draft pull request with its verdict, on "
                        "your word (needs gh)")

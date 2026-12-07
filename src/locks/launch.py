@@ -874,7 +874,7 @@ def own_cost(result: WorkerResult, spec: LaunchSpec) -> WorkerResult:
 def _keep_worker_transcript(result: WorkerResult, env: Mapping[str, str] | None = None) -> None:
     """With the person's trace on, the worker's own transcript is kept beside the traces too
     (`traces/<session>.transcript.jsonl`): a `claude -p` worker fires no Stop hook of the
-    person's, so without this its tools, the notes it read and livespec's calls were nowhere.
+    person's, so without this its tools, the notes it read and its MCP calls were nowhere.
     Never fails the attempt."""
     try:
         from locks import trace, usage

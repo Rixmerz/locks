@@ -20,12 +20,6 @@ from typing import Any
 from locks.store import home
 
 DEFAULTS: dict[str, Any] = {
-    # livespec is part of the base: on unless someone turns it off.
-    "livespec": True,
-    # How long a task waits, before its worker starts, for livespec to index or refresh the
-    # repository it runs in (`livespec.Livespec.ensure_fresh`); past it the task starts without
-    # the index and says so, and the index keeps building. Seconds; 0 never waits.
-    "livespec_wait": 120,
     "predict": True,
     # The rules a project's own manifests ask of its workers (`grants.project_rules`: its tests, its
     # make, its scripts) are applied at launch, the same on every rung, and listed in the run's output.
@@ -49,9 +43,6 @@ DEFAULTS: dict[str, Any] = {
     # A branch locks kept is deleted once its work landed: merged, squash-merged,
     # or holding only tool artifacts. Its tip stays on the task's events.
     "prune": True,
-    # Workers get the MCP servers of the neighbours the person installed as Claude
-    # Code plugins (layout-inspector, rastro): see `locks.plugins`.
-    "plugins": True,
     # A passing change whose risk is high (or medium, made by a cheap cell) is
     # checked again by an independent verifier before it counts.
     "verifier": True,
@@ -63,7 +54,7 @@ DEFAULTS: dict[str, Any] = {
     # with the first rung where that rung already passes here, and starts there only if it passes
     # as often; a start there that costs more per point is reverted (`trust.probation_arm`).
     "probation": True,
-    # A worker handed layout-inspector for a UI change is held to what it measures: a pass
+    # A worker handed a tool an extension says is owed (`evidence`) is held to it: a pass
     # with no call of its that went through goes back to it once, then to the orchestrator. Tried in
     # arms per repository and kept only where the passes it held drew fewer verifier blockers (`locks.evidence`).
     "evidence": True,
@@ -118,14 +109,6 @@ DEFAULTS: dict[str, Any] = {
     # its tools come from `--mcp-config` and its skills from its brief, so another plugin adds only what its
     # hooks inject and lists, read on every turn. Off: workers load every plugin the person's sessions do.
     "lean_plugins": True,
-    # A repository that keeps OpenSpec specs (`openspec/`): a writing worker is told to keep the
-    # ones its change reaches, and an ending whose change touched none, where the specs are behind
-    # the code, offers the task that catches them up (`locks.specs`). Off: specs are only read.
-    "specs": True,
-    # A repository that follows TRACER (`docs/tracer/`): its writing workers read the audience,
-    # floors, anti-patterns, identity and the flows their request names, and the independent check
-    # holds the change to those flows' CORRECT lines and the catalogue (`locks.tracer`).
-    "tracer": True,
     # A role's lessons in each repository improve by measured trial: an editor (Haiku) proposes
     # them from what the role's workers met there, its tasks alternate with and without them,
     # and they are kept only where they won (`locks.revisions`). Off: the role's own text alone.
@@ -147,14 +130,6 @@ DEFAULTS: dict[str, Any] = {
     # what it found. Tried in turns against its absence per repository and kept where the first tries
     # of the parts after it passed no less often (`locks.critique`).
     "critique": True,
-    # Whether livespec's dossier in a brief helps is tried per repository and nature of work: tasks draw
-    # the dossier or none in turns, and it stays only where its arm passed first tries no less often and
-    # no slower (`locks.dossier`). Off: the dossier is always briefed.
-    "dossier_trial": True,
-    # The trial above closed as "off" (1.2.3): with it, reading kinds passed 8/13 first tries against
-    # 11/12 without, and writing passes took a median 719 s against 389 s. So no brief carries the
-    # dossier unless this is on; on, `dossier_trial` decides per repository again.
-    "dossier": False,
     # A task a session sent is told which files that session already read, still unchanged, in its
     # repository: tried per repository and nature of work against its absence (`locks.read_handoff`)
     # and kept only where it won. Off: no brief names them.
@@ -167,12 +142,6 @@ DEFAULTS: dict[str, Any] = {
     # program, passing on clean code at HEAD, fast, writing nothing) are installed by locks
     # itself, said in the ending with the line that removes them. Off: the person installs.
     "habit_auto": True,
-    # engram (the team's memory, when its server runs): searched into the brief,
-    # and handed to workers read-only. See `locks.adapters.engram`.
-    "engram": False,
-    # What a passing worker learned is also saved in engram, for the team. Off
-    # unless the person turns it on: it writes to a store that is not locks'.
-    "engram_write": False,
     # The observability trace (`locks.trace`): every hook event, tool call (with its input and
     # output, secrets masked) and locks event of a session, tagged, in the locks home's
     # `traces/`, and the session's transcript copied beside it. Off unless the person turns it on.
@@ -203,22 +172,54 @@ _TRUE = {"1", "true", "on", "yes"}
 _FALSE = {"0", "false", "off", "no"}
 
 
+#: The file in the locks home the settings are kept in.
+CONFIG_FILE = "config.json"
+
+
 def _path(env: Mapping[str, str] | None) -> Path:
-    return home(dict(env) if env is not None else None) / "config.json"
+    return home(dict(env) if env is not None else None) / CONFIG_FILE
 
 
-def load(env: Mapping[str, str] | None = None) -> dict[str, Any]:
+def _stored(env: Mapping[str, str] | None) -> dict[str, Any]:
     try:
         stored = json.loads(_path(env).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        stored = {}
-    return {**DEFAULTS, **(stored if isinstance(stored, dict) else {})}
+        return {}
+    return stored if isinstance(stored, dict) else {}
+
+
+def _retired(key: str, value: Any) -> bool:
+    """A setting an earlier release read and this one does not: an on/off, a word or a number
+    under a name `DEFAULTS` no longer holds. What the file keeps in a structure (teams, modes,
+    grants, model pins) is no setting and stays. Only the newest install takes one out of the file
+    (`hooks.session_start`): to an older one, a newer release's setting would read as retired."""
+    return key not in DEFAULTS and not isinstance(value, dict | list)
+
+
+def load(env: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """The settings: the file over the defaults, a retired setting it still carries ignored."""
+    return {**DEFAULTS, **{k: v for k, v in _stored(env).items() if not _retired(k, v)}}
+
+
+def retire(env: Mapping[str, str] | None = None) -> list[str]:
+    """The retired settings the file still carries, taken out of it so they are said once
+    (SessionStart says them): an old file is read, never refused."""
+    stored = _stored(env)
+    gone = sorted(k for k, v in stored.items() if _retired(k, v))
+    if gone:
+        path = _path(env)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({k: v for k, v in stored.items() if k not in gone}, indent=2, sort_keys=True),
+                       encoding="utf-8")
+        tmp.replace(path)
+    return gone
 
 
 def save(values: Mapping[str, Any], env: Mapping[str, str] | None = None) -> None:
     path = _path(env)
     path.parent.mkdir(parents=True, exist_ok=True)
-    current = load(env)
+    # The file as it stands, retired settings too: they leave it only once SessionStart said them (`retire`).
+    current = {**DEFAULTS, **_stored(env)}
     current.update(values)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(current, indent=2, sort_keys=True), encoding="utf-8")
@@ -266,22 +267,6 @@ def max_parallel(env: Mapping[str, str]) -> int | None:
     return None if picked == "auto" else int(picked)
 
 
-def seconds_word(raw: Any) -> int | None:
-    """`raw` as `livespec_wait` takes it: whole seconds from 0, as text or a number; None otherwise."""
-    value = str(raw).strip() if isinstance(raw, str | int) and not isinstance(raw, bool) else ""
-    return int(value) if value.isdigit() else None
-
-
-def livespec_wait(env: Mapping[str, str]) -> int:
-    """Seconds a task waits for livespec's index before its worker starts: the
-    `LOCKS_LIVESPEC_WAIT` variable, else the file, else the default. A value it does not
-    take reads as unset."""
-    for raw in (env.get("LOCKS_LIVESPEC_WAIT"), load(env).get("livespec_wait")):
-        if (seconds := seconds_word(raw)) is not None:
-            return seconds
-    return int(DEFAULTS["livespec_wait"])
-
-
 def sync_plugin_options(env: Mapping[str, str]) -> None:
     """Copy `CLAUDE_PLUGIN_OPTION_<KEY>` values into the file, for the commands
     that never see them."""
@@ -290,10 +275,10 @@ def sync_plugin_options(env: Mapping[str, str]) -> None:
         raw = env.get(f"CLAUDE_PLUGIN_OPTION_{key.upper()}")
         if key == "max_parallel":
             value = ceiling_word(raw)
-        elif key == "livespec_wait":
-            value = seconds_word(raw)
+        elif key in CHOICES:
+            value = word(key, raw)
         else:
-            value = word(key, raw) if key in CHOICES else _bool(raw)
+            value = _bool(raw)
         if value is not None:
             updates[key] = value
     if updates and any(load(env).get(k) != v for k, v in updates.items()):

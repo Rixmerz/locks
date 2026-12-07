@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from locks import evidence, orchestrate, risk, verifying
+from locks import evidence, orchestrate, risk
 
 
 class _Plan:
@@ -13,7 +13,6 @@ class _Plan:
 
 
 def test_a_change_that_renders_ui_is_high_only_with_the_setting(monkeypatch, tmp_path: Path):
-    monkeypatch.setattr(verifying, "_unlinked", lambda *a: [])
     plan = _Plan()
     monkeypatch.setenv("LOCKS_UI_CHECK", "off")
     orchestrate._risk_of_change(plan, ["src/components/Card.tsx"], tmp_path, None)
@@ -28,11 +27,12 @@ def test_a_change_that_renders_ui_is_high_only_with_the_setting(monkeypatch, tmp
 
 def test_the_check_of_rendered_ui_measures_it_or_says_what_it_could_not_render():
     assert evidence.ui_check_lines(["src/x.py"], ()) == []
-    measured = evidence.ui_check_lines(["src/components/Card.tsx"], ("layout-inspector",))[0]
-    assert "Card.tsx" in measured and "compare_viewports" in measured and "375 px" in measured
+    measured = evidence.ui_check_lines(["src/components/Card.tsx"], ("acme-measure",))[0]
+    assert "Card.tsx" in measured and "measuring tools you are handed (acme-measure)" in measured
+    assert "375 px" in measured
     assert "never a blocker" in measured
     blind = evidence.ui_check_lines(["src/components/Card.tsx"], ())[0]
-    assert "No layout tool" in blind and "unchecked, never assumed fine" in blind
+    assert "No measuring tool" in blind and "unchecked, never assumed fine" in blind
 
 
 def test_the_verifier_brief_carries_the_ui_lines(tmp_path: Path):

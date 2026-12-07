@@ -813,7 +813,7 @@ def test_a_part_that_changed_nothing_leaves_one_branch_and_one_area_reviewed_who
 
     def runner(text, where, store_, options, **kw):
         return run_task(text, where, store_, options, registry={}, launcher=launch, classifier=kind("implement"),
-                        adapters=[], **kw)
+                        **kw)
 
     started = workflows.start(store, "joined", git_repo, {"goal": "the orders view"})
     flow.work(store, runner=runner)

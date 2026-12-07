@@ -111,103 +111,34 @@ complexity — and higher still when history says so: when half of the last
 tasks of the same kind in this repository (or across all of them) passed at a
 higher cell, the next one starts there instead of failing its way up again.
 
-### livespec is built in
+### locks is only the engine
 
-locks adopts [livespec](https://github.com/Rixmerz/livespec) — it does not list
-it as one more plugin. With the `livespec` setting on (the default), the code
-index takes part in every step, at no token cost:
+No code index, spec format, method or memory server is part of locks. A tool
+reaches a worker as an extension the person installs in their locks home
+(`locks extensions add FILE`, see [docs/extensions.md](docs/extensions.md)),
+handed only to the tasks it applies to and tried per repository against its
+absence. locks ships no extension and installs none by itself;
+`locks extensions list` shows what is installed.
 
-| Step | What livespec contributes |
-|---|---|
-| before routing | a reading task (a review, a plan, an exploration) about code that implements a critical spec, or whose symbol is called from everywhere, starts one rung up, and a review of such code is reviewed as critical; a build never starts higher for it (measured: four times the time for the same result) |
-| before the worker starts | the repository's index is built or refreshed first (incrementally, each repository of a folder of them, never the folder), waiting up to `livespec_wait` seconds (120 by default); past it the task starts without the index, says so, and the index keeps building |
-| in the worker's brief | nothing by default: the `dossier` setting is off (`locks config dossier on`), since its trial found reading tasks passing 8 of 13 first tries with the answers against 11 of 12 without, and writing passes taking a median 719 s against 389 s. On, locks asks the index itself, with no model and no MCP call, and briefs the answers as data, tried per repository (`dossier_trial`). What it briefs: the symbols the request and its files name (where each is, its signature, what it calls, who calls it, the tests that cover it, the specs it implements), the specs the request's words find with their requirement and implementing symbols, helpers named close to what a writing task says to add, and what the named files reach; bounded, the rest said by count |
-| during the work | the worker is handed nothing of livespec: handed its tools, 46 attempts called them in 3, so locks reads the index for it instead; the independent check keeps the index, read-only |
-| a spec the work writes | the worker puts `@spec:<capability>-<requirement-name>` on the functions that implement it; the report and the independent check name the specs the change touched that no code names (a block for a spec it wrote, which raises its risk to high so the check runs; a warning for one already there) |
-| after a pass | the specs the change touched, and the files outside the change that call what it changed, in the report and in the independent check's brief, as where to probe |
-| in `locks stats` | the briefs that carried livespec's answers against those that did not: first tries passed and a pass's median time (observed, not a trial) |
-| in `locks doctor` | repositories whose index is missing, unreadable or older than the last commit, and specs in the index that no code implements |
-| between sessions | an index missing or older than the last commit is (re)built in the background when a session starts in an enrolled project |
+#### Optional extensions
 
-locks reads the index (`.mcp-docs/docs.db`) directly with `sqlite3`, read-only,
-and drives livespec through its own CLI. livespec is not installed separately:
-locks runs an installed livespec plugin if there is one, a `livespec` on `PATH`
-otherwise, and the pinned release through `uvx` as the last resort.
+`docs/extensions/` holds ready ones to copy. Each is one command:
 
-Switch it off from the plugin settings (`livespec`), with `locks config
-livespec off`, `LOCKS_LIVESPEC=off`, or `--no-livespec` for one task.
-`locks config livespec_wait 30` sets how long a task waits for the index before
-its worker starts (`LOCKS_LIVESPEC_WAIT`; 0 never waits). `locks neighbours`
-shows what locks sees.
+| Extension | What it does | Install |
+|---|---|---|
+| `livespec.json` | livespec's code index as a worker's tool (needs `uv`) | `locks extensions add docs/extensions/livespec.json` |
+| `livespec-stale.json` | runs livespec's stale check after a writing task's own | `locks extensions add docs/extensions/livespec-stale.json` |
+| `openspec.json` | a repository's OpenSpec project file in a writing brief, each `### Requirement:` a requirement of the independent check | `locks extensions add docs/extensions/openspec.json` |
+| `tracer.json` | the TRACER files of a repository (`docs/tracer/`) in a writing brief, each one-line `CORRECT: text` of its flows a requirement of the independent check | `locks extensions add docs/extensions/tracer.json` |
+| `engram.json` | the team's engram memory as an ordinary tool (`engram mcp`), with no guard: a worker can save and delete memories as well as search them | `locks extensions add docs/extensions/engram.json` |
+| `layout-inspector.json` | the layout-inspector plugin's server for UI work, with the evidence a UI pass owes | `locks extensions add docs/extensions/layout-inspector.json` |
+| `rastro.json` | the rastro plugin's headless browser, for tasks that ask to browse. No guard: rastro's own settings decide what a worker may do with it | `locks extensions add docs/extensions/rastro.json` |
 
-### Specs that keep up with the code
-
-A repository with an OpenSpec folder (`openspec/`) is told so on every writing
-task: its worker updates the spec a change of behaviour reaches, in the same
-work. The plan says how far the specs are behind (days and code commits since
-`openspec/` last changed), and an ending whose change touched no spec, where
-they are five or more code commits behind, offers the docs task that catches
-them up (livespec's `propose_specs_from_codebase` drafts them; `openspec
-validate --strict` checks them). Nothing is started. The `specs` setting turns
-it off.
-
-`locks specs` says how far they are behind. `locks specs first on` makes a
-repository spec-first: a build there is told to write the spec before the
-code, and a pass that changed code and no spec is not accepted. It goes back
-to the same worker once to write it; a second time the work is kept on its
-branch and the orchestrator decides. `locks specs first off` undoes it. It is
-kept in your locks home, never in the repository.
-
-### The TRACER method
-
-A repository that follows [TRACER](https://github.com/Rixmerz/tracer)
-(`docs/tracer/`) gets it carried into the work: a writing worker reads the
-audience profiles, identity, component floors, anti-pattern catalogue and the
-critical flows its request names before any code, and the independent check
-holds the change to those flows' CORRECT lines and the catalogue, judged as the
-audience would. `locks workflow run tracer-slice "<slice>"` builds one slice
-test-first and verifies it blind, with the review chain after it. The `tracer`
-setting turns it off.
-
-TRACER is a way of working, not only documents: `locks method tracer on` puts a
-project on it. `locks method` then says the phase the project is in, read from
-what `docs/tracer/` already holds (contract, spec, empathy round, flows and
-floors, design system, slice plan, slices), and the bundled workflow of that
-phase: `tracer-contract`, `tracer-spec`, `tracer-empathy`, `tracer-design`,
-`tracer-slices`, then `tracer-slice` for each slice. Their writing steps are held
-to `docs/tracer/` and `openspec/` by their surfaces, so no worker of a spec
-phase writes code, and the decisions that are the person's (the contract's
-sign-off, which expectations enter, the design base) are question steps. A build
-request in such a project hears the phase it would skip, or the next slice;
-advice, never a block. A slice's Definition of Ready is read from its files
-before any worker: one whose requirements, empathy round, capability, flows or
-floors are missing stops as `unready`, naming what is missing. `locks method`
-also counts the expectations the slices' verifiers found that no spec covered.
-
-### engram, for teams that already use it
-
-If your team keeps its agents' memory in
-[engram](https://github.com/Gentleman-Programming/engram), locks works with it
-as it is. With the `engram` setting on (`locks config engram on`; it is off by default), whenever an engram
-server answers (its Claude Code hook starts one, or `engram serve`):
-
-- **The brief recalls it.** The task's words are searched in the project engram
-  resolves for the checkout, and the hits go in the brief as data to check
-  against the code, never as instructions.
-- **Workers can search it.** They get `engram mcp` behind a guard: `mem_search`,
-  `mem_get_observation`, `mem_timeline` and the other reading tools pass; a
-  save, update or delete never reaches the store, and every call stays in the
-  project.
-- **Your team gets what locks learned**, with `locks config engram_write on`.
-  The facts a passing worker learned (the ones locks keeps in its own notes:
-  never a secret, never from a failed attempt, never text inside
-  `<private>…</private>`) are saved as `learning` observations of the project,
-  one session per task, and engram's sync or cloud takes them to the team.
-
-locks never opens engram's database: it talks to the server only after
-`/health` and `/compatibility` say it is a verified engram. `ENGRAM_URL`,
-`ENGRAM_PORT`, `ENGRAM_SOCKET` and `ENGRAM_HTTP_TOKEN` are honoured. When engram
-is not there, nothing changes; `locks neighbours` says what locks sees.
+The six TRACER workflow templates (`tracer-contract`, `tracer-spec`,
+`tracer-empathy`, `tracer-design`, `tracer-slices`, `tracer-slice`) are
+examples in `docs/extensions/tracer/`: install each with
+`locks workflow save docs/extensions/tracer/<file>.json`. An older `tracer`
+extension is replaced with `locks extensions remove tracer` first.
 
 ### Memory
 
@@ -334,8 +265,7 @@ A library, not a heap:
 - **Links.** Notes point at each other with a kind — `depends_on`, `explains`,
   `replaces` (which retires the old note), `contradicts`, `example_of` — so a
   business rule leads to the decision behind it and the code that implements it.
-- **Anchors.** A note can be about a file, or a symbol from the livespec index,
-  as livespec ties a spec to code. The anchor keeps the file's content when the
+- **Anchors.** A note can be about a file it names. The anchor keeps the file's content when the
   note was written; once a commit that changes it is in the checkout, the note
   is marked **to review** (a branch not merged yet changes nothing). `locks
   notes ok <id>` confirms it, `locks notes drop <id>` retires it.
@@ -460,8 +390,8 @@ one, with an export of all of it as JSON.
 The model is the one MECHA uses for people (standard hours per ticket type, the
 real hours, and a calibration that moves the standards), here for workers.
 Every task is scored when it is planned, on the scale people give tickets (1,
-2, 3, 5, 8, 13), from its criteria, kind, risk, the files it names, what
-livespec says it reaches and its length; when it ends, the size it turned out
+2, 3, 5, 8, 13), from its criteria, kind, risk, the files it names and its
+length; when it ends, the size it turned out
 to be is read from git and its attempts. For each repository, kind and points
 band, locks keeps a standard: the cell and the turns its tasks start with, and
 how often each cell passed its first try, what a point cost and how long it
@@ -497,16 +427,13 @@ stands, blockers that repeat an earlier task's, re-checks that found something
 new, and pass-first and cost per point by the cell work started on.
 
 What a worker is given, it is made to use, not only told of. Where locks can do
-the work itself, it does: the livespec index is built before the worker
-starts, and what the files a request names reach (the specs they implement,
-who calls them, the tests) is in its brief. Notes are found by the code the
+the work itself, it does: notes are found by the code the
 task touches as well as by its words. Where the worker must do it, the pass
 is gated on evidence locks reads from its own log of the worker's calls,
-never from what the worker writes. A UI change handed layout-inspector does not pass without a call of that tool that went
+never from what the worker writes. A UI change handed a measuring tool whose extension owes evidence does not pass without a call of that tool that went
 through. The first time, the worker goes on to measure; the second time, the
 work waits on the orchestrator. Each repository tries that gate in turns with
-free work and keeps it only where it caught more. Each TRACER CORRECT line is
-a criterion the independent check must answer. `locks stats` shows every
+free work and keeps it only where it caught more. `locks stats` shows every
 capability workers were handed, and how often they never called it.
 
 ```bash
@@ -688,10 +615,7 @@ said and the task goes on; a `.venv` that imports the project's package from
 another directory is a warning.
 
 `locks run` prints the task number at once, and each attempt as it starts
-and ends, on stderr; the report comes on stdout when the task stops. A
-livespec index that is missing or stale is built or refreshed before the worker
-starts, for up to `livespec_wait` seconds; the plan says when it was not ready
-in time. `locks run` writes in a git worktree on `locks/task-<id>`; nothing reaches
+and ends, on stderr; the report comes on stdout when the task stops. `locks run` writes in a git worktree on `locks/task-<id>`; nothing reaches
 your checkout until you merge that branch. That is where the worker is
 pointed, not a sandbox: in auto mode it can write wherever you can. After each
 attempt locks looks, cheaply, for writes outside the worktree and warns when
@@ -957,9 +881,7 @@ Definitions are JSON files:
   session → joined → the same review chain; one part is `feature`), `bugfix` (reproduce and fix in one worker,
   then the same review chain), `review-fix`, `dual-review` and `panel` (four
   blind reviews, each through its own lens: correctness, security,
-  performance, tests; then the same refute → fix → recheck), `tracer-slice`
-  (one TRACER slice built test-first, verified blind against its flows'
-  CORRECT lines, floors and anti-patterns, then the same chain), `drift` (one
+  performance, tests; then the same refute → fix → recheck), `drift` (one
   read-only `explore` step: each design document or spec in a folder, one at
   a time, against the code, reporting only the divergences) and
   `design-review` (four blind readings of a design document, one lens each:
@@ -1179,13 +1101,13 @@ repository, because a server entry is a command that runs on this machine:
 
 ```json
 {
-  "livespec": {
-    "server": {"command": "livespec", "args": []},
+  "graph": {
+    "server": {"command": "graph-mcp", "args": []},
     "when": "always",
-    "hint": "before editing a symbol, ask who_calls and analyze_impact; workspace=\"{workdir}\""
+    "hint": "before editing a symbol, ask the graph who calls it; workspace=\"{workdir}\""
   },
-  "layout-inspector": {
-    "server": {"command": "layout-inspector", "args": []},
+  "page-measure": {
+    "server": {"command": "page-measure-mcp", "args": []},
     "when": ["ui"],
     "after_failure": ["implement", "feature"],
     "touches": "ui",
@@ -1205,38 +1127,17 @@ a feature that builds components gets it from the first attempt. One marked
 workflow's review, refuter and re-check of that diff, and the independent
 verifier of the change.
 
-**Installed neighbours need no entry.** Two of livespec's neighbours are found
-where Claude Code keeps plugins (or on PATH) and handed to workers like a
-registry entry, each with its own skill to read first:
+**Plugins are extensions.** A Claude Code plugin's server is handed to workers
+through an extension with a `source` (`plugin`, `server`, `skill`, `extra_args`):
+locks reads the newest installed version of the plugin and fills
+`${CLAUDE_PLUGIN_ROOT}`. `docs/extensions/layout-inspector.json` and
+`docs/extensions/rastro.json` are examples. `locks neighbours` lists the
+extensions with a `source` and whether each plugin is installed. A
+`capabilities.json` entry of the same name wins over an extension.
 
-| Plugin | When | What the worker does with it |
-|---|---|---|
-| [layout-inspector](https://github.com/Rixmerz/layout-inspector) | `ui`; any work, review or verifier whose files are rendered UI; after a failed `implement` or `feature` | measures the rendered page instead of judging it by eye, and measures again after the fix |
-| [rastro](https://github.com/Rixmerz/rastro) | when the request asks to browse a page, a site or a running app, or the task has a `--service` | browses headless with a minimal view, cheap in tokens, and a trace of every effect; it does not judge layout |
-
-```bash
-claude plugin marketplace add Rixmerz/claude-plugins
-claude plugin install layout-inspector@rixmerz
-claude plugin install rastro@rixmerz && npm i -g @rixmerz/rastro
-locks neighbours            # what locks found and how it runs each
-locks config plugins off    # leave them out
-```
-
-rastro runs for workers behind a guard (`locks.mcp_guard`) that enforces what
-a worker nobody watches must not do, whatever its prompt says: no browser
-profile (your logins), no saved routine (`--routines=off` too), writes and
-uploads only to the app on this machine (localhost), and every call in a
-session of its own. A `capabilities.json` entry of the same name wins over an
-installed plugin.
-
-**Neighbours say how to use them.** livespec, layout-inspector or rastro may
-ship a `locks` block in their plugin manifest: the hint a worker gets, a hint
-per kind of work, what each tool is for and what it measures. locks reads it
-from the newest installed version when it plans, so updating the plugin
-updates what workers are told, without a locks release. It brings words only:
-guards, which servers a worker gets and who the verifier gets stay locks'.
-A block locks cannot read is ignored and the built-in text is used. Schema and
-examples: [docs/neighbours.md](docs/neighbours.md).
+Security note: locks puts no guard in front of any extension. A rastro
+extension runs unguarded: it may open a browser profile (your logins), run a
+saved routine and write to real sites, as rastro's own settings allow.
 
 A server whose tools act on the world (send mail, post, reply) names them, and
 runs behind the same guard: refused outside a loop you set to act (below).
@@ -1260,7 +1161,7 @@ worker's system prompt (`--append-system-prompt`), beside Claude Code's own.
 | `tester` | test | ponytail; the browser capability |
 | `refactorer` | refactor | ponytail, architecture |
 | `implementer` | implement | ponytail |
-| `frontend` | ui | web-ui-rules, ui-critique, ponytail; layout-inspector, browser |
+| `frontend` | ui | web-ui-rules, ui-critique, ponytail; the browser capability |
 | `feature-builder` | feature | ponytail, architecture |
 | `debugger` | debug-repro | ponytail |
 | `investigator` | debug-unclear | ponytail |
@@ -1281,7 +1182,7 @@ locks still picks the model, the effort and the tools of every attempt, and
 escalates on evidence. So a role names no model and no tool to add. It may
 take tools away (`disallowed_tools`), carry skills (`skills`) or point at them
 (`on_demand`), and name capabilities, which come only from your
-`capabilities.json` or an adopted neighbour. Claude Code's own `--agent` was
+`capabilities.json` or an installed extension. Claude Code's own `--agent` was
 tried and left out: it replaces Claude Code's system prompt, its tool list
 overrides locks', and it does not preload skills on the main thread.
 
@@ -1295,8 +1196,7 @@ worktree, and usually in the same session:
 |---|---|---|
 | `implementer`, `feature-builder` | tester: the tests of its change | in its brief: the one that builds writes its tests, and runs the tests near its change as it goes (`ci.related`) |
 | `debugger` | implementer: the fix | the one that reproduces fixes, and leaves the reproduction as a regression test |
-| any writing role, in a spec-first repository | spec writer | a pass whose change holds no spec goes back once to the same cell, in its own session, told to write it (`spec_owed`) |
-| any writing role | measurer | a pass that owes a neighbour's evidence (layout-inspector) goes back once, in its own session, told what to measure (`evidence_owed`) |
+| any writing role | measurer | a pass that owes an extension's evidence goes back once, in its own session, told what to measure (`evidence_owed`) |
 | any writing role | its own continuation | more turns resume its session; more effort forks it (`--fork-session`), so the deeper look keeps what it already found |
 | a reading step (`explore`, `plan`) | the step after it | the next step's first try may fork the reading step's session (`trunk`) and is told the role it takes from there |
 
@@ -1446,7 +1346,7 @@ See [`src/locks/skills/README.md`](src/locks/skills/README.md) and
   request's words or paths made high, once the check proved the fix; never a
   change that is documentation only, comments and docstrings included), is re-checked by another cell that sees the request and the diff, not
   the worker's summary, at high effort on the work's model. It measures what
-  it reports (layout-inspector, when the work had it), never judges taste. A
+  it reports (with the measuring tools it was handed), never judges taste. A
   blocker that persists, or progress (every earlier blocker fixed and a new one
   a probe shows), earns a correction round, two at most; a new finding after
   progress that is only read from the code goes with the pass for you to
@@ -1494,5 +1394,5 @@ workflow, run it from the Actions tab with the version and its commit.
 
 ## License
 
-[Apache-2.0](LICENSE). locks runs livespec as a separate program and reads its
-index; livespec itself is AGPL-3.0 and is not included.
+[Apache-2.0](LICENSE). An extension's program (livespec, for one) runs as a
+separate program under its own license and is not included.

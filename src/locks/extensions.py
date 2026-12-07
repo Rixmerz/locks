@@ -50,14 +50,14 @@ CRITERIA_SHOWN = 30
 FILES_READ = 50
 _NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 _KEYS = frozenset({"format", "name", "description", "when", "tools", "brief", "criteria", "check", "ending",
-                   "source", "evidence", "method"})
-#: Neighbours locks reads through code of its own (`locks.adapters`, `locks.specs`), the contract's second
-#: tier: what they do (an index read, a server's health, a spec gate) takes more than words and files.
-ADAPTERS = ("livespec", "engram", "openspec")
+                   "source", "evidence"})
+#: Keys an older locks read in an extension and this one does not: a file that still holds one loads, and
+#: the key is ignored (`method`, a method's file layout, left with the code that read it).
+_RETIRED_KEYS = frozenset({"method"})
+#: What `source` takes: the installed plugin, its server, the skill that teaches its tools and arguments added.
+_SOURCE_KEYS = frozenset({"plugin", "server", "skill", "extra_args"})
 #: Parts of locks a person may turn off whole, each by its setting: the web board (`board`).
 OPTIONAL = ("board",)
-#: The extensions locks ships: the neighbours it hands from the person's installed plugins (`locks.plugins`).
-BUNDLED = Path(__file__).resolve().parent / "extensions_bundled"
 
 
 class ExtensionError(ValueError):
@@ -81,19 +81,13 @@ class Extension:
     check: str = ""
     offer: str = ""
     #: Tools that come from an installed Claude Code plugin rather than a server written here: its name,
-    #: its server's, its skill, the program to run when only that is on PATH, the arguments locks adds,
-    #: the tools its hint names, whether it drives a browser, and the `locks.mcp_guard` policy it runs
-    #: behind (a policy only narrows, and is locks' code).
+    #: its server's, its skill and the arguments added (`locks.plugins.find`).
     source: Mapping[str, Any] | None = None
     on_request: bool = False
     after_failure: tuple[str, ...] = ()
     #: What a passing writing attempt owes of its tools (`locks.evidence`): its words, and whether only a UI
     #: change owes it.
     evidence: Mapping[str, Any] | None = None
-    #: How a method's files are laid out in a repository (TRACER's, `locks.tracer`): its folder, the files a
-    #: worker reads first with their titles, its flows' folder, its capability map, its slices and the word
-    #: that opens a criterion. An updated method says its own layout here; locks reads it as it is.
-    method: Mapping[str, Any] | None = None
     path: str = field(default="", compare=False)
 
     def applies(self, kind: str, paths: Sequence[str], repo_dir: Path | None) -> bool:
@@ -141,7 +135,7 @@ def parse(raw: Any, path: str = "") -> Extension:
         raise ExtensionError("an extension is a JSON object")
     if raw.get("format") != FORMAT:
         raise ExtensionError(f"`format` must be {FORMAT}")
-    if unknown := sorted(set(raw) - _KEYS):
+    if unknown := sorted(set(raw) - _KEYS - _RETIRED_KEYS):
         raise ExtensionError(f"unknown keys: {', '.join(unknown)}")
     name = raw.get("name")
     if not isinstance(name, str) or not _NAME.match(name):
@@ -155,23 +149,17 @@ def parse(raw: Any, path: str = "") -> Extension:
         raise ExtensionError("`ending.offer` is the line a passing task's ending says")
     source = _section(raw, "source") or None
     if source is not None:
-        from locks import mcp_guard
-
         if not isinstance(source.get("plugin"), str) or not isinstance(source.get("server"), str):
             raise ExtensionError("`source` names the installed `plugin` and its `server`")
-        if source.get("guard") and source["guard"] not in mcp_guard.POLICIES:
-            raise ExtensionError(f"`source.guard` is one of {', '.join(sorted(mcp_guard.POLICIES))}")
-    laid = _section(raw, "method") or None
-    if laid is not None:
-        for key in ("folder", "flows", "capabilities", "slices", "criterion"):
-            if not isinstance(laid.get(key), str) or not laid[key].strip():
-                raise ExtensionError(f"`method.{key}` is a name")
-        _safe(laid["folder"], "`method.folder`")
-        files = laid.get("files")
-        if not isinstance(files, list) or not all(isinstance(f, list) and len(f) == 2 and all(
-                isinstance(x, str) for x in f) for f in files):
-            raise ExtensionError("`method.files` is a list of [file, title] pairs")
-    owed = _section(raw, "evidence") or None
+        if unknown := sorted(set(source) - _SOURCE_KEYS):
+            raise ExtensionError(f"unknown keys in `source`: {', '.join(unknown)} (it takes "
+                                 f"{', '.join(sorted(_SOURCE_KEYS))})")
+        if not isinstance(source.get("skill", ""), str):
+            raise ExtensionError("`source.skill` is the name of the plugin's skill")
+        if not isinstance(source.get("extra_args", []), list):
+            raise ExtensionError("`source.extra_args` is a list of strings")
+        _strings(source.get("extra_args"), "`source.extra_args`")
+    owed =_section(raw, "evidence") or None
     if owed is not None and not (isinstance(owed.get("what"), str) and owed["what"].strip()):
         raise ExtensionError("`evidence.what` says what a passing attempt must show")
 
@@ -207,7 +195,7 @@ def parse(raw: Any, path: str = "") -> Extension:
         criteria_pattern=pattern, check=command.strip(), offer=offer.strip(), source=source,
         on_request=bool(tools.get("on_request", False)),
         after_failure=_strings(tools.get("after_failure"), "`tools.after_failure`"), evidence=owed,
-        method=laid, path=path)
+        path=path)
 
 
 def load(home: Path) -> tuple[list[Extension], list[str]]:
@@ -228,37 +216,30 @@ def load(home: Path) -> tuple[list[Extension], list[str]]:
     return found, refused
 
 
-def method(name: str, home: Path | None = None) -> Mapping[str, Any] | None:
-    """A method's layout (`method`): the person's extension of that name over the one locks ships."""
-    if home is not None:
-        mine = next((e for e in load(home)[0] if e.name == name and e.method), None)
-        if mine is not None:
-            return mine.method
-    return next((e.method for e in bundled() if e.name == name and e.method), None)
-
-
-def bundled() -> list[Extension]:
-    """The extensions locks ships, each checked as any; one that fails is locks' bug and raises."""
-    return [parse(json.loads(p.read_text(encoding="utf-8")), str(p)) for p in sorted(BUNDLED.glob("*.json"))]
-
-
-def capabilities(found: Sequence[Extension]) -> dict[str, Any]:
+def capabilities(found: Sequence[Extension], env: Mapping[str, str] | None = None) -> dict[str, Any]:
     """The tools of the extensions as capabilities, by the extension's name: by kind and touch as
-    `when` says, measuring ones to the independent check too."""
+    `when` says, measuring ones to the independent check too. One that names an installed plugin's
+    server (`source`) is left out while that plugin is not installed."""
     from locks import plugins
     from locks.capabilities import Capability
 
     out: dict[str, Any] = {}
     for ext in found:
-        server = ext.server
+        server, hint, read_dir = ext.server, ext.hint, ""
         if ext.source is not None:
-            # From a Claude Code plugin the person installed: its own server entry, run as locks runs a neighbour.
-            got = plugins.find(plugins._neighbour(ext), os.environ)
+            # From a Claude Code plugin the person installed: its newest version's own server entry.
+            got = plugins.find(plugins._neighbour(ext), os.environ if env is None else env)
             server = got.server if got is not None else None
+            if got is not None and got.skill_dir is not None:
+                read_dir = str(got.skill_dir)
+                hint = (f"{hint}. " if hint else "") + f"Before the first call, read {got.skill_dir / 'SKILL.md'}"
         if server is None:
             continue
-        out[ext.name] = Capability(name=ext.name, server=server, when=ext.kinds or "always",
-                                   hint=ext.hint, touches=ext.touches, measures=ext.measures,
+        # One handed on request (`on_request`) or after a failure, and named for no kind, is not "always".
+        when = ext.kinds or ("always" if not (ext.on_request or ext.after_failure) else ())
+        out[ext.name] = Capability(name=ext.name, server=server, when=when, after_failure=ext.after_failure,
+                                   hint=hint, read_dir=read_dir, touches=ext.touches, measures=ext.measures,
+                                   on_request=ext.on_request,
                                    declared=frozenset({"server", "when", "hint", "touches", "measures"}))
     return out
 

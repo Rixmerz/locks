@@ -72,13 +72,12 @@ def test_an_extension_applies_only_where_each_condition_holds(tmp_path: Path):
 def test_its_tools_are_capabilities_a_registry_entry_of_the_same_name_overrides():
     _install(GRAPH)
     _install({"format": 1, "name": "words", "brief": {"files": ["a.md"]}})
-    every = caps.load_all(home() / "capabilities.json", {"LOCKS_PLUGINS": "off"})
+    every = caps.load_all(home() / "capabilities.json")
     graph = every["graph"]
     assert graph.measures and graph.when == ("implement",) and graph.hint == "ask the graph"
     assert "words" not in every  # it brings no server
     (home() / "capabilities.json").write_text(json.dumps({"graph": {"server": {"command": "mine"}}}))
-    assert caps.load_all(home() / "capabilities.json", {"LOCKS_PLUGINS": "off"})["graph"].server == {
-        "command": "mine"}
+    assert caps.load_all(home() / "capabilities.json")["graph"].server == {"command": "mine"}
 
 
 def test_its_brief_and_criteria_come_from_the_repository_bounded_and_as_data(tmp_path: Path):
@@ -274,22 +273,10 @@ def test_a_plugin_is_inspected_from_its_files_and_never_run(tmp_path: Path, caps
     assert cli.main(["extensions", "inspect", "nothing"]) == 2
 
 
-def test_locks_ships_its_neighbours_as_extensions_and_reads_them_as_before():
-    from locks import evidence, plugins
-
-    shipped = {e.name: e for e in extensions.bundled()}
-    assert set(shipped) == {"layout-inspector", "rastro", "tracer"}
-    assert [n.server for n in plugins.KNOWN] == ["layout-inspector", "rastro"]
-    layout = next(n for n in plugins.KNOWN if n.server == "layout-inspector")
-    assert layout.measures and layout.browser and layout.touches == caps.UI_FILES and "detect_issues" in layout.tools
-    rastro = next(n for n in plugins.KNOWN if n.server == "rastro")
-    assert rastro.guard == "rastro" and rastro.extra_args == ("--routines=off",) and rastro.on_request
-    assert [r.capability for r in evidence.REQUIRED] == ["layout-inspector"] and evidence.REQUIRED[0].ui_only
-
-
 @pytest.mark.parametrize(("change", "why"), [
     ({"source": {"plugin": "x"}}, "names the installed"),
-    ({"source": {"plugin": "x", "server": "y", "guard": "anything"}}, "source.guard"),
+    ({"source": {"plugin": "x", "server": "y", "guard": "anything"}}, "unknown keys in `source`: guard"),
+    ({"source": {"plugin": "x", "server": "y", "extra_args": "--quiet"}}, "`source.extra_args`"),
     ({"evidence": {"what": " "}}, "evidence.what"),
     ({"tools": {"server": {"command": "z"}}, "source": {"plugin": "x", "server": "y"}}, "give one"),
 ])
@@ -307,78 +294,50 @@ def test_the_person_s_extension_may_take_its_server_from_an_installed_plugin_and
         "graph": {"command": "${CLAUDE_PLUGIN_ROOT}/bin/graph"}}}))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
     _install({"format": 1, "name": "graph", "tools": {"measures": True},
-              "source": {"plugin": "graph", "server": "graph", "guard": "livespec"},
+              "source": {"plugin": "graph", "server": "graph", "extra_args": ["--quiet"]},
               "evidence": {"what": "a call of the graph before the change"}})
     _install({"format": 1, "name": "absent", "source": {"plugin": "nowhere", "server": "none"}})
-    every = caps.load_all(home() / "capabilities.json", {"LOCKS_PLUGINS": "off"})
+    every = caps.load_all(home() / "capabilities.json")
     assert "absent" not in every
-    assert every["graph"].server["args"][:3] == ["-m", "locks.mcp_guard", "livespec"]
-    owed = evidence.handed(["graph", "layout-inspector"])
-    assert {r.capability for r in owed} == {"graph", "layout-inspector"}
+    assert every["graph"].server == {"command": f"{root}/bin/graph", "args": ["--quiet"]}
+    owed = evidence.handed(["graph", "acme-measure"])
+    assert {r.capability for r in owed} == {"graph"}, "locks owes no tool of its own"
     assert next(r for r in owed if r.capability == "graph").what == "a call of the graph before the change"
 
 
-def test_an_updated_tracer_is_read_by_the_layout_its_extension_names(tmp_path: Path):
-    from locks import tracer
-
-    assert tracer.layout()["criterion"] == "CORRECT" and tracer.folder() == Path("docs/tracer")
-    flows = tmp_path / "method" / "journeys"
-    flows.mkdir(parents=True)
-    (flows / "checkout.md").write_text("Flow: pay for the order\n- EXPECTED: the receipt shows the total\n")
-    assert tracer.flows_for(tmp_path, "pay for the order faster") == []  # where TRACER used to keep them
-    _install({"format": 1, "name": "tracer", "method": {
-        "folder": "method", "files": [["people.md", "Audience"]], "flows": "journeys",
-        "capabilities": "map.md", "slices": "plan.md", "criterion": "EXPECTED"}})
-    assert [p.stem for p in tracer.flows_for(tmp_path, "pay for the order faster")] == ["checkout"]
-    assert tracer.present(tmp_path) and tracer.files() == (("people.md", "Audience"),)
-    assert [line for _, line in tracer.criteria(tmp_path, "pay for the order faster")[0]] == [
-        "checkout: the receipt shows the total"]
-    with pytest.raises(extensions.ExtensionError, match=r"method\.flows"):
-        extensions.parse({"format": 1, "name": "t", "method": {"folder": "m"}})
-    with pytest.raises(extensions.ExtensionError, match=r"method\.files"):
-        extensions.parse({"format": 1, "name": "t", "method": {
-            "folder": "m", "flows": "f", "capabilities": "c", "slices": "s", "criterion": "X", "files": ["a"]}})
+def test_an_installed_extension_that_still_holds_a_retired_method_layout_loads_and_ignores_it():
+    _install({"format": 1, "name": "acme-tool", "brief": {"files": ["docs/acme/*.md"]},
+              "method": {"folder": "docs/acme", "files": [["people.md", "Audience"]]}})
+    found, refused = extensions.load(home())
+    assert refused == [] and [e.name for e in found] == ["acme-tool"]
+    assert found[0].brief_files == ("docs/acme/*.md",)
+    with pytest.raises(extensions.ExtensionError, match="unknown keys: layout"):
+        extensions.parse({"format": 1, "name": "acme-tool", "layout": {}})
 
 
-def test_the_spec_requirements_a_change_reaches_are_criteria_of_the_check(tmp_path: Path):
-    from locks.adapters.livespec import REQUIREMENT_PREFIX
-
-    brief = verifier_brief("Fix totals", "implement", tmp_path, "abc", ["src/a.py"],
-                           impact=[f"{REQUIREMENT_PREFIX}SPEC-7 Totals round half up [high]",
-                                   "livespec: 1 file(s) outside the change call what it changed: src/b.py"])
-    assert "- L1 SPEC-7 Totals round half up [high]" in brief and "still holds" in brief
-    assert REQUIREMENT_PREFIX not in brief and "src/b.py" in brief
-    many = verifier_brief("x", "implement", tmp_path, "abc", ["a"],
-                          impact=[f"{REQUIREMENT_PREFIX}S-{n} r" for n in range(35)])
-    assert "5 more not shown" in many
+#: The tools that left the core: no file of the package may name them, with no allow-list. A tool
+#: reaches locks only as an extension the person installs (`docs/extensions/`), never as code of locks.
+MOVED_OUT = ("livespec", "openspec", "delta-cube", "deltacodecube", "flowtrace", "tracer", "engram",
+             "layout-inspector", "layout_inspector", "rastro")
 
 
-#: The core files that may still name a neighbour locks ships, and why. A new file that names one is
-#: a tool coded into the core: put it in an extension instead (`docs/extensions.md`).
-NAMING_ALLOWED = {
-    "plugins.py": "reads the shipped extensions into neighbours",
-    "evidence.py": "the UI check names the layout tools it measures with",
-    "capabilities.py": "the registry's documented example",
-    "config.py": "settings' descriptions",
-    "manifests.py": "a neighbour's own manifest, by its plugin name",
-    "mcp_guard.py": "the guard's policy for rastro, locks' code by rule",
-    "orchestrate.py": "the notes a run says once, by the neighbour that wrote them",
-    "needs.py": "the plan's install line when nothing measures a UI change, and the browser-handed servers",
-    "tracer.py": "which TRACER floor a measuring tool checks",
-}
-
-
-def test_the_core_names_no_shipped_neighbour_outside_its_allow_list():
+def test_the_core_names_no_moved_tool_anywhere():
+    """No module, prompt, template, guide or static file of the package names a tool that left the core."""
     src = Path(__file__).resolve().parents[1] / "src" / "locks"
-    naming = sorted(p.name for p in src.glob("*.py")
-                    if any(n in p.read_text(encoding="utf-8") for n in ("layout-inspector", "rastro")))
-    assert set(naming) <= set(NAMING_ALLOWED), set(naming) - set(NAMING_ALLOWED)
+    named = {}
+    for path in src.rglob("*"):
+        if not path.is_file() or path.suffix == ".pyc":
+            continue
+        body = path.read_text(encoding="utf-8", errors="replace").lower()
+        if found := [n for n in MOVED_OUT if n in body]:
+            named[str(path.relative_to(src))] = found
+    assert named == {}, named
 
 
 def test_the_list_says_what_locks_ships(capsys):
     assert cli.main(["extensions"]) == 0
     out = capsys.readouterr().out
-    assert "shipped with locks: layout-inspector, rastro, tracer" in out and "livespec, engram, openspec" in out
+    assert "locks ships no extension" in out
 
 
 def test_the_extensions_to_copy_are_of_the_contract():

@@ -557,14 +557,6 @@ def test_a_dispatcher_at_its_limit_that_hands_nothing_on_says_only_why_it_stoppe
     assert capsys.readouterr().out.strip() == "started 10 tasks"
 
 
-def test_the_background_index_refresh_says_what_it_did(tmp_path, monkeypatch, capsys):
-    from locks.adapters.livespec import Livespec
-
-    monkeypatch.setattr(Livespec, "refresh", lambda self, where: f"indexed {where.name}")
-    assert cli.main(["index-livespec", str(tmp_path)]) == 0
-    assert capsys.readouterr().out.strip() == f"indexed {tmp_path.name}"
-
-
 def test_naming_a_session_runs_once_at_a_time(monkeypatch, capsys):
     from locks import dispatch, naming
 
@@ -916,8 +908,7 @@ def test_the_orchestrator_adopts_quiet_sessions_work_and_hears_it_at_its_start(s
     assert store.get_task(left["id"])["session_id"] == "me"
     other = store.create_task("y", status="blocked", source="locks", repo=key, session_id="old")
     assert hooks._adopt(store, "me", str(git_repo)) == 1 and store.get_task(other["id"])["session_id"] == "me"
-    context = _context_of(hooks.session_start({"session_id": "me", "cwd": str(git_repo)}, store, home(), {},
-                                              adapters=[]))
+    context = _context_of(hooks.session_start({"session_id": "me", "cwd": str(git_repo)}, store, home(), {}))
     assert "this session orchestrates this project" in context
 
     def unreadable(*a, **kw):
@@ -959,7 +950,7 @@ def test_a_relay_with_no_transcript_and_no_work_takes_the_role_with_the_thread(s
     scribe.save(home(), state)
     scribe.mark_relay(home(), "old", git_repo)
     event = {"session_id": "new", "cwd": str(git_repo), "source": "clear"}
-    context = _context_of(hooks.session_start(event, store, home(), {}, adapters=[]))
+    context = _context_of(hooks.session_start(event, store, home(), {}))
     assert "locks relay: this session continues old" in context and "Plan the cart migration to cents" in context
     assert "locks task(s) that session sent" not in context
     assert orchestrator.is_it(folder, "new") and scribe.load(home(), "new") is None
@@ -987,7 +978,7 @@ def test_a_session_start_names_older_installs_left_in_the_cache(store):
     config = Path(os.environ["CLAUDE_CONFIG_DIR"])
     _plugin(config, __version__)
     _plugin(config, "0.1.0")
-    context = _context_of(hooks.session_start({"session_id": "s"}, store, home(), {}, adapters=[]))
+    context = _context_of(hooks.session_start({"session_id": "s"}, store, home(), {}))
     assert "older locks installs remain in Claude Code's plugin cache (0.1.0)" in context
 
 
@@ -997,8 +988,7 @@ def test_a_session_start_names_what_the_doctor_finds_stuck(store, git_repo, monk
     found = doctor.Finding("x", doctor.BROKEN, "task #3 runs with no process", "locks cancel 3")
     suspect = doctor.Finding("y", "suspect", "a slow one", "look")
     monkeypatch.setattr(doctor, "check", lambda store, repo=None, days=1: [found, suspect])
-    context = _context_of(hooks.session_start({"session_id": "s", "cwd": str(git_repo)}, store, home(), {},
-                                              adapters=[]))
+    context = _context_of(hooks.session_start({"session_id": "s", "cwd": str(git_repo)}, store, home(), {}))
     assert "locks doctor: work in this repository is stuck" in context
     assert "- task #3 runs with no process → locks cancel 3" in context and "a slow one" not in context
 
@@ -1008,13 +998,8 @@ def test_a_session_start_with_notes_on_and_none_kept_says_no_index(store, git_re
 
     monkeypatch.setenv("LOCKS_NOTES", "on")
     project.enroll(git_repo)
-    context = _context_of(hooks.session_start({"session_id": "s", "cwd": str(git_repo)}, store, home(), {},
-                                              adapters=[]))
+    context = _context_of(hooks.session_start({"session_id": "s", "cwd": str(git_repo)}, store, home(), {}))
     assert "notes" not in context.lower()
-
-
-def test_freshen_reads_the_neighbours_from_the_settings_when_none_are_given(tmp_path):
-    assert hooks._freshen(tmp_path, tmp_path, {"LOCKS_LIVESPEC": "off", "LOCKS_ENGRAM": "off"}, None) == []
 
 
 def test_main_answers_a_session_start_on_stdout(tmp_path, git_repo):
@@ -1022,7 +1007,7 @@ def test_main_answers_a_session_start_on_stdout(tmp_path, git_repo):
     root.mkdir()
     (root / hooks.ERROR_LOG).write_text("--- a Stop\nboom\n")
     out = io.StringIO()
-    env = {"LOCKS_HOME": str(root), "LOCKS_LIVESPEC": "off", "LOCKS_ENGRAM": "off"}
+    env = {"LOCKS_HOME": str(root)}
     assert hooks.main("SessionStart", io.StringIO(json.dumps({"session_id": "s"})), out, env) == 0
     answer = json.loads(out.getvalue())
     assert answer["hookSpecificOutput"]["hookEventName"] == "SessionStart"
@@ -1043,7 +1028,7 @@ def test_registry_notices_that_cannot_be_kept_are_not_said(tmp_path):
     root = tmp_path / "h"
     root.mkdir()
     (root / "capabilities.json").write_text(json.dumps({
-        "layout-inspector": {"server": {"command": "layout-inspector"}, "when": ["implement"]}}))
+        "acme-tool": {"server": {"command": "npx", "args": ["li@latest"]}, "when": ["implement"]}}))
     (root / hooks.REGISTRY_SAID).mkdir()  # a directory where the record goes
     assert hooks._registry_notices(root) is None
 

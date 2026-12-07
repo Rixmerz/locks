@@ -1,5 +1,5 @@
-"""What follows a run's ending: filing what its worker learned in the project's notes and the team's
-engram, the fix kept with its cell, the open problems the work's text matches, the late independent
+"""What follows a run's ending: filing what its worker learned in the project's notes, the fix kept
+with its cell, the open problems the work's text matches, the late independent
 check, and the detached process that does it when the run's command is not to wait. Writes the store
 and the notes; the one model call is the notes' filing."""
 from __future__ import annotations
@@ -33,23 +33,21 @@ def _awaited(store: Store, task_id: int) -> bool:
 
 
 def _follow_ending(store: Store, *, task: dict, key: str | None, report: Report, plan: Plan, checkout: Path,
-                   commit: str | None, notes: bool, engram: bool, notes_ask: notes_mod.Ask | None,
+                   commit: str | None, notes: bool, notes_ask: notes_mod.Ask | None,
                    late_check: Mapping[str, Any] | None, text: str, base: str | None, launcher: Launcher,
                    registry: Mapping[str, caps.Capability] | None, say: Callable[[str], None]) -> None:
     """What follows a run's ending: filing what its worker learned (a model call, about 5 s at the
-    median, timed apart by a `notes_filed` event), giving it to engram, and the late independent
-    check. No session and no step waits on any of it."""
+    median, timed apart by a `notes_filed` event) and the late independent check. No session and no
+    step waits on any of it."""
     mark = time.monotonic()
     if notes and report.learned:
-        _note(store, task, key, report, plan, checkout, commit, notes_ask)
+        _note(store, task, key, report, checkout, commit, notes_ask)
     if notes and report.constraints and key:
         kept = notes_mod.file_constraints(store, key, report.constraints, author="worker",
                                           source=f"task #{task['id']}", task_id=task["id"])
         if kept:
             report.noted = [*report.noted, *kept]
             store.add_event(task["id"], "noted", notes=kept, constraints=True)
-    if engram and report.learned:
-        _to_engram(store, task, report, plan, checkout)
     if notes and report.learned:
         store.add_event(task["id"], "notes_filed", notes_s=round(time.monotonic() - mark, 2))
     if late_check is not None and report.commit:
@@ -108,50 +106,22 @@ def _detached(path: str) -> None:
             hooks.note_error(home(), "after-ending")
 
 
-def _note(store: Store, task: dict, key: str | None, report: Report, the_plan: Plan, checkout: Path,
+def _note(store: Store, task: dict, key: str | None, report: Report, checkout: Path,
           commit: str | None, ask: notes.Ask | None) -> None:
     """File what the passing worker learned in the project's notes, anchored to
     the files it changed as its branch has them. Never fails the run: the work
     passed, and a note that could not be filed is said in the report."""
     if not key:
         return
-    lookups = [(a, s) for a, s in the_plan.active if hasattr(a, "symbols_named")]
-
-    def symbols_of(fact: str) -> list[tuple[str, str]]:
-        return [x for adapter, status in lookups for x in adapter.symbols_named(fact, status)]
-
     try:
         report.noted = notes.file_facts(
             store, key, report.learned, author="worker", source=f"task #{task['id']}", task_id=task["id"],
-            repo_dir=checkout, paths=report.changed, commit=commit, symbols_of=symbols_of if lookups else None,
-            ask=ask)
+            repo_dir=checkout, paths=report.changed, commit=commit, ask=ask)
     except Exception as exc:  # a pass is not undone by its notes
         report.impact.append(f"notes: what the worker learned could not be filed ({type(exc).__name__}: {exc})")
         return
     if report.noted:
         store.add_event(task["id"], "noted", notes=report.noted)
-
-
-def _to_engram(store: Store, task: dict, report: Report, the_plan: Plan, checkout: Path) -> None:
-    """Give the team's engram what a passing worker learned, when the person turned
-    it on. The facts are the ones notes would keep: never a secret. Never fails
-    the run, and a save that failed is said in the report."""
-    found = next(((a, s) for a, s in the_plan.active if a.name == "engram"), None)
-    if found is None:
-        report.impact.append("engram: what the worker learned was not saved (no verified engram server answered)")
-        return
-    adapter, status = found
-    facts = [f for f in (notes.clean_fact(x) for x in report.learned) if f]
-    try:
-        saved = adapter.remember(facts, project=str(status.data.get("project") or ""), task_id=task["id"],
-                                 title=task["title"], directory=checkout)
-    except Exception as exc:  # a pass is not undone by a neighbour
-        report.impact.append(f"engram: what the worker learned could not be saved ({type(exc).__name__}: {exc})")
-        return
-    if saved:
-        report.impact.append(f"engram: saved {len(saved)} memories to {status.data.get('project')} "
-                             f"(#{', #'.join(map(str, saved))})")
-        store.add_event(task["id"], "engram_saved", project=status.data.get("project"), ids=saved)
 
 
 def _solve_matched(store: Store, task: Mapping[str, Any], key: str | None, cell: Cell,

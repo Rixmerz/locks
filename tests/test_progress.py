@@ -93,7 +93,7 @@ def test_a_call_is_said_in_words_from_its_signature_alone():
     assert progress.words("edit:py") == "editing a .py file"
     assert progress.words("write:noext") == "writing a file"
     assert progress.words("read:ts") == "reading a .ts file"
-    assert progress.words("mcp:livespec.who_calls") == "calling livespec.who_calls"
+    assert progress.words("mcp:graph.who_calls") == "calling graph.who_calls"
     assert progress.words("grep") == "searching the code"
     assert progress.words("") == ""
 

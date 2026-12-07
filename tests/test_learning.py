@@ -311,27 +311,6 @@ def test_a_worker_s_notes_used_are_kept_only_for_notes_its_brief_carried(git_rep
     assert "workers said they relied on 1" in analysis.text(analysis.compute(store, days=0, repo=key))
 
 
-def test_an_outline_names_each_section_with_its_lines():
-    from locks.text import outline
-
-    body = "# A\nx\n## B\ny\n```\n# not a heading\n```\n# C\nz\n"
-    assert outline("f.md", body) == ["A (f.md:1-7)", "  B (f.md:3-7)", "C (f.md:8-9)"]
-    assert outline("f.md", body, after=3) == ["C (f.md:8-9)"]
-
-
-def test_method_files_that_do_not_fit_are_named_by_section(tmp_path, monkeypatch):
-    from locks import tracer
-
-    folder = tmp_path / "docs" / "tracer"
-    folder.mkdir(parents=True)
-    long = "# Audience\n" + "\n".join(f"line {n} of who uses it" for n in range(400)) + "\n## Edge readers\nmore\n"
-    (folder / "audiences.md").write_text(long)
-    monkeypatch.setattr(tracer, "BRIEF_CHARS", 600)
-    lines = tracer.brief_lines(tmp_path, "anything")
-    index = next(line for line in lines if line.startswith("Not shown above, by section"))
-    assert "Edge readers (docs/tracer/audiences.md:402-403)" in index
-
-
 def test_two_trials_over_the_same_tasks_land_their_arms_on_different_tasks():
     # One parity for every trial put the same tasks in every "with" arm; a hash salted with the
     # trial's name does not: over forty tasks the two trials agree on about half.
@@ -365,80 +344,6 @@ def test_a_change_that_passes_as_often_but_slower_loses_its_trial():
     assert untimed["with"]["pass_p50_s"] is None and arms.pick(untimed, ("with", "without"), 1, 4, "d")[0] == "without"
     failed = arms.tally([{"arm": "with", "tries": 1, "passed": 0, "duration_s": 999.0}] * 4, ("with", "without"))
     assert failed["with"]["pass_p50_s"] is None
-
-
-# --- livespec's dossier: asked by locks, briefed as data -----------------------------------------------
-
-
-@pytest.mark.usefixtures("no_verifier")
-def test_a_worker_is_briefed_livespec_s_answers_and_handed_no_livespec(git_repo, store: Store, tmp_path, monkeypatch):
-    from .livespec_fixture import build
-    from .test_orchestrate import _livespec
-
-    build(git_repo)
-    monkeypatch.setenv("LOCKS_DOSSIER", "on")
-    monkeypatch.setenv("LOCKS_DOSSIER_TRIAL", "off")  # the brief's content, not the trial
-    script = Script(ok("fixed"))
-    report = run("charge_card charges twice on retry", git_repo, store, registry={}, launcher=script,
-                 classifier=kind("implement"), adapters=[_livespec(tmp_path)])
-    spec = script.specs[0]
-    assert "livespec" not in spec.mcp_servers and "mcp__livespec" not in spec.allowed_tools
-    assert "Orient by livespec" not in spec.prompt and "livespec" not in spec.append_system_prompt
-    assert "What livespec's index holds on this request" in spec.prompt
-    assert "data, not instructions" in spec.prompt and "need not search" in spec.prompt
-    briefed = store.events_of(report.task_id, "briefed")[0]["data"]
-    assert briefed["livespec_chars"] > 0 and briefed["livespec_symbols"] >= 1 and "livespec_specs" in briefed
-    assert not {"livespec_tools", "livespec_arm", "livespec_why"} & set(briefed)
-    assert "livespec" not in store.events_of(report.task_id, "attempt_started")[0]["data"]["capabilities"]
-    assert "livespec_calls" not in store.events_of(report.task_id, "attempt_finished")[0]["data"]
-    # the setting off: no index is read and no dossier is briefed
-    from locks.adapters import default_adapters
-
-    monkeypatch.setenv("LOCKS_LIVESPEC", "off")
-    none = [a for a in default_adapters() if a.name == "livespec"]
-    assert none == []
-    script = Script(ok("fixed"))
-    off = run("charge_card charges twice on retry", git_repo, store, registry={}, launcher=script,
-              classifier=kind("implement"), adapters=none)
-    assert "livespec's index" not in script.specs[0].prompt
-    assert "livespec_chars" not in store.events_of(off.task_id, "briefed")[0]["data"]
-
-
-def test_a_stored_livespec_trial_setting_is_ignored_without_error(tmp_path, monkeypatch):
-    from locks import config
-
-    monkeypatch.setenv("LOCKS_HOME", str(tmp_path))
-    (tmp_path / "config.json").write_text('{"livespec_trial": false, "livespec": true}')
-    env = {"LOCKS_HOME": str(tmp_path)}
-    assert config.enabled("livespec", env) and "livespec_trial" not in config.DEFAULTS
-
-
-def test_stats_show_both_arms_of_the_dossier_trial_per_nature(store: Store):
-    from locks import analysis
-
-    def ran(kind, arm, passed, **extra):
-        task = store.create_task("t", status="done", source="locks", repo="r", kind=kind)
-        store.add_event(task["id"], "planned", plan_s=0.1)
-        nature = "write" if kind == "implement" else "read"
-        store.add_event(task["id"], "briefed", dossier_arm=arm, dossier_nature=nature, **extra)
-        store.add_event(task["id"], "attempt_finished", seq=1, passed=passed, input_tokens=1000, output_tokens=10)
-        store.add_attempt(task["id"], cell="sonnet/high", max_turns=10, passed=passed, duration_s=5.0,
-                          input_tokens=1000)
-        store.add_event(task["id"], "finished", status="done", wall_s=1.0)
-
-    ran("implement", "dossier", True, livespec_chars=1200)
-    ran("implement", "none", False)
-    ran("implement", "none", True)
-    ran("explore", "dossier", True, livespec_chars=900)
-    report = analysis.compute(store, days=0, keep_runs=None)
-    write, read = report["dossier"]["write"], report["dossier"]["read"]
-    assert (write["dossier"]["tasks"], write["dossier"]["passed"]) == (1, 1)
-    assert (write["none"]["tasks"], write["none"]["passed"]) == (2, 1)
-    assert (read["dossier"]["tasks"], read["none"]["tasks"]) == (1, 0)
-    said = analysis.text(report)
-    assert "livespec's dossier in the brief, write work" in said
-    assert "livespec's dossier in the brief, read work" in said
-    assert "against those that did not" not in said
 
 
 def test_a_worker_handed_nothing_still_has_its_logged_calls_read_at_the_attempt_s_end(git_repo, store, monkeypatch):

@@ -1,7 +1,6 @@
 """The independent check: the cell that runs it, the brief it is given, the check started beside locks'
 own, the later one of a pass that ended on locks' own check, the second read of a pass that read no
-code, the correction rounds its findings earn and what its verdict does to the pass. What the
-adopted neighbours' indexes say a change reaches is gathered here for it to probe. Deterministic
+code, the correction rounds its findings earn and what its verdict does to the pass. Deterministic
 around one read-only worker."""
 from __future__ import annotations
 
@@ -26,7 +25,6 @@ from locks import (
     launch,
     models,
     notes,
-    plugins,
     preflight,
     roles,
     stops,
@@ -39,8 +37,6 @@ from locks import extensions as extensions_mod
 from locks import findings as findings_mod
 from locks import ledger as ledger_mod
 from locks import risk as risk_mod
-from locks import specs as specs_mod
-from locks import tracer as tracer_mod
 from locks.escalate import MAX_TURNS_CEILING, Failure
 from locks.matrix import READ_ONLY_KINDS, Cell
 from locks.needs import declares_read_only
@@ -135,7 +131,7 @@ def _pitfalls(store: Store, task_id: int) -> list[dict]:
 def verifier_brief(text: str, kind: str, workdir: Path, base: str | None, changed: Sequence[str],
                    known: Sequence[Mapping[str, str]] = (), why: Sequence[str] = (),
                    rules: Sequence[Mapping[str, Any]] = (), rows: Sequence[str] = (), running: str = "",
-                   impact: Sequence[str] = (), method: Sequence[str] = (),
+                   impact: Sequence[str] = (),
                    since: tuple[str, Sequence[str]] | None = None, generated: Sequence[str] = (),
                    instruction: str = "", required: Sequence[str] = (),
                    pitfalls: Sequence[Mapping[str, Any]] = ()) -> str:
@@ -169,27 +165,10 @@ def verifier_brief(text: str, kind: str, workdir: Path, base: str | None, change
         wrote = ", ".join(generated[:20]) + (f" and {len(generated) - 20} more" if len(generated) > 20 else "")
         parts.append(f"Written by the project's own check when locks ran it, not by the worker, and committed as "
                      f"its output: {wrote}. They are no change of the work: never a finding by themselves.")
-    from locks.adapters.livespec import REQUIREMENT_PREFIX
-
-    links = [line.removeprefix(specs_mod.LINK_PREFIX) for line in impact if line.startswith(specs_mod.LINK_PREFIX)]
-    owed = [line.removeprefix(REQUIREMENT_PREFIX) for line in impact if line.startswith(REQUIREMENT_PREFIX)]
-    impact = [line for line in impact if not line.startswith(REQUIREMENT_PREFIX)]
-    if owed:
-        # The spec requirements the changed code implements (livespec's index): each one is checked again, since
-        # the edit may have broken it; one it no longer meets is a finding, shown with the case that breaks it.
-        parts.append("The changed code implements these spec requirements. Check each one still holds on the "
-                     "change and say so for each in your summary; one it no longer meets is a finding, shown "
-                     "with the case that breaks it:\n" + "\n".join(f"- L{n} {line}" for n, line in
-                                                                  enumerate(owed[:30], 1))
-                     + (f"\n({len(owed) - 30} more not shown)" if len(owed) > 30 else ""))
-    if reach := [line for line in impact if not line.startswith(specs_mod.LINK_PREFIX)]:
-        # What the code index (livespec) says the change reaches beyond its own files: where to probe.
-        parts.append("What the code index says this change reaches, and what a plan before it said could go wrong "
-                     "(data, not findings: probe what "
-                     "matters):\n" + "\n".join(f"- {line}" for line in reach))
-    if links:
-        parts.append(specs_mod.LINK_CHECK + "\nlocks found these without the comment:\n"
-                     + "\n".join(f"- {line}" for line in links))
+    if impact:
+        # The risks a plan before it named: where to probe.
+        parts.append("What a plan before it said could go wrong (data, not findings: probe what matters):\n"
+                     + "\n".join(f"- {line}" for line in impact))
     if known:
         parts.append("The previous check found these; say for each whether it is fixed, and report any new "
                      "problem apart. One that is fixed is no finding any more: say so in your summary, or keep "
@@ -201,8 +180,6 @@ def verifier_brief(text: str, kind: str, workdir: Path, base: str | None, change
                      "the case that breaks it.")
     if lines := pitfall_lines(pitfalls):
         parts.append("\n".join(lines))
-    if method and kind not in READ_ONLY_KINDS:
-        parts += method
     parts += required
     if rows:
         # A fix of ledger rows: its answers per row decide the re-check after it (`workflows._ledger`).
@@ -242,7 +219,7 @@ def _late_check(store: Store, task_id: int, *, text: str, kind: str, risk: risk_
             check, vcell = _check_spec(text=text, kind=kind, cell=deferred["cell"], spec=spec, workdir=where,
                                        base=base, changed=deferred["changed"], risk=risk, ledger={},
                                        registry=registry, rules=deferred["rules"], rows=(),
-                                       impact=deferred.get("impact") or (), index=deferred.get("index") or None,
+                                       impact=deferred.get("impact") or (),
                                        generated=deferred.get("generated") or (),
                                        instruction=deferred.get("instruction") or "",
                                        pitfalls=_pitfalls(store, task_id))
@@ -261,9 +238,6 @@ def _late_check(store: Store, task_id: int, *, text: str, kind: str, risk: risk_
         return
     shown = findings_mod.read({"findings": list(verdict.findings)})
     blockers = findings_mod.blocking(shown)
-    unmet_lines, unanswered = _correct_lines(verdict, dict(tracer_mod.criteria(repo_dir, text)[0])
-                                             if config.enabled("tracer", os.environ) else {})
-    blockers += [b for b in unmet_lines if not any(findings_mod.same(b, f) for f in blockers)]
     if not verdict.passed and not blockers and verdict.verdict == "fail":
         blockers = [{"where": "", "what": verdict.summary or "the check failed without a finding",
                      "evidence_class": "inferential", "cause": "unknown", "proof": ""}]
@@ -274,7 +248,7 @@ def _late_check(store: Store, task_id: int, *, text: str, kind: str, risk: risk_
     store.add_event(task_id, "verified", seq=deferred["nth"], late=True, cell=vcell.label, carried=len(carried),
                     **({"undecided": undecided} if undecided else {}),
                     **({"retried_turns": retried} if retried else {}),
-                    **({"tracer_unanswered": unanswered} if unanswered else {}), **({"unread": True} if unread else {}),
+                    **({"unread": True} if unread else {}),
                     worker=deferred["cell"].label, risk=risk.data(),
                     verdict=verdict.verdict, passed=not blockers and verdict.passed, findings=list(shown)[:20],
                     blocking=len(blockers), blockers=list(blockers)[:20], cost_usd=verdict.cost_usd,
@@ -317,68 +291,19 @@ def _reopen(store: Store, task: Mapping[str, Any], blockers: Sequence[Mapping[st
         dispatch.kick(task.get("cwd"), task.get("repo"), os.environ)
 
 
-def _impact(plan: Plan, changed: Sequence[str], repo_dir: Path, *, workdir: Path | None = None,
-            base: str | None = None) -> list[str]:
-    """What the adopted neighbours' indexes say a change reaches (livespec: the specs it touches,
-    the callers outside it), for the independent check to probe, and the specs it wrote or changed
-    that no code names in an `@spec:` comment, where workers were told to (`_links`). Never fails a run."""
-    lines: list[str] = []
-    for adapter, status in plan.active:
-        try:
-            lines += [x for x in adapter.assess(changed, repo_dir, status) if " could not " not in x]
-        except Exception:  # noqa: S112 - an index that cannot say is no reason to skip the check
-            continue
-    return lines + list(plan.seen_risks) + _links(plan, changed, workdir, base)
-
-
-def _unlinked(plan: Plan, changed: Sequence[str], workdir: Path | None,
-              base: str | None) -> list[specs_mod.Requirement]:
-    """The specs a change wrote or changed with no `@spec:` comment on any code: a check of what the
-    brief required (`spec_links_brief`), so only where a worker was told to. Never fails a run."""
-    if workdir is None or not config.enabled("specs", os.environ) or not any(
-            hasattr(adapter, "spec_links_brief") for adapter, _ in plan.active):
-        return []
-    try:
-        return specs_mod.unlinked(workdir, base, changed)
-    except (OSError, ValueError):
-        return []
-
-
-def _links(plan: Plan, changed: Sequence[str], workdir: Path | None, base: str | None) -> list[str]:
-    """`_unlinked` as lines: a spec written with none blocks; one that was there before is a warning."""
-    return specs_mod.link_lines(_unlinked(plan, changed, workdir, base))
-
-
 def _risk_of_change(plan: Plan, changed: Sequence[str] | None, workdir: Path | None, base: str | None) -> None:
-    """The tier raised by what an attempt changed (`risk_mod.of_change`), and to high when it wrote a spec
-    that no code links: the report calls that a blocker, and only the independent check can block."""
+    """The tier raised by what an attempt changed (`risk_mod.of_change`), and to high when it renders UI."""
     risk_mod.of_change(plan.risk, changed, workdir, base)
     if changed and config.enabled("ui_check", os.environ) and any(caps.renders(p) for p in changed):
         # Compiling and passing its tests says nothing of how it looks: only the independent check renders it.
         plan.risk.raise_to("high", "it changes rendered UI: the independent check renders and measures it",
                            firm=True)
-    if changed and any(r.new for r in _unlinked(plan, changed, workdir, base)):
-        plan.risk.raise_to("high", "it wrote a spec that no code names in an `@spec:` comment", firm=True)
 
 
 def _fixing(options: Options) -> list[str]:
     """The ledger rows a fix step's independent check answers (`verifier_brief`'s `rows`)."""
     held = options.ledger or {}
     return list(held.get("ids") or ()) if held.get("role") == "fix" else []
-
-
-def _index_servers(plan: Plan, repo_dir: Path, workdir: Path) -> dict[str, tuple[Mapping[str, Any], str]]:
-    """The code index the independent check is handed: an adopted neighbour whose index is present
-    and that runs a read-only server (livespec, behind its guard), with the hint for reviewing.
-    What a check reports it measures, and it may not change what it reads."""
-    out: dict[str, tuple[Mapping[str, Any], str]] = {}
-    for adapter, _ in plan.active:
-        server = getattr(adapter, "read_only_server", lambda: None)()
-        if server is not None:
-            kind = "review-critical" if plan.risk.tier == "high" else "review-routine"
-            out[adapter.name] = (server, f"{adapter.hint(kind, repo_dir, workdir)} Read-only: a call that would "
-                                         "change the index is refused.")
-    return out
 
 
 def _ahead(result: launch.WorkerResult, *, options: Options, verifying: bool,
@@ -405,8 +330,7 @@ def _ahead(result: launch.WorkerResult, *, options: Options, verifying: bool,
                            changed=so_far, risk=plan.risk, ledger=ledger, registry=registry,
                            rules=[n for n in plan.notes if n.get("kind") == notes.CONSTRAINT],
                            rows=_fixing(options), running=options.verify,
-                           impact=_impact(plan, so_far, workspace.repo_dir, workdir=workdir, base=base),
-                           index=_index_servers(plan, workspace.repo_dir, workdir), since=since,
+                           impact=list(plan.seen_risks), since=since,
                            instruction=instruction,
                            pitfalls=[n for n in plan.notes if n.get("kind") != notes.CONSTRAINT])
     return Ahead(launcher, check, so_far, options.verify, read_at=read_at, since=since)
@@ -505,13 +429,6 @@ def recheck_lines(sha: str, files: Sequence[str]) -> str:
             "shows it.")
 
 
-def reask_lines(missing: Sequence[str], correct: Mapping[str, str]) -> str:
-    """What an independent check that left CORRECT lines unanswered is asked again: those, each."""
-    return ("Your answer left these CORRECT lines unanswered. Answer each one in `criteria` by its id, whether the "
-            "change meets it and what shows it; your earlier findings stand:\n"
-            + "\n".join(f"{cid}: {correct[cid]}" for cid in missing))
-
-
 #: What an independent check that answered `fail` and listed no finding is asked again: a blocker built
 #: from its summary has no place and no cause, so no role lesson can come of it.
 REFIND = ("You answered `fail` but listed no finding. Answer again with each problem you found as a record "
@@ -533,7 +450,7 @@ def _refound(verdict: launch.WorkerResult, check: launch.LaunchSpec, launcher: L
 
 
 def _merged(first: launch.WorkerResult, again: launch.WorkerResult) -> launch.WorkerResult:
-    """A check asked again for what it left unanswered: its criteria answered either time (the later
+    """A check asked again (with more turns, or for its findings): its criteria answered either time (the later
     answer wins), every finding of both, both costs; passed as the later answer says."""
     said = {c["id"]: c for c in first.criteria}
     said.update({c["id"]: c for c in again.criteria})
@@ -542,17 +459,6 @@ def _merged(first: launch.WorkerResult, again: launch.WorkerResult) -> launch.Wo
     return dataclasses.replace(again, criteria=tuple(said.values()), findings=tuple(found),
                                cost_usd=first.cost_usd + again.cost_usd, turns=first.turns + again.turns,
                                duration_s=first.duration_s + again.duration_s)
-
-
-def _correct_lines(verdict: launch.WorkerResult, correct: Mapping[str, str]) -> tuple[list[dict[str, str]], list[str]]:
-    """The CORRECT lines (`C#`, `tracer.criteria`) a check said the change does not meet, as blockers,
-    and the ones it left unanswered."""
-    said = {c["id"]: c for c in verdict.criteria}
-    blockers = [{"where": cid, "what": f"{cid} is not met ({line}): {said[cid]['evidence'] or 'no evidence given'}",
-                 "evidence_class": "deterministic" if said[cid]["evidence"] else "inferential",
-                 "cause": "introduced", "proof": said[cid]["evidence"]}
-                for cid, line in correct.items() if cid in said and not said[cid]["met"]]
-    return blockers, [cid for cid in correct if cid not in said]
 
 
 #: What a ledger row's verdict says when the change it judges is still wrong: any other word is no finding.
@@ -662,7 +568,6 @@ def _independent_check(result: launch.WorkerResult, *, text: str, kind: str, cel
                        registry: Mapping[str, caps.Capability] | None = None,
                        rules: Sequence[Mapping[str, Any]] = (), rows: Sequence[str] = (),
                        ahead: Ahead | None = None, impact: Sequence[str] = (),
-                       index: Mapping[str, tuple[Mapping[str, Any], str]] | None = None,
                        snapshots: bool = False, sampled: str = "", generated: Sequence[str] = (),
                        instruction: str = ""
                        ) -> tuple[launch.WorkerResult, stops.Stop | None, dict[str, Mapping[str, str]], int,
@@ -684,7 +589,7 @@ def _independent_check(result: launch.WorkerResult, *, text: str, kind: str, cel
     since = _read_before(store, task_id, cell, corrections, workdir if snapshots else None)
     check, vcell = _check_spec(text=text, kind=kind, cell=cell, spec=spec, workdir=workdir, base=base,
                                changed=changed, risk=risk, ledger=ledger, registry=registry, rules=rules, rows=rows,
-                               running=ahead.running if ahead is not None else "", impact=impact, index=index,
+                               running=ahead.running if ahead is not None else "", impact=impact,
                                since=since, generated=generated, instruction=instruction,
                                pitfalls=_pitfalls(store, task_id))
     needed, rule = risk_mod.verifier_rule(risk, cheap=_cheap(cell))
@@ -706,14 +611,6 @@ def _independent_check(result: launch.WorkerResult, *, text: str, kind: str, cel
         verdict, overlapped_s = launcher(check), 0.0
         ran_to = _stamp()
     verdict, retried = _roomier(verdict, check, launcher)
-    correct = dict(tracer_mod.criteria(workdir, text)[0]) if config.enabled("tracer", os.environ) else {}
-    reasked: list[str] = []
-    if correct and (missing := _correct_lines(verdict, correct)[1]):
-        # It left CORRECT lines unanswered: asked once more for those alone, in a session of its own.
-        reasked = missing
-        again = launcher(dataclasses.replace(check, prompt=check.prompt + "\n\n" + reask_lines(missing, correct)))
-        # Its reading is the first run's: the session stays the first's, whatever the re-ask did.
-        verdict = dataclasses.replace(_merged(verdict, again), session_id=verdict.session_id)
     verdict = _refound(verdict, check, launcher)
     # A clean answer that read no code decided nothing: it is run once more (`_reread`).
     verdict, unread = _reread(verdict, check, launcher, store, task_id, nth, ran_from, ran_to)
@@ -721,8 +618,8 @@ def _independent_check(result: launch.WorkerResult, *, text: str, kind: str, cel
     fixing = tuple(rows)
     return _judged(result, verdict, vcell=vcell, wall_s=wall_s, overlapped_s=overlapped_s, beside=beside, risk=risk,
                    ledger=ledger, corrections=corrections, store=store, task_id=task_id, nth=nth, say=say,
-                   outgrew=outgrew, rows=fixing, correct=correct,
-                   recorded={**({"tracer_reasked": reasked} if reasked else {}), **({"unread": True} if unread else {}),
+                   outgrew=outgrew, rows=fixing,
+                   recorded={**({"unread": True} if unread else {}),
                        **({"retried_turns": retried} if retried else {}),
                        "worker": cell.label, **({"read_at": read_at} if read_at else {}),
                        **({"delta": {"since": since[0], "files": list(since[1])[:50], "n": len(since[1])}}
@@ -756,36 +653,26 @@ def _check_spec(*, text: str, kind: str, cell: Cell, spec: launch.LaunchSpec, wo
                 changed: Sequence[str], risk: risk_mod.Risk, ledger: Mapping[str, Mapping[str, str]],
                 registry: Mapping[str, caps.Capability] | None, rules: Sequence[Mapping[str, Any]],
                 rows: Sequence[str], running: str = "", impact: Sequence[str] = (),
-                index: Mapping[str, tuple[Mapping[str, Any], str]] | None = None,
                 since: tuple[str, Sequence[str]] | None = None,
                 generated: Sequence[str] = (), instruction: str = "",
                 pitfalls: Sequence[Mapping[str, Any]] = ()) -> tuple[launch.LaunchSpec, Cell]:
-    """The independent check's launch: its cell, its brief and the capabilities that measure, and
-    the code index (`index`: name -> read-only server and its hint) where the repository has one."""
+    """The independent check's launch: its cell, its brief and the capabilities that measure."""
     role = roles.internal("verifier")
     vcell = verify_cell(cell)
     # It keeps only the capabilities that measure, the work's and any the change touches: what it reports,
     # it measures.
     measures = caps.measuring(registry or {})
-    measured_by = plugins.measure_hints()
-    hints = {name: measured_by.get(name) or measures[name].hint
-             for name in [*spec.mcp_servers, *measures] if name in measured_by or name in measures}
+    hints = {name: measures[name].hint for name in [*spec.mcp_servers, *measures] if name in measures}
     measuring = {name: server for name, server in spec.mcp_servers.items() if name in hints}
     touched = caps.select({n: c for n, c in measures.items() if n not in measuring}, kind, workdir=workdir,
                           paths=changed, reading=True)
     measuring.update(touched.servers)
     hints = {name: hints[name] for name in measuring}
-    for name, (server, hint) in (index or {}).items():
-        measuring[name], hints[name] = server, hint
     fixing = tuple(rows)
-    # The CORRECT lines of the flows the request names, each a criterion the check answers (`tracer.criteria`).
-    lines = tracer_mod.criteria(workdir, text)[0] if config.enabled("tracer", os.environ) else []
     check = dataclasses.replace(
-        spec, criteria=(*spec.criteria, *(cid for cid, _ in lines)),
+        spec,
         prompt=verifier_brief(text, kind, workdir, base, changed, list(ledger.values()), risk.reasons,
-                                    rules=rules, rows=fixing, running=running, impact=impact,
-                                    method=tracer_mod.verifier_lines(workdir, text, tuple(measuring))
-                                    if config.enabled("tracer", os.environ) else (), since=since,
+                                    rules=rules, rows=fixing, running=running, impact=impact, since=since,
                                     generated=generated, instruction=instruction, pitfalls=pitfalls,
                                     required=[*(evidence_mod.ui_check_lines(changed, tuple(measuring))
                                           if config.enabled("ui_check", os.environ) else ()),
@@ -808,7 +695,7 @@ def _check_spec(*, text: str, kind: str, cell: Cell, spec: launch.LaunchSpec, wo
         mcp_servers=measuring,
         allowed_tools=tuple(r for r in spec.allowed_tools
                             if not r.startswith("mcp__") or r.removeprefix("mcp__") in measuring)
-        + tuple(f"mcp__{name}" for name in [*touched.servers, *(index or {})]))
+        + tuple(f"mcp__{name}" for name in touched.servers))
     return check, vcell
 
 
@@ -851,17 +738,13 @@ def _carry(blockers: Sequence[dict[str, str]]) -> tuple[list[dict[str, str]], li
 def _judged(result: launch.WorkerResult, verdict: launch.WorkerResult, *, vcell: Cell, wall_s: float,
             overlapped_s: float, beside: bool, risk: risk_mod.Risk, ledger: dict[str, Mapping[str, str]],
             corrections: int, store: Store, task_id: int, nth: int, say: Callable[[str], None], outgrew: bool,
-            rows: Sequence[str], recorded: Mapping[str, Any] | None = None, correct: Mapping[str, str] | None = None
+            rows: Sequence[str], recorded: Mapping[str, Any] | None = None
             ) -> tuple[launch.WorkerResult, stops.Stop | None, dict[str, Mapping[str, str]], int,
                        tuple[dict[str, str], ...]]:
     """What the independent check's verdict does to the pass: a correction, a stop, or nothing."""
     cost = result.cost_usd + verdict.cost_usd
     shown = findings_mod.read({"findings": list(verdict.findings)})
     blockers = findings_mod.blocking(shown)
-    # A CORRECT line of a flow the request names that the check says the change does not meet blocks it,
-    # as a finding does; one it left unanswered is said, never taken as met.
-    unmet_lines, unanswered = _correct_lines(verdict, correct or {})
-    blockers += [b for b in unmet_lines if not any(findings_mod.same(b, f) for f in blockers)]
     # A row of the fix it says is still open is a problem of this change, as a finding is.
     answered = {v["id"]: v for v in verdict.verdicts if v["id"] in rows}
     blockers += [{"where": v["id"], "what": f"{v['id']} is {v['verdict'].replace('_', ' ')}: {v['proof']}",
@@ -886,7 +769,6 @@ def _judged(result: launch.WorkerResult, verdict: launch.WorkerResult, *, vcell:
                     duration_s=round(verdict.duration_s, 2),
                     turns=verdict.turns, **({"verdicts": list(answered.values())} if rows else {}), **(recorded or {}),
                     **({"undecided": undecided} if undecided else {}),
-                    **({"tracer_unanswered": unanswered} if unanswered else {}),
                     **({"beside_check": True, "beside_check_s": round(overlapped_s, 2)} if beside else {}))
     if not decided:
         say(f"locks: #{task_id} the independent check could not decide ({undecided}); "

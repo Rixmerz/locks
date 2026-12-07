@@ -38,8 +38,8 @@ def test_file_mcp_and_other_tools():
     assert signature.signature("Edit", {"file_path": "/home/me/secret/app.PY"}) == "edit:.py"
     assert signature.signature("Write", {"file_path": "/x/Makefile"}) == "write:noext"
     assert signature.signature("NotebookEdit", {"notebook_path": "/a/b.ipynb"}) == "edit:.ipynb"
-    mcp = signature.signature("mcp__plugin_livespec_livespec__who_calls", {})
-    assert mcp == "mcp:plugin_livespec_livespec.who_calls"
+    mcp = signature.signature("mcp__plugin_graph_graph__who_calls", {})
+    assert mcp == "mcp:plugin_graph_graph.who_calls"
     assert signature.signature("Grep", None) == "grep"
     assert signature.signature("", None) == "unknown"
     assert signature.arg_hash({"b": 1, "a": 2}) == signature.arg_hash({"a": 2, "b": 1})

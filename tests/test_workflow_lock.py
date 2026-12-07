@@ -131,7 +131,7 @@ def test_a_second_fix_round_is_queued_with_git_read_before_the_transaction(git_r
 
     def runner(text, where, st, options, **kw):
         return run(text, where, st, options, registry={}, launcher=launch, classifier=kind("implement"),
-                   adapters=[], **kw)
+                   **kw)
 
     started = workflows.start(store, "feature", git_repo, {"goal": "the chart"})
     flow.work(store, runner=runner)

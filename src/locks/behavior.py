@@ -17,7 +17,6 @@ from datetime import datetime
 from typing import Any
 
 from locks import phase
-from locks.mcp_guard import LIVESPEC_READ
 from locks.store import Store
 
 #: A tool's family, as the profile counts it; an MCP server's tools are its own family.
@@ -60,7 +59,6 @@ _GIT_NOT_READS = frozenset({
     "add", "am", "apply", "branch", "checkout", "cherry-pick", "clean", "clone", "commit", "config", "fetch",
     "init", "merge", "mv", "pull", "push", "rebase", "remote", "reset", "restore", "revert", "rm", "stash",
     "status", "submodule", "switch", "tag", "worktree", "rev-parse", "gc", "prune", "maintenance"})
-_LIVESPEC_PREFIX = "mcp:livespec."
 
 
 def _reads(sig: str) -> bool:
@@ -71,12 +69,12 @@ def _reads(sig: str) -> bool:
         if program == "git" or (program.startswith("git-") and program[4:] not in _GIT_NOT_READS):
             return True
         return program in _SHELL_READS
-    return sig.startswith(_LIVESPEC_PREFIX) and sig[len(_LIVESPEC_PREFIX):] in LIVESPEC_READ
+    return False
 
 
 def read_calls(calls: Sequence[Mapping[str, Any]]) -> int:
     """How many of an attempt's calls read code, by signature: a file read, `grep`, `glob`, a shell
-    read (`git diff`, `cat`, `sed`…), a livespec tool that reads the index, and the shell calls whose
+    read (`git diff`, `cat`, `sed`…), and the shell calls whose
     program a signature cannot name. A call that failed is counted: a worker that tried to read is not
     one that never did, and a count that is too high holds back fewer reviews, never more."""
     return sum(_reads(str(c.get("sig") or "")) for c in calls)

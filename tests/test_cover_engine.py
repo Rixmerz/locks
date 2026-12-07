@@ -953,7 +953,7 @@ def test_orchestrate_an_integrate_step_with_no_worktree_stops_for_the_environmen
     base = t._two_branches(git_repo, conflict=False)
     report = run("Join the parts", git_repo, store,
                  Options(kind="implement", base=base, integrate=t.JOIN, isolate=False),
-                 registry={}, launcher=pytest.fail, classifier=t.kind("implement"), adapters=[])
+                 registry={}, launcher=pytest.fail, classifier=t.kind("implement"))
     assert report.status == "blocked" and report.stop.cause == "environment"
     assert "in a worktree of its own, and this run has none" in report.stop.reason
 
@@ -966,7 +966,7 @@ def test_orchestrate_a_joined_check_that_cannot_run_blocks_with_no_worker(git_re
     base = t._two_branches(git_repo, conflict=False)
     report = run("Join the parts", git_repo, store,
                  Options(kind="implement", base=base, integrate=t.JOIN, verify="sh -c 'exit 127'"),
-                 registry={}, launcher=pytest.fail, classifier=t.kind("implement"), adapters=[])
+                 registry={}, launcher=pytest.fail, classifier=t.kind("implement"))
     # a check that cannot start says nothing of the joined work: blocked, never a pass
     assert report.status == "blocked" and report.stop.cause == "environment"
     assert "could not run here (exit 127: the shell did not find the command)" in report.stop.reason
@@ -1111,105 +1111,6 @@ def test_orchestrate_a_late_check_that_fails_without_a_finding_still_reopens_the
     assert store.final_event(report.task_id)["data"]["stop"]["cause"] == "review"
 
 
-class _Index:
-    """A present neighbour whose index says what each test needs, or breaks."""
-
-    name = "fakeidx"
-
-    def __init__(self, raise_rungs=0, reach=None, assess=None, links=False):
-        self._raise, self._reach, self._assess = raise_rungs, reach, assess
-        if links:
-            self.spec_links_brief = lambda *a: ""
-
-    def inspect(self, repo_dir):
-        from locks.adapters import PRESENT, Status
-
-        return Status(self.name, PRESENT)
-
-    def server(self):
-        return None
-
-    def brief(self, text, repo_dir, status):
-        from locks.adapters import Briefing
-
-        return Briefing(raise_rungs=self._raise)
-
-    def dossier(self, text, repo_dir, status, *, kind="implement", paths=()):
-        from locks.adapters import Dossier
-
-        if isinstance(self._reach, Exception):
-            raise self._reach
-        lines = tuple(self._reach or ())
-        return Dossier("\n".join(lines), len(lines), 0) if lines else Dossier()
-
-    def assess(self, changed, repo_dir, status):
-        if isinstance(self._assess, Exception):
-            raise self._assess
-        return self._assess or ()
-
-    def hint(self, kind, repo_dir, workdir):
-        return ""
-
-
-def _adopt_all(monkeypatch):
-    from locks import planning
-
-    monkeypatch.setattr(planning, "adopted", lambda options, adapters: list(adapters or ()))
-
-
-def test_orchestrate_an_index_cannot_raise_a_start_past_the_top_of_its_ladder(git_repo, store, monkeypatch):
-    from locks import orchestrate
-    from locks.classify import Classification
-    from locks.matrix import LADDERS
-    from locks.orchestrate import Options
-
-    _adopt_all(monkeypatch)
-    found = orchestrate.plan("what does the parser do?", git_repo, store, Options(), {},
-                             classifier=lambda text: Classification("chat", "high", "rule", "t"),
-                             adapters=[_Index(raise_rungs=1)])
-    # high complexity already put a reading kind on its top rung: the index finds nowhere higher
-    assert found.start == LADDERS["chat"][-1]
-    assert not any("one rung up for what the code index found" in r for r in found.reasons)
-
-
-def test_orchestrate_the_dossier_is_briefed_only_from_an_index_that_says(git_repo, store, monkeypatch):
-    from locks import orchestrate
-    from locks.orchestrate import Options
-
-    _adopt_all(monkeypatch)
-    t = _orch()
-    quiet = _Index(reach=())
-    broken = _Index(reach=RuntimeError("index gone"))
-    found = orchestrate.plan("fix the bug in src/app.py", git_repo, store, Options(), {},
-                             classifier=t.kind("implement"), adapters=[broken, quiet])
-    # an index that breaks or says nothing puts nothing in the brief, and costs the plan nothing
-    assert not any("src/app.py: called by main" in line for line in [found.dossier_text])
-    said = _Index(reach=("src/app.py: called by main",))
-    found = orchestrate.plan("fix the bug in src/app.py", git_repo, store, Options(), {},
-                             classifier=t.kind("implement"), adapters=[said])
-    assert any("src/app.py: called by main" in line for line in [found.dossier_text])
-
-
-def test_orchestrate_impact_skips_an_index_that_breaks_and_links_fail_open(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-
-    from locks import orchestrate, specs
-
-    ok_status, breaking = object(), _Index(assess=RuntimeError("down"))
-    speaking = _Index(assess=("specs/cart.md is touched", "callers could not be read"))
-    plan = SimpleNamespace(active=[(breaking, ok_status), (speaking, ok_status)], seen_risks=("a risk",))
-    # the line that says the index could not read something is dropped; the risk a plan named is kept
-    assert orchestrate._impact(plan, ["a.py"], tmp_path) == ["specs/cart.md is touched", "a risk"]
-
-    def broken(*args, **kwargs):
-        raise OSError("unreadable")
-
-    monkeypatch.setenv("LOCKS_SPECS", "on")
-    monkeypatch.setattr(specs, "unlinked", broken)
-    linked = SimpleNamespace(active=[(_Index(links=True), ok_status)], seen_risks=())
-    assert orchestrate._unlinked(linked, ["a.py"], tmp_path, None) == []
-
-
 def test_orchestrate_later_notes_and_said_today_fail_open_on_a_store_error(store, monkeypatch):
     import sqlite3
     from types import SimpleNamespace
@@ -1225,7 +1126,7 @@ def test_orchestrate_later_notes_and_said_today_fail_open_on_a_store_error(store
     assert orchestrate._later_notes(store, "r", SimpleNamespace(notes=(), withheld=()), ["a.py"]) == []
     monkeypatch.setattr(store, "meta", broken)
     # a line it cannot mark as heard is said again, never lost
-    assert orchestrate.said_today(store, "r", ["livespec: absent"]) == frozenset()
+    assert orchestrate.said_today(store, "r", ["CI: e2e"]) == frozenset()
 
 
 def test_orchestrate_a_plan_for_a_folder_that_is_no_project_has_no_standard(tmp_path, store):
@@ -1234,8 +1135,7 @@ def test_orchestrate_a_plan_for_a_folder_that_is_no_project_has_no_standard(tmp_
     from locks.orchestrate import Options
 
     t = _orch()
-    found = orchestrate.plan("fix it", tmp_path / "gone", store, Options(), {}, classifier=t.kind("implement"),
-                             adapters=[])
+    found = orchestrate.plan("fix it", tmp_path / "gone", store, Options(), {}, classifier=t.kind("implement"))
     assert found.standard is None and found.start == LADDERS["implement"][0]
     assert not any("standard" in r for r in found.reasons)
 
@@ -1255,7 +1155,7 @@ def test_orchestrate_a_plan_says_recipes_a_bypassed_check_an_old_base_and_notes_
     monkeypatch.setattr(notes, "arms", lambda store, found: ([], list(found)))
     (git_repo / "package.json").write_text(json.dumps({"scripts": {"test": "ng test --code-coverage"}}))
     found = orchestrate.plan("fix the parser", git_repo, store, Options(verify="npx ng test"), {},
-                             classifier=t.kind("implement"), adapters=[])
+                             classifier=t.kind("implement"))
     assert any("Steps that came before passing attempts" in c and "ruff check before the tests" in c
                for c in found.context)
     assert any("what it adds (--code-coverage) is not checked" in r for r in found.reasons)
@@ -1322,7 +1222,7 @@ def _a_plan(store, repo, text="fix the parser"):
     from locks import orchestrate
     from locks.orchestrate import Options
 
-    return orchestrate.plan(text, repo, store, Options(), {}, classifier=_orch().kind("implement"), adapters=[])
+    return orchestrate.plan(text, repo, store, Options(), {}, classifier=_orch().kind("implement"))
 
 
 def test_orchestrate_ahead_starts_nothing_for_no_change_or_a_pass_let_through(git_repo, store, monkeypatch, tmp_path):
@@ -1474,8 +1374,7 @@ def test_orchestrate_only_the_base_needs_every_criterion_met():
     assert orchestrate._only_the_base(unmet, "pytest", base) is False
 
 
-def test_orchestrate_notes_engram_and_solving_say_nothing_without_a_project_or_a_result(store, tmp_path,
-                                                                                       monkeypatch):
+def test_orchestrate_notes_and_solving_say_nothing_without_a_project_or_a_result(store, tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     from locks import notes, orchestrate
@@ -1485,36 +1384,18 @@ def test_orchestrate_notes_engram_and_solving_say_nothing_without_a_project_or_a
 
     task = store.create_task("fix", status="done", source="locks")
     report = SimpleNamespace(learned=("the parser keeps a cache",), noted=[], impact=[], changed=["a.py"])
-
-    class Symbols:
-        name = "idx"
-
-        def symbols_named(self, fact, status):
-            return [("Parser", "a.py:1")]
-
-    plan = SimpleNamespace(active=[(Symbols(), None)])
-    orchestrate._note(store, task, None, report, plan, tmp_path, None, None)
+    orchestrate._note(store, task, None, report, tmp_path, None, None)
     assert report.noted == [] and store.events_of(task["id"], "noted") == []
     asked = []
 
     def file_facts(store, key, learned, **kw):
-        asked.append(kw["symbols_of"]("the parser keeps a cache"))
+        asked.append((key, tuple(learned)))
         return []
 
     monkeypatch.setattr(notes, "file_facts", file_facts)
-    orchestrate._note(store, task, "r", report, plan, tmp_path, None, None)
-    # the index named the symbol; nothing was filed, so no `noted` event
-    assert asked == [[("Parser", "a.py:1")]] and store.events_of(task["id"], "noted") == []
-
-    class Engram:
-        name = "engram"
-
-        def remember(self, facts, **kw):
-            return []
-
-    status = SimpleNamespace(data={"project": "p"})
-    orchestrate._to_engram(store, task, report, SimpleNamespace(active=[(Engram(), status)]), tmp_path)
-    assert store.events_of(task["id"], "engram_saved") == [] and report.impact == []
+    orchestrate._note(store, task, "r", report, tmp_path, None, None)
+    # filed for the project; nothing was filed, so no `noted` event
+    assert asked == [("r", ("the parser keeps a cache",))] and store.events_of(task["id"], "noted") == []
     assert orchestrate._solve_matched(store, task, None, Cell("sonnet", "high"), ok()) == []
 
 
@@ -1547,7 +1428,7 @@ def test_orchestrate_follow_ending_files_no_constraint_it_cannot_keep(store, tmp
     task = store.create_task("x", status="done", source="locks")
     report = SimpleNamespace(learned=(), constraints=("totals are rounded once",), noted=[], commit=None)
     orchestrate._follow_ending(store, task=task, key="r", report=report, plan=SimpleNamespace(), checkout=tmp_path,
-                               commit=None, notes=True, engram=False, notes_ask=None, late_check=None, text="x",
+                               commit=None, notes=True, notes_ask=None, late_check=None, text="x",
                                base=None, launcher=pytest.fail, registry={}, say=lambda s: None)
     assert report.noted == [] and store.events_of(task["id"], "noted") == []
 
@@ -1651,24 +1532,3 @@ def test_progress_changes_leave_the_checkout_s_linked_dependencies_out(git_repo,
     (path / "new.py").write_text("print('hi')\n")
     assert progress.changes(9, base)["paths"] == [".venv", "new.py"]
     assert progress.changes(9, base, links=(".venv",)) == {"files": 1, "added": 1, "removed": 0, "paths": ["new.py"]}
-
-
-def test_orchestrate_an_index_raises_a_reading_start_and_never_a_writing_one(git_repo, store, monkeypatch):
-    from locks import orchestrate
-    from locks.classify import Classification
-    from locks.matrix import LADDERS
-    from locks.orchestrate import Options
-
-    _adopt_all(monkeypatch)
-
-    def planned(text, kind):
-        return orchestrate.plan(text, git_repo, store, Options(), {},
-                                classifier=lambda t: Classification(kind, "medium", "rule", "t"),
-                                adapters=[_Index(raise_rungs=1)])
-
-    build = planned("add a retry to the parser", "implement")
-    assert build.start == LADDERS["implement"][0]
-    assert not any("one rung up for what the code index found" in r for r in build.reasons)
-    review = planned("review the parser's last change", "review-routine")
-    assert review.start == LADDERS["review-routine"][1]
-    assert any("one rung up for what the code index found" in r for r in review.reasons)

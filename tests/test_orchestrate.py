@@ -411,314 +411,6 @@ def test_rules_only_classification(git_repo, store):
     assert plan.kind == "docs" and plan.start == Cell("haiku")
 
 
-# --- livespec, adopted ---------------------------------------------------------
-
-def _livespec(tmp_path, *, runner=None, popen=None):
-    import subprocess as sp
-
-    from locks.adapters.livespec import Livespec
-
-    bindir = tmp_path / "bin"
-    bindir.mkdir(exist_ok=True)
-    (bindir / "uvx").write_text("#!/bin/sh\n")
-    (bindir / "uvx").chmod(0o755)
-    env = {"PATH": str(bindir), "HOME": str(tmp_path), "CLAUDE_CONFIG_DIR": str(tmp_path / "cc"),
-           "LOCKS_HOME": str(tmp_path / "locks")}
-    return Livespec(env=env, runner=runner or (lambda argv, **kw: sp.CompletedProcess(argv, 0, "", "")),
-                    **({"popen": popen} if popen else {}))
-
-
-@pytest.mark.usefixtures("no_verifier")
-def test_livespec_runs_through_the_whole_flow(git_repo, store, tmp_path, monkeypatch):
-    monkeypatch.setenv("LOCKS_DOSSIER", "on")
-    monkeypatch.setenv("LOCKS_DOSSIER_TRIAL", "off")  # this test reads the dossier: no arm may withhold it
-    from .livespec_fixture import build
-
-    build(git_repo)  # dated in the future, so never older than the last commit
-    script = Script(ok("fixed"))
-
-    def launcher(spec):
-        (spec.target_dir / "src").mkdir(exist_ok=True)
-        (spec.target_dir / "src" / "billing.py").write_text("fixed\n")
-        script(spec)
-        return WorkerResult(True, None, "fixed", "1 passed", ("src/billing.py",), 0.1)
-
-    report = run("charge_card charges twice on retry", git_repo, store, registry={}, launcher=launcher,
-                 classifier=kind("implement"), adapters=[_livespec(tmp_path)])
-    spec = script.specs[0]
-    # routing: the index raises a reading kind's start only; a build stays on its ladder's first cell
-    assert report.cells == ["sonnet/medium"]
-    assert any("critical spec" in r for r in report.plan.reasons)
-    # briefing: the code map opens the worker's prompt
-    assert "What livespec's index holds on this request" in spec.prompt and "SPEC-7" in spec.prompt
-    # the worker is handed no livespec: no server, no tools, no hint; the dossier is what it gets
-    assert "livespec" not in spec.mcp_servers and "mcp__livespec" not in spec.allowed_tools
-    assert f'workspace="{git_repo.resolve()}"' not in spec.append_system_prompt
-    assert "livespec" in report.plan.capabilities  # the neighbour is present: the check and the dossier use it
-    # after the pass: what the change touched
-    assert any("SPEC-7" in line for line in report.impact)
-    assert "livespec: present" in report.text()
-
-
-def test_an_unindexed_repo_is_indexed_in_the_background_and_the_task_starts_at_once(
-        git_repo, store, tmp_path, monkeypatch):
-    from locks.adapters import livespec as ls
-
-    monkeypatch.setenv("LOCKS_DOSSIER", "on")
-
-    monkeypatch.setenv("LOCKS_DOSSIER_TRIAL", "off")  # the brief's content, not the trial
-
-    from .livespec_fixture import build
-
-    started = []
-
-    def popen(argv, **kw):
-        started.append(argv)
-        return None
-
-    dry = run("parse_amount rounds wrong", git_repo, store, Options(dry_run=True), registry={},
-              classifier=kind("implement"), adapters=[_livespec(tmp_path, popen=popen)])
-    assert "livespec: would index in the background" in dry.plan.reasons
-    assert started == [] and not (git_repo / ".mcp-docs").exists()
-    script = Script(ok())
-    lines = []
-    report = run("parse_amount rounds wrong", git_repo, store, registry={}, launcher=script,
-                 classifier=kind("implement"), adapters=[_livespec(tmp_path, popen=popen)], progress=lines.append)
-    # the index is started, never waited on: the task runs without it
-    assert started and started[0][-2:] == ["index-livespec", str(git_repo.resolve())]
-    assert "livespec: indexing in the background; this task runs without it" in report.plan.reasons
-    assert "What livespec's index holds on this request" not in script.specs[0].prompt
-    assert report.status == "done" and lines[0].startswith(f"locks: task #{report.task_id} started")
-    # a task planned while that index runs starts no second one
-    adapter = _livespec(tmp_path, popen=popen)
-    with ls._lock(adapter.lock_path(git_repo), wait_s=0) as (got, _):
-        assert got
-        busy = run("parse_amount rounds wrong", git_repo, store, registry={}, launcher=Script(ok()),
-                   classifier=kind("implement"), adapters=[adapter])
-    assert "livespec: already indexing in the background; this task runs without it" in busy.plan.reasons
-    assert len(started) == 1
-    # the next task finds the index the background run built
-    build(git_repo)
-    script = Script(ok())
-    report = run("parse_amount rounds wrong", git_repo, store, registry={}, launcher=script,
-                 classifier=kind("implement"), adapters=[_livespec(tmp_path, popen=popen)])
-    assert len(started) == 1 and "and 16 more" in script.specs[0].prompt
-
-
-class _Index:
-    """A `locks index-livespec` process: `wait` builds the index the fixture describes, or runs out of time."""
-
-    def __init__(self, repo_dir, *, late=False):
-        self.repo_dir, self.late = repo_dir, late
-
-    def wait(self, timeout=None):
-        from .livespec_fixture import build
-
-        if self.late:
-            raise subprocess.TimeoutExpired("index-livespec", timeout)
-        build(self.repo_dir)
-        return 0
-
-
-def test_a_task_waits_for_the_index_before_its_worker_starts(git_repo, store, tmp_path, monkeypatch):
-    monkeypatch.setenv("LOCKS_DOSSIER", "on")
-    monkeypatch.setenv("LOCKS_DOSSIER_TRIAL", "off")  # this test reads the dossier: no arm may withhold it
-    monkeypatch.setenv("LOCKS_LIVESPEC_WAIT", "30")
-    started = []
-
-    def popen(argv, **kw):
-        started.append(argv)
-        return _Index(git_repo)
-
-    dry = run("parse_amount rounds wrong", git_repo, store, Options(dry_run=True), registry={},
-              classifier=kind("implement"), adapters=[_livespec(tmp_path, popen=popen)])
-    assert "livespec: would index before the worker starts (waits up to 30 s)" in dry.plan.reasons
-    assert started == [] and not (git_repo / ".mcp-docs").exists()
-    script, lines = Script(ok()), []
-    report = run("parse_amount rounds wrong", git_repo, store, registry={}, launcher=script,
-                 classifier=kind("implement"), adapters=[_livespec(tmp_path, popen=popen)], progress=lines.append)
-    assert len(started) == 1 and started[0][-2:] == ["index-livespec", str(git_repo.resolve())]
-    assert any(r.startswith("livespec: repo: indexed before the worker started") for r in report.plan.reasons)
-    # The worker's brief opens with the map of the index that was built for it.
-    prompt = script.specs[0].prompt
-    assert "What livespec's index holds on this request" in prompt and "and 16 more" in prompt
-    assert report.status == "done"
-    waiting = next(i for i, line in enumerate(lines) if "livespec is indexing repo before the worker starts" in line)
-    assert waiting < next(i for i, line in enumerate(lines) if "started: implement" in line)
-
-
-def test_past_the_wait_the_task_starts_without_the_index_and_says_so(git_repo, store, tmp_path, monkeypatch):
-    monkeypatch.setenv("LOCKS_LIVESPEC_WAIT", "30")
-    started = []
-
-    def popen(argv, **kw):
-        started.append(argv)
-        return _Index(git_repo, late=True)
-
-    script = Script(ok())
-    report = run("parse_amount rounds wrong", git_repo, store, registry={}, launcher=script,
-                 classifier=kind("implement"), adapters=[_livespec(tmp_path, popen=popen)])
-    assert report.status == "done" and len(started) == 1
-    said = [r for r in report.plan.reasons if r.startswith("livespec: repo: still indexing after the 30 s")]
-    assert len(said) == 1 and "this task runs without it" in said[0]
-    # Said once: not again as a background refresh.
-    assert not any("in the background" in r for r in report.plan.reasons)
-    assert "What livespec's index holds on this request" not in script.specs[0].prompt
-
-
-def test_past_the_wait_a_stale_index_still_reaches_the_worker_and_the_plan_says_it_is_used_as_it_is(
-        git_repo, store, tmp_path, monkeypatch):
-    from locks.adapters import livespec as ls
-
-    from .livespec_fixture import build
-
-    build(git_repo)
-    monkeypatch.setenv("LOCKS_DOSSIER", "on")
-    monkeypatch.setenv("LOCKS_DOSSIER_TRIAL", "off")  # the brief's content, not the trial
-    monkeypatch.setattr(ls, "_older_than_head", lambda indexed_at, root: True)
-    monkeypatch.setenv("LOCKS_LIVESPEC_WAIT", "30")
-    script = Script(ok())
-    report = run("parse_amount rounds wrong", git_repo, store, registry={}, launcher=script,
-                 classifier=kind("implement"),
-                 adapters=[_livespec(tmp_path, popen=lambda argv, **kw: _Index(git_repo, late=True))])
-    said = [r for r in report.plan.reasons if r.startswith("livespec: repo: still indexing after the 30 s")]
-    assert len(said) == 1
-    assert "this task uses the index as it is" in said[0]
-    assert "and 16 more" in script.specs[0].prompt
-
-
-def test_a_task_in_a_folder_of_repositories_indexes_each_one_and_never_the_folder(store, tmp_path, monkeypatch):
-    from .test_livespec_adapter import make_repo
-
-    monkeypatch.setenv("LOCKS_LIVESPEC_WAIT", "30")
-    folder = tmp_path / "folder"
-    one, two = make_repo(folder, "one"), make_repo(folder, "two")
-    started = []
-
-    def popen(argv, **kw):
-        started.append(Path(argv[-1]))
-        return _Index(Path(argv[-1]))
-
-    the_plan = orchestrate.plan("parse_amount rounds wrong", folder, store, Options(), {},
-                                classifier=kind("implement"), adapters=[_livespec(tmp_path, popen=popen)])
-    assert sorted(started) == [one, two]
-    assert folder.resolve() not in started and not (folder / ".mcp-docs").exists()
-    assert sum(r.startswith("livespec: ") and "indexed before the worker started" in r
-               for r in the_plan.reasons) == 2
-
-
-def test_a_worker_gets_the_dossier_as_data_and_no_orientation_to_call_livespec(git_repo, store, tmp_path, monkeypatch):
-    from .livespec_fixture import build
-
-    build(git_repo)
-    monkeypatch.setenv("LOCKS_DOSSIER", "on")
-    monkeypatch.setenv("LOCKS_DOSSIER_TRIAL", "off")  # the brief's content, not the trial
-    script = Script(ok())
-    run("parse_amount rounds wrong", git_repo, store, registry={}, launcher=script, classifier=kind("implement"),
-        adapters=[_livespec(tmp_path)])
-    prompt = script.specs[0].prompt
-    assert "parse_amount" in prompt and "read by locks from the index" in prompt
-    assert "Orient by livespec" not in prompt and "`quick_orient`" not in prompt and "`read_unit`" not in prompt
-    assert "livespec" not in script.specs[0].mcp_servers
-    # With no symbol the index knows there is nothing to carry, and still nothing to call.
-    bare = Script(ok())
-    run("make the build faster", git_repo, store, registry={}, launcher=bare, classifier=kind("explore"),
-        adapters=[_livespec(tmp_path)])
-    assert "Orient by livespec" not in bare.specs[0].prompt and "livespec" not in bare.specs[0].mcp_servers
-
-
-def test_a_worker_with_no_index_is_not_told_to_call_livespec(git_repo, store, tmp_path):
-    script = Script(ok())
-    run("parse_amount rounds wrong", git_repo, store, registry={}, launcher=script, classifier=kind("implement"),
-        adapters=[_livespec(tmp_path)])
-    assert "Orient by livespec" not in script.specs[0].prompt
-
-
-def test_a_worker_that_writes_in_a_repository_with_specs_is_told_to_link_them_to_their_code(git_repo, store,
-                                                                                            tmp_path):
-    from .livespec_fixture import build
-    from .test_specs import _behind
-
-    _behind(git_repo, code_commits=1)
-    build(git_repo)
-    writing, reading, unindexed = Script(ok()), Script(ok()), Script(ok())
-    run("parse_amount rounds wrong", git_repo, store, registry={}, launcher=writing, classifier=kind("implement"),
-        adapters=[_livespec(tmp_path)])
-    assert "`@spec:<capability>-<requirement-name>`" in writing.specs[0].prompt
-    assert "`index_project`" in writing.specs[0].prompt
-    run("parse_amount rounds wrong", git_repo, store, registry={}, launcher=reading, classifier=kind("explore"),
-        adapters=[_livespec(tmp_path)])
-    assert "@spec:" not in reading.specs[0].prompt
-    # With no index there is nothing to re-index: the spec-links rule is livespec's, so it is not said.
-    (git_repo / ".mcp-docs" / "docs.db").unlink()
-    run("parse_amount rounds wrong", git_repo, store, registry={}, launcher=unindexed, classifier=kind("implement"),
-        adapters=[_livespec(tmp_path)])
-    assert "@spec:" not in unindexed.specs[0].prompt
-
-
-def test_a_stale_index_is_used_as_it_is_while_one_refresh_runs(git_repo, store, tmp_path, monkeypatch):
-    from locks.adapters import livespec as ls
-
-    from .livespec_fixture import build
-
-    build(git_repo)
-    monkeypatch.setenv("LOCKS_DOSSIER", "on")
-    monkeypatch.setenv("LOCKS_DOSSIER_TRIAL", "off")  # the brief's content, not the trial
-    monkeypatch.setattr(ls, "_older_than_head", lambda indexed_at, root: True)
-    started = []
-    adapter = _livespec(tmp_path, popen=lambda argv, **kw: started.append(argv))
-    script = Script(ok())
-    report = run("parse_amount rounds wrong", git_repo, store, registry={}, launcher=script,
-                 classifier=kind("implement"), adapters=[adapter])
-    assert "livespec: refreshing in the background; this task uses the index as it is" in report.plan.reasons
-    assert "and 16 more" in script.specs[0].prompt and len(started) == 1
-    # a refresh that holds the lock is not started twice
-    with ls._lock(adapter.lock_path(git_repo), wait_s=0) as (got, _):
-        assert got
-        again = run("parse_amount rounds wrong", git_repo, store, Options(dry_run=False), registry={},
-                    launcher=Script(ok()), classifier=kind("implement"), adapters=[adapter])
-    assert "livespec: already refreshing in the background; this task uses the index as it is" in again.plan.reasons
-    assert len(started) == 1
-
-
-def test_a_stale_index_livespec_cannot_refresh_says_so_and_never_claims_a_running_one(
-        git_repo, store, tmp_path, monkeypatch):
-    from locks.adapters import livespec as ls
-
-    from .livespec_fixture import build
-
-    build(git_repo)
-    monkeypatch.setattr(ls, "_older_than_head", lambda indexed_at, root: True)
-    adapter = _livespec(tmp_path, popen=lambda argv, **kw: pytest.fail("nothing to start"))
-    monkeypatch.setattr(adapter, "server", lambda: None)
-    report = run("parse_amount rounds wrong", git_repo, store, Options(dry_run=True), registry={},
-                 classifier=kind("implement"), adapters=[adapter])
-    assert "livespec: cannot refresh here; this task uses the index as it is" in report.plan.reasons
-    assert not any("already" in r or "would refresh" in r for r in report.plan.reasons)
-
-
-def test_review_of_critical_code_is_reviewed_as_critical(git_repo, store, tmp_path):
-    from .livespec_fixture import build
-
-    build(git_repo)
-    report = run("review the charge_card change", git_repo, store, Options(dry_run=True), registry={},
-                 classifier=kind("review-routine"), adapters=[_livespec(tmp_path)])
-    assert report.plan.kind == "review-critical"
-    assert "What livespec's index holds on this request" in report.text()
-
-
-def test_the_switch_turns_livespec_off_everywhere(git_repo, store, monkeypatch):
-    from locks import orchestrate as o
-
-    monkeypatch.setenv("LOCKS_ENGRAM", "off")  # the other neighbour adopted, its own switch
-    monkeypatch.setenv("LOCKS_LIVESPEC", "on")
-    assert [a.name for a in o.adopted(Options(), None)] == ["livespec"]
-    assert o.adopted(Options(livespec=False), None) == []
-    monkeypatch.setenv("LOCKS_LIVESPEC", "off")
-    assert o.adopted(Options(), None) == []
-    assert [a.name for a in o.adopted(Options(livespec=True), None)] == ["livespec"]
-
-
 # --- what a watcher sees, and stopping a run -------------------------------------
 
 def test_a_run_leaves_an_event_trail_a_watcher_can_follow(git_repo, store):
@@ -733,8 +425,6 @@ def test_a_run_leaves_an_event_trail_a_watcher_can_follow(git_repo, store):
     # Where its time went: each phase is kept on the events, for the analysis.
     assert events[0]["data"]["plan_s"] >= 0 and events[0]["data"]["queued_s"] is None
     briefed = dict(events[1]["data"])
-    # Each adopted neighbour's state when it was briefed, when one is adopted (livespec in the all-on profile).
-    assert all(isinstance(v, str) for v in briefed.pop("neighbours", {}).values())
     assert briefed == {"session": None, "dead_ends": 0, "areas": [],
                                  "context_chars": events[1]["data"]["context_chars"],
                                  # The brief's footprint (`locks.footprint`), and the release that wrote it.
@@ -1261,7 +951,7 @@ def test_a_task_whose_check_drives_the_browser_is_not_warned_it_needs_one(git_re
     for name, content in files.items():
         (git_repo / name).write_text(json.dumps(content))
     the_plan = orchestrate.plan("check the checkout page in the browser and fix the total", git_repo, store,
-                                Options(verify=verify, use_model_classifier=False), {}, adapters=())
+                                Options(verify=verify, use_model_classifier=False), {})
     assert not any("needs a browser" in r for r in the_plan.reasons)
     said = [r for r in the_plan.reasons if r.startswith("the browser this task needs")]
     assert len(said) == 1 and driven in said[0] and orchestrate.warnings(the_plan.reasons) == []
@@ -1270,7 +960,7 @@ def test_a_task_whose_check_drives_the_browser_is_not_warned_it_needs_one(git_re
 def test_a_task_with_neither_a_browser_check_nor_browser_tests_is_still_warned(git_repo, store):
     (git_repo / "package.json").write_text(json.dumps({"scripts": {"test": "vitest", "e2e": "vitest e2e"}}))
     the_plan = orchestrate.plan("check the checkout page in the browser and fix the total", git_repo, store,
-                                Options(verify="npm test", use_model_classifier=False), {}, adapters=())
+                                Options(verify="npm test", use_model_classifier=False), {})
     said = orchestrate.warnings(the_plan.reasons)
     assert len(said) == 1 and said[0].startswith("this task needs a browser and workers have none")
 
@@ -1293,14 +983,13 @@ def test_a_check_that_covers_less_than_ci_is_said_in_the_plan_and_on_the_report(
     assert store.last_event(report.task_id, "planned")["data"]["warnings"] == [note]
     # a check that runs it with what it sets covers it; a task without a check is not compared
     covered = orchestrate.plan("fix the total", git_repo, store, Options(
-        verify="DATABASE_URL=postgres://localhost/t npm test", use_model_classifier=False), {}, adapters=())
-    unchecked = orchestrate.plan("fix the total", git_repo, store, Options(use_model_classifier=False), {},
-                                 adapters=())
+        verify="DATABASE_URL=postgres://localhost/t npm test", use_model_classifier=False), {})
+    unchecked = orchestrate.plan("fix the total", git_repo, store, Options(use_model_classifier=False), {})
     assert not any("CI" in r for r in [*covered.reasons, *unchecked.reasons])
     # a workflow that cannot be read is said once, and is no warning
     (git_repo / ".github" / "workflows" / "odd.yml").write_text("jobs:\n  a: b\n c: d\n")
     odd = orchestrate.plan("fix the total", git_repo, store, Options(verify="npm test", use_model_classifier=False),
-                           {}, adapters=())
+                           {})
     assert [r for r in odd.reasons if r.startswith("CI:")] == [
         "CI: .github/workflows/odd.yml could not be read; it is left out of what this check is compared with"]
 
@@ -1967,15 +1656,6 @@ def test_a_second_attempt_starts_whatever_the_first_cost(git_repo, store):
     assert len(script.specs) == 2 and report.status == "done" and report.stop is None
 
 
-def test_an_index_that_failed_at_this_commit_is_not_restarted_by_each_task(git_repo, store, tmp_path, monkeypatch):
-    adapter = _livespec(tmp_path, popen=lambda argv, **kw: pytest.fail("no refresh while it still fails"))
-    monkeypatch.setattr(adapter, "last_failure", lambda repo_dir: "Workspace directory not found: /old")
-    report = run("parse_amount rounds wrong", git_repo, store, Options(dry_run=True), registry={},
-                 classifier=kind("implement"), adapters=[adapter])
-    assert any("its last index here failed (Workspace directory not found: /old); not tried again" in r
-               for r in report.plan.reasons)
-
-
 def test_an_attempt_keeps_the_start_and_the_end_of_long_evidence():
     from locks.orchestrate import kept_evidence
 
@@ -2166,7 +1846,7 @@ def test_a_conflict_makes_the_integrate_step_a_worker_told_the_files_the_branch_
         return ok("resolved app.py")
 
     report = run("Join the parts", git_repo, store, Options(kind="implement", base=base, integrate=JOIN),
-                 registry={}, launcher=resolve, classifier=kind("implement"), adapters=[])
+                 registry={}, launcher=resolve, classifier=kind("implement"))
     assert report.status == "done" and len(told) == 1
     brief = told[0]
     assert "api merged cleanly" in brief and "Merging `locks/task-902` (the web part) conflicts in: app.py" in brief
@@ -2197,7 +1877,7 @@ def test_a_new_model_on_a_conflicting_join_starts_from_the_parts_that_joined_cle
         return ok("resolved app.py")
 
     report = run("Join the parts", git_repo, store, Options(kind="implement", base=base, integrate=JOIN),
-                 registry={}, launcher=launcher, classifier=kind("implement"), adapters=[])
+                 registry={}, launcher=launcher, classifier=kind("implement"))
     assert report.status == "done" and len(seen) == 2 and seen[0][1] != seen[1][1]
     # The worktree went back to the base, and the api part, which joined cleanly, was joined again.
     assert seen[1][0] == "print('api')\n"
@@ -2216,14 +1896,14 @@ def test_a_clean_join_whose_check_fails_goes_to_a_worker_with_the_output(git_rep
 
     report = run("Join the parts", git_repo, store,
                  Options(kind="implement", base=base, integrate=JOIN, verify="test -f glue.py && echo joined"),
-                 registry={}, launcher=fix, classifier=kind("implement"), adapters=[])
+                 registry={}, launcher=fix, classifier=kind("implement"))
     assert report.status == "done" and len(told) == 1
     assert "merged cleanly (api, web), but the run's check `test -f glue.py && echo joined` fails" in told[0]
     # A clean join whose check passes needs no worker at all.
     clean = run("Join the parts again", git_repo, store,
                 Options(kind="implement", base=base, integrate=JOIN, verify="test -f api.py && test -f web.py"),
                 registry={}, launcher=lambda spec: pytest.fail("no worker for a clean join"),
-                classifier=kind("implement"), adapters=[])
+                classifier=kind("implement"))
     assert clean.status == "done" and "joined 2 parts cleanly (api, web)" in clean.summary
     assert "`test -f api.py && test -f web.py` passed on the joined work" in clean.summary
     assert sorted(clean.changed) == ["api.py", "web.py"] and clean.branch
@@ -2234,8 +1914,7 @@ def test_an_integrate_step_with_a_branch_that_is_gone_stops_for_the_environment(
 
     base = git(git_repo, "rev-parse", "HEAD")
     report = run("Join the parts", git_repo, store, Options(kind="implement", base=base, integrate=JOIN),
-                 registry={}, launcher=lambda spec: pytest.fail("no worker"), classifier=kind("implement"),
-                 adapters=[])
+                 registry={}, launcher=lambda spec: pytest.fail("no worker"), classifier=kind("implement"))
     assert report.status == "blocked" and report.stop.cause == "environment"
     assert "could not join the parts" in report.stop.reason
 
@@ -2246,7 +1925,7 @@ def test_an_integrate_step_with_a_branch_that_is_gone_stops_for_the_environment(
 def test_a_task_is_scored_when_planned_and_measured_when_it_ends(git_repo, store):
     text = "Add the export:\n- a CSV writer\n- a header row\n- an --out flag\n- a test for it"
     report = run(text, git_repo, store, registry={}, launcher=Script(bad(Failure.CODE_BUG), ok(), write="export.py"),
-                 classifier=kind("implement"), adapters=[])
+                 classifier=kind("implement"))
     task = store.get_task(report.task_id)
     assert (task["points"], task["points_why"]) == (3, "4 criteria")
     planned = store.last_event(report.task_id, "planned")["data"]
@@ -2256,29 +1935,17 @@ def test_a_task_is_scored_when_planned_and_measured_when_it_ends(git_repo, store
     finished = store.final_event(report.task_id)["data"]
     # one file, one line, two attempts: git and the attempts say it, never the worker
     assert finished["points"] == 3 and finished["realized"] == 2 and finished["realized_why"] == ["2 attempts"]
-    dry = run(text, git_repo, store, Options(dry_run=True), registry={}, classifier=kind("feature"), adapters=[])
+    dry = run(text, git_repo, store, Options(dry_run=True), registry={}, classifier=kind("feature"))
     assert "points 5: 4 criteria, kind feature" in dry.text()
 
 
-def test_the_symbols_livespec_reaches_weigh_on_the_points(git_repo, store, tmp_path):
-    from .livespec_fixture import build
-
-    build(git_repo)
-    dry = run("parse_amount rounds wrong", git_repo, store, Options(dry_run=True), registry={},
-              classifier=kind("implement"), adapters=[_livespec(tmp_path)])
-    assert dry.plan.points.reasons == ("reaches 22 symbols",) and dry.plan.points.points == 3
-    unread = run("parse_amount rounds wrong", git_repo, store, Options(dry_run=True), registry={},
-                 classifier=kind("implement"), adapters=[])
-    assert unread.plan.points.points == 1
-
-
 def test_a_resume_that_ends_short_keeps_what_the_run_before_it_kept(git_repo, store):
-    first = run("migrate the totals", git_repo, store, registry={}, adapters=[],
+    first = run("migrate the totals", git_repo, store, registry={},
                 launcher=Script(WorkerResult(False, Failure.PERMISSION, "refused", denied=("Bash(x)",)),
                                 write="m.py"),
                 classifier=kind("implement"))
     assert first.status == "blocked" and first.branch
-    again = run("migrate the totals", git_repo, store, registry={}, adapters=[], task_id=first.task_id,
+    again = run("migrate the totals", git_repo, store, registry={}, task_id=first.task_id,
                 launcher=Script(bad(Failure.SPEC_BUG, "no such API")), classifier=kind("implement"))
     # The resume found the task wrong; what the run before it kept is still on its branch.
     assert again.status == "replan" and again.branch == first.branch
@@ -2343,21 +2010,6 @@ def test_a_passing_worker_that_names_a_security_problem_raises_an_alert_with_the
     assert "  ⚠ security: config/prod.env:3: api key [secret] exposed in the repo" in notice
     assert "sk-abcdefghijklmnop" not in notice
     assert not any("npm test" in line for line in notice.splitlines() if "⚠" in line)
-
-
-def test_an_index_failure_is_said_in_one_plan_not_in_every_one(git_repo, store, tmp_path):
-    adapter = _livespec(tmp_path, popen=lambda argv, **kw: pytest.fail("no refresh while it still fails"))
-    adapter._remember_failure(git_repo, "Workspace directory not found: /old")
-    said = []
-    for _ in range(3):
-        report = run("where is parse_amount", git_repo, store, Options(), registry={}, launcher=Script(ok()),
-                     classifier=kind("explore"), adapters=[adapter])
-        said.append(any("its last index here failed" in r for r in report.plan.reasons))
-    assert said == [True, False, False]
-    # A dry run shows it every time, and marks nothing.
-    report = run("where is parse_amount", git_repo, store, Options(dry_run=True), registry={},
-                 classifier=kind("explore"), adapters=[adapter])
-    assert any("its last index here failed" in r for r in report.plan.reasons)
 
 
 def test_a_task_of_several_pieces_that_outgrows_its_turns_stops_for_a_split_with_its_work_kept(
@@ -2481,13 +2133,13 @@ def test_a_task_its_surfaces_kept_from_the_cause_offers_a_resume_with_them_widen
 
 
 def test_lines_a_repository_hears_on_every_task_are_said_once_a_day(git_repo, store):
-    lines = ["engram: absent", "CI also runs: e2e (playwright)", "risk medium: payments"]
+    lines = ["CI: lint", "CI also runs: e2e (playwright)", "risk medium: payments"]
     assert orchestrate.said_today(store, "r", lines, today="2026-10-24") == frozenset()
-    assert orchestrate.said_today(store, "r", lines, today="2026-10-24") == {"engram: absent",
+    assert orchestrate.said_today(store, "r", lines, today="2026-10-24") == {"CI: lint",
                                                                              "CI also runs: e2e (playwright)"}
     assert orchestrate.said_today(store, "other", lines, today="2026-10-24") == frozenset()
     assert orchestrate.said_today(store, "r", lines, today="2026-10-25") == frozenset()
-    assert orchestrate.repeats("role ui: capability browser is not in your registry or an adopted neighbour here")
+    assert orchestrate.repeats("role ui: capability browser is not in your registry here; the workers run without it")
     # Every step of a workflow that reaches a sibling repository planned it again.
     assert orchestrate.repeats("this task spans 2 repositories (api, web): tracked apart, each keeps its own notes")
 
@@ -2582,50 +2234,6 @@ def test_a_given_kind_stays_when_the_request_or_its_source_chose_it(kind, text, 
     from locks.orchestrate import _caller_kind
 
     assert _caller_kind(Options(kind=kind, **options), text).kind == kind
-
-
-def test_the_kind_and_the_neighbours_indexes_are_found_side_by_side(git_repo, store, monkeypatch):
-    """Haiku's answer and an index built or refreshed each wait on a process, and neither needs the
-    other: a plan waits for the longer one, not for both (a real plan took 13.7 s, 4 + 9)."""
-    import threading
-    import time
-
-    from locks.adapters import ABSENT, Status
-
-    class Neighbour:
-        name = "slow"
-
-        def inspect(self, _repo):
-            return Status("slow", ABSENT)
-
-    seen: dict[str, int] = {}
-
-    spans: dict[str, tuple[float, float]] = {}
-
-    def indexing(adapter, status, repo_dir, options, say):
-        seen["index"] = threading.get_ident()
-        start = time.monotonic()
-        time.sleep(0.6)
-        spans["index"] = (start, time.monotonic())
-        return status, ["slow: indexed"]
-
-    def classifying(text):
-        seen["classify"] = threading.get_ident()
-        start = time.monotonic()
-        time.sleep(0.6)
-        spans["classify"] = (start, time.monotonic())
-        return Classification("implement", "medium", "rule", "test")
-
-    monkeypatch.setattr(planning, "_bring_current", indexing)
-    monkeypatch.setattr(planning, "adopted", lambda options, adapters: list(adapters or ()))
-    found = orchestrate.plan("Rename the helper in notes", git_repo, store, Options(), {}, classifier=classifying,
-                             adapters=[Neighbour()])
-    # The waits overlap, measured on themselves: wall time around plan() also counts the git work
-    # in the repo, and a loaded machine (pytest -n auto) pushed it past any fixed bound.
-    (index_start, index_end), (classify_start, classify_end) = spans["index"], spans["classify"]
-    assert index_start < classify_end and classify_start < index_end
-    assert seen["index"] != seen["classify"]
-    assert found.kind == "implement"
 
 
 @pytest.mark.parametrize("text,services,expected", [

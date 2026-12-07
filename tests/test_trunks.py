@@ -227,7 +227,7 @@ def test_feature_parallel_s_parts_fork_the_plan_s_session(git_repo, store: Store
 
     def runner(text, where, store, options, **kw):
         return run(text, where, store, options, registry={}, launcher=launch, classifier=kind("implement"),
-                   adapters=[], **kw)
+                   **kw)
 
     flow.work(store, runner=runner)
     plan, *parts = specs[:3]
@@ -245,7 +245,7 @@ def test_a_fix_forks_the_step_that_wrote_the_change_on_its_model_only(tmp_path: 
                    {"id": "fix", "prompt": "f", "kind": "implement", "ledger": "fix", "trunk": "make",
                     "needs": ["ref"]})
     workflows.normalize(steps)  # accepted: the author goes on to fix its own change
-    for name in ("feature", "bugfix", "tracer-slice"):
+    for name in ("feature", "bugfix"):
         defn = json.loads((workflows.bundled_dir() / f"{name}.json").read_text(encoding="utf-8"))
         fix = next(s for s in defn["steps"] if s["id"] == "fix")
         assert fix["trunk"] in ("build", "repair")

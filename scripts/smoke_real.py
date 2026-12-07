@@ -101,7 +101,7 @@ class Env:
         self.folder, self.runner, self.locks = folder, runner, locks
         self.home = folder / "home"
         self.base_env = {**os.environ, "LOCKS_HOME": str(self.home), "LOCKS_AUTOWORK": "off",
-                         "LOCKS_LIVESPEC": "off", "LOCKS_NOTES": "off", "LOCKS_VERIFIER": "off",
+                         "LOCKS_NOTES": "off", "LOCKS_VERIFIER": "off",
                          "LOCKS_LATE_VERIFIER": "off", "LOCKS_TRACE": "off"}
 
     def repo(self, name: str, variant: str = "green") -> Path:

@@ -4,14 +4,13 @@ the interface change nothing will measure, and the CI jobs its check leaves out.
 checkout only: no model."""
 from __future__ import annotations
 
-import os
 import re
 import socket
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
 from locks import capabilities as caps
-from locks import ci, config, plugins
+from locks import ci
 from locks.reporting import Options
 
 #: Words that say a task needs a browser, or servers that keep running.
@@ -24,12 +23,14 @@ _BROWSE = re.compile(
     r"p[aá]gina|sitio|aplicaci[oó]n)|https?://\S+|localhost:\d+)", re.IGNORECASE)
 _SERVER = re.compile(r"(\bdev servers?\b|\blevanta\w*\b|\bstart (?:both |the )?(?:dev )?servers?\b|"
                      r"\bng serve\b|\bnpm (?:run )?(?:start|dev)\b|localhost:\d+)", re.IGNORECASE)
-_BROWSER_CAPS = ("browser", "playwright", "chrome", "puppeteer", "rastro")
+_BROWSER_CAPS = ("browser", "playwright", "chrome", "puppeteer")
+#: How the plan line that says an interface change goes unmeasured opens (`orchestrate._REPEATED`).
+UNMEASURED = "unmeasured: "
 
 
 def asks_to_browse(text: str, options: Options) -> bool:
     """Whether the task's own request asks to browse (`_BROWSE`), or it was sent with a --service:
-    the only ways rastro, a cheap headless browser, is handed (`Capability.on_request`)."""
+    the only ways a capability handed on request is handed (`Capability.on_request`)."""
     return bool(options.services) or bool(_BROWSE.search(_QUOTED.sub(" ", text)))
 #: A task that tells the worker to start its servers: it needs them, whatever its check, and
 #: its worker starts them itself.
@@ -107,7 +108,9 @@ def _unmet(text: str, registry: Mapping[str, caps.Capability], *, served: bool =
     check needs no server (lint, tests, a build) is not told to start one for a word in
     its text, a host and port it names as context included."""
     notes = []
-    if _BROWSER.search(text) and not any(k in name.lower() for name in registry for k in _BROWSER_CAPS):
+    # A capability handed on request (`on_request`) is one a task that asks to browse gets: a browser.
+    if _BROWSER.search(text) and not any(k in name.lower() for name in registry for k in _BROWSER_CAPS) \
+            and not any(c.on_request for c in registry.values()):
         driven = ci.browser(where, verify) if where is not None else None
         if driven:
             notes.append(f"the browser this task needs is driven headless: {driven}")
@@ -129,21 +132,14 @@ def _unmet(text: str, registry: Mapping[str, caps.Capability], *, served: bool =
 
 def _unmeasured(kind: str, paths: Sequence[str], registry: Mapping[str, caps.Capability]) -> str:
     """Said when a change to the interface will be checked with nothing that measures a rendered
-    page, and why: the `plugins` setting is off, or no such neighbour is installed. Empty when
-    the work is no UI or something that measures it is in the registry."""
+    page. Empty when the work is no UI or something that measures it is in the registry."""
     if kind != "ui" and not any(caps.matches(path, caps.UI_FILES) for path in paths):
         return ""
     if any(c.measures and c.touches for c in registry.values()):
         return ""
-    lacking = plugins.without_browser(os.environ) if config.enabled("plugins", os.environ) else []
-    why = ("the `plugins` setting is off (`locks config plugins on`)" if not config.enabled("plugins", os.environ)
-           else f"{', '.join(lacking)} is installed but this machine has no Chromium for it, so it is not "
-                f"handed (`{plugins.BROWSER_FIX}`, or `LAYOUT_INSPECTOR_CHROMIUM` naming one)" if lacking
-           else "the layout-inspector plugin is not installed and `layout-inspector-mcp` is not on PATH (install it: "
-                 "`claude plugin install layout-inspector@rixmerz`, then `playwright install chromium` in its "
-                 "environment, as its README says)")
-    return (f"layout-inspector: this change touches the interface and nothing in your registry measures a rendered "
-            f"page, so the independent check judges it by reading: {why}")
+    return (f"{UNMEASURED}this change touches the interface and nothing you installed measures a rendered "
+            "page, so the independent check judges it by reading (a tool that does joins as an extension: "
+            "`locks extensions add`)")
 
 
 def _beside_ci(repo_dir: Path, check: str, services: Sequence[str], quieted: Collection[str] = ()) -> list[str]:

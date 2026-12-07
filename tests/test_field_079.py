@@ -1,5 +1,5 @@
 """0.79.0: a resume a session's shell started outlives that shell, idle worktrees give back the
-disk their rebuilt folders hold, and `locks stats` sets livespec's tools offered beside called."""
+disk their rebuilt folders hold."""
 from __future__ import annotations
 
 import argparse

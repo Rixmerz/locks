@@ -10,16 +10,13 @@ from pathlib import Path
 from typing import Any
 
 from locks import behavior, cells, ci, config, launch, runtime
-from locks import capabilities as caps
 from locks import criteria as criteria_mod
 from locks import critique as critique_mod
 from locks import evidence as evidence_mod
 from locks import findings as findings_mod
 from locks import read_handoff as read_handoff_mod
-from locks import specs as specs_mod
 from locks import surfaces as surfaces_mod
 from locks.escalate import Attempt
-from locks.reporting import Plan
 from locks.store import Store, home
 from locks.text import clip
 
@@ -211,9 +208,9 @@ def brief(
 
 
 def _reshape_prompt(attempts: Sequence[Attempt], base: str | None = None) -> str:
-    """What a worker asked again on its own cell is told: write the spec its build owes, measure what
-    it was held to, read the diff of the change it reviewed (`base`, the commit it is against), rewrite
-    the parts a fresh reader could not carry out, or answer in the form it was given."""
+    """What a worker asked again on its own cell is told: measure what it was held to, read the diff
+    of the change it reviewed (`base`, the commit it is against), rewrite the parts a fresh reader
+    could not carry out, or answer in the form it was given."""
     if attempts and attempts[-1].shape.startswith(behavior.UNREAD_SHAPE):
         return behavior.UNREAD_PROMPT.format(base=base or "HEAD")
     if attempts and attempts[-1].shape.startswith(evidence_mod.SHAPE):
@@ -230,15 +227,14 @@ def _reshape_prompt(attempts: Sequence[Attempt], base: str | None = None) -> str
         return (f"Your last answer claimed a pass but gave no verdict for {left}. Your work stands: do not redo "
                 f"it. Answer again with exactly one result block that gives each of them in `verdicts` (its id, "
                 f"one of the words the task names, and what shows it), and every other row as before.")
-    return specs_mod.FIRST_PROMPT if attempts and attempts[-1].shape.startswith(specs_mod.FIRST_SHAPE) \
-        else launch.RESHAPE_PROMPT
+    return launch.RESHAPE_PROMPT
 
 
 def continuation_note(last: Attempt) -> str:
     """What a continued session is told failed its attempt, which its context does not
     hold: the independent check's blockers in a correction round (its work passed its
     own check), else the output that failed it."""
-    if last.shape.startswith((specs_mod.FIRST_SHAPE, evidence_mod.SHAPE, behavior.UNREAD_SHAPE,
+    if last.shape.startswith((evidence_mod.SHAPE, behavior.UNREAD_SHAPE,
                               critique_mod.SHAPE, launch.UNANSWERED_SHAPE, launch.VERDICTS_SHAPE)):
         return f"Why your last answer was held back: {last.shape}."
     if last.shape:
@@ -261,22 +257,3 @@ def failed_output(last: Attempt) -> str:
     if not last.evidence.strip():
         return ""
     return "The output that failed the last attempt, last lines:\n" + last.evidence.strip()[-1500:]
-
-
-def _equip(selection: caps.Selection, the_plan: Plan, repo_dir: Path, workdir: Path) -> caps.Selection:
-    """The registry's selection plus every adopted neighbour that is handed to workers, each with its
-    hint. livespec is not one: locks asks its index and briefs the answers (`Livespec.dossier`). A
-    registry entry of the same name wins: a person who configured it chose it."""
-    servers = dict(selection.servers)
-    hints = list(selection.hints)
-    names = list(selection.names)
-    for adapter, _ in the_plan.active:
-        if adapter.name == "livespec":
-            continue
-        server = adapter.server()
-        if server is None or adapter.name in servers:
-            continue
-        servers[adapter.name] = server
-        hints.append(f"{adapter.name}: {adapter.hint(the_plan.kind, repo_dir, workdir)}")
-        names.append(adapter.name)
-    return caps.Selection(servers, tuple(hints), tuple(names), selection.read_dirs)

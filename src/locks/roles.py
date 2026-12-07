@@ -9,7 +9,7 @@ carries, and whose body is its instructions:
     kinds: [debug-repro, debug-unclear]
     skills: [engineering-baseline, ponytail]
     on_demand: [python-rules, typescript-rules]
-    capabilities: [livespec]
+    capabilities: [graph]
     disallowed_tools: [WebSearch]
     ---
     Reproduce first. ...
@@ -32,7 +32,7 @@ and instructions, never a dial. So a role names no model, no effort and no
 tool to add. It may take tools away (`disallowed_tools`), name skills (their
 text goes into the worker's system prompt, `skills`, or is offered by path,
 `on_demand`) and name capabilities, which come from the person's registry
-and adopted neighbours only: a capability that is not there is not there.
+only: a capability that is not there is not there.
 
 `extends` builds one role on another: a field the child gives replaces the
 parent's, and the child's body follows the parent's unless it says

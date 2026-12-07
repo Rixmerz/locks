@@ -15,18 +15,6 @@
     "workers"
   ],
   "userConfig": {
-    "livespec": {
-      "type": "boolean",
-      "title": "livespec code index",
-      "description": "Use livespec throughout the flow: index the repository, route on what the index shows, brief every worker with a code map, give workers livespec's tools, and report what a change touched. On by default; runs the pinned release through uvx when livespec is not installed.",
-      "default": true
-    },
-    "livespec_wait": {
-      "type": "number",
-      "title": "Seconds to wait for livespec's index",
-      "description": "Before a worker starts, locks indexes or refreshes the repository's livespec index (incrementally) and waits this long for it, so the worker orients by specs and symbols instead of opening files. Past it the task starts without the index and says so; the index keeps building for the next one. 0 never waits.",
-      "default": 120
-    },
     "predict": {
       "type": "boolean",
       "title": "Predict a first try that would fail",
@@ -81,12 +69,6 @@
       "description": "A branch locks kept for a task (locks/task-N) is deleted once its work landed: merged into another branch, squash-merged (HEAD holds every file it changed), or holding only tool artifacts. Never one checked out or one a stopped task may resume from; its tip stays on the task's events. Off: branches stay until you delete them.",
       "default": true
     },
-    "plugins": {
-      "type": "boolean",
-      "title": "Hand workers the neighbours you installed",
-      "description": "Workers get the MCP servers of layout-inspector and rastro when you have them installed as Claude Code plugins (or on PATH), each with its own skill: layout-inspector for UI work, rastro for tests, run behind a guard that keeps writes on localhost and refuses browser profiles and saved routines. Off: only your capabilities.json reaches workers.",
-      "default": true
-    },
     "verifier": {
       "type": "boolean",
       "title": "Independent verifier",
@@ -108,7 +90,7 @@
     "evidence": {
       "type": "boolean",
       "title": "Hold workers to what their tools measure",
-      "description": "A worker handed layout-inspector for a change to rendered UI, or rastro, must show a call of that tool that went through before its pass counts, read from locks' log of its calls, never from its words: the first time it goes back to the same worker, the second it waits on the orchestrator with its work kept. Each repository tries it in turns with free work and keeps it only where the passes it held drew fewer blockers from the independent check. Off: the tools stay a hint.",
+      "description": "A worker handed a tool your extension says is owed (its `evidence`) must show a call of that tool that went through before its pass counts, read from locks' log of its calls, never from its words: the first time it goes back to the same worker, the second it waits on the orchestrator with its work kept. Each repository tries it in turns with free work and keeps it only where the passes it held drew fewer blockers from the independent check. Off: the tools stay a hint.",
       "default": true
     },
     "race": {
@@ -186,19 +168,7 @@
     "ui_check": {
       "type": "boolean",
       "title": "Check rendered UI rendered",
-      "description": "A change that renders UI is checked by the independent verifier every time, and that check renders and measures it: overflow and overlap at phone and desktop widths, spacing and tokens of the project's design system, contrast, the states it reaches, keyboard focus and composition, with layout-inspector where it is installed. A worker of UI work is told the same. Slower, since the verifier runs on every such change. Off: UI changes are checked by their risk only.",
-      "default": true
-    },
-    "specs": {
-      "type": "boolean",
-      "title": "Keep a repository's OpenSpec specs alive",
-      "description": "In a repository with an openspec/ folder, a writing worker is told that a change in behaviour updates the spec that describes it in the same work, and how far the specs are behind the code. An ending whose change touched no spec, where the specs are five or more code commits behind, says so and offers the task that brings them up to date; nothing is started. Off: specs are only read.",
-      "default": true
-    },
-    "tracer": {
-      "type": "boolean",
-      "title": "Carry the TRACER method into the work",
-      "description": "In a repository with a docs/tracer/ folder, a writing worker reads its audience profiles, identity, component floors, anti-pattern catalogue and the critical flows its request names before any code, and the independent check holds the change to those flows' CORRECT lines and the catalogue. Off: the folder is a folder like any other.",
+      "description": "A change that renders UI is checked by the independent verifier every time, and that check renders and measures it: overflow and overlap at phone and desktop widths, spacing and tokens of the project's design system, contrast, the states it reaches, keyboard focus and composition, with a measuring tool where one is handed. A worker of UI work is told the same. Slower, since the verifier runs on every such change. Off: UI changes are checked by their risk only.",
       "default": true
     },
     "role_trials": {
@@ -243,22 +213,10 @@
       "description": "A habit the review worker proposes is installed by locks once its own check passes: one simple command that runs the habit's program, passes on clean code at HEAD in a temporary worktree, finishes within 30 s and writes nothing. The ending says what was installed and the line that removes it; a habit that fails three times in a row, or keeps running past 60 s, turns itself off. Off: the session asks you before each install.",
       "default": true
     },
-    "engram": {
-      "type": "boolean",
-      "title": "Read the team's engram memory",
-      "description": "When an engram server runs (its session hook starts one, or `engram serve`), locks searches the task's words in the project engram resolves for the checkout and puts the hits in the brief, and hands workers engram's MCP server read-only: saves, updates and deletes are refused by a guard, and every call stays in this project. locks never opens engram's database itself. Off (the default): nothing of engram is probed, read, briefed or handed.",
-      "default": false
-    },
-    "engram_write": {
-      "type": "boolean",
-      "title": "Save what workers learned in engram",
-      "description": "What a passing worker learned (the facts locks keeps in its own notes: never a secret, never a failed attempt's, never text marked <private>) is also saved in engram as learning observations of the project, one session per task, so your team's agents find it. Off by default: it writes to a store that is not locks'.",
-      "default": false
-    },
     "trace": {
       "type": "boolean",
       "title": "Trace sessions for observability",
-      "description": "Keep a tagged copy of every session in the locks home (traces/<session>.jsonl): every hook event, every tool call with its input and output, the context locks injected, and every event locks recorded on its tasks (the livespec index, the notes a brief recalled, each attempt's tokens), plus the session's transcript when a turn ends. Read it with locks trace or the insight skill. Off by default: it keeps arguments and outputs (secrets masked) and grows with every call.",
+      "description": "Keep a tagged copy of every session in the locks home (traces/<session>.jsonl): every hook event, every tool call with its input and output, the context locks injected, and every event locks recorded on its tasks (the notes a brief recalled, each attempt's tokens), plus the session's transcript when a turn ends. Read it with locks trace or the insight skill. Off by default: it keeps arguments and outputs (secrets masked) and grows with every call.",
       "default": false
     },
     "notes_fork": {
@@ -290,18 +248,6 @@
       "title": "Workers at once",
       "description": "The most workers this machine runs at once, every repository's together. auto: no ceiling; locks starts at what the machine can hold (its CPUs, free memory and free disk), adds one when work waits and the last tasks ended with no limit, and halves on a rate limit, an overloaded API, a worker the machine starved, or low memory or disk. A number: your ceiling, and the level still adapts under it. Each repository with work is reserved its share, and lends what it does not use. Cost never moves it.",
       "default": "auto"
-    },
-    "dossier": {
-      "type": "boolean",
-      "title": "Put livespec's answers in a worker's brief",
-      "description": "Off by default: its trial found reading tasks passing 8 of 13 first tries with them against 11 of 12 without, and writing passes taking a median 719 s against 389 s. locks still reads the index for itself (the plan, the independent check, the impact lines). On: the briefs carry them again, tried per repository when the trial setting is on.",
-      "default": false
-    },
-    "dossier_trial": {
-      "type": "boolean",
-      "title": "Try livespec's answers in a brief against their absence",
-      "description": "Where a repository has a livespec index, locks asks it and puts the answers in a worker's brief. Each repository tries that in turns against a brief without them, for reading and for writing work apart, and keeps them only where the briefs that carried them passed their first tries no less often and no slower. Off: the answers are always briefed.",
-      "default": true
     },
     "read_handoff": {
       "type": "boolean",

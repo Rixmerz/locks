@@ -15,16 +15,14 @@ runs are in `locks stats`.
 | `panel` | a change that touches correctness, security, speed and tests at once | four blind reviews (one lens each), refute, fix, re-check | $0.79 |
 | `design-review` | a design document before any code | four blind readings (one lens each), refute; no fix | $0.76 |
 | `drift` | whether a folder of documents still says what the code does | one read-only comparison | $0.01 |
-| `tracer-contract` | TRACER phase 0: the expectation contract and the audiences, drafted with every gap an open question | draft (docs only), the person's sign-off | draft step: $0.02, 67 s (haiku/medium) |
-| `tracer-spec` | TRACER phase 1, base round: requirements, capability map, critical flows, floors | write (docs only), flows, blind validation, refute, fix, re-check | not measured yet |
-| `tracer-empathy` | TRACER phase 1, empathy round: each capability read as its audience | read, propose, the person accepts, apply to the specs | not measured yet |
-| `tracer-design` | TRACER phase 1: the design base from documented systems, and the identity | propose, the person chooses, record | not measured yet |
-| `tracer-slices` | TRACER phase 1: the slice plan, skeleton first | plan, blind check, refute, fix, re-check | not measured yet |
-| `tracer-slice` | one vertical slice in a repository that keeps the TRACER method (`docs/tracer/`) | build, critical verify against the flow's CORRECT lines, refute, fix, re-check | $1.13, 221 s |
 
 A review chain costs nothing more when its review is clean: refute and fix run only on rows the
-review found. Since 0.106 the fix of `feature`, `bugfix` and `tracer-slice` may go on in the
+review found. Since 0.106 the fix of `feature` and `bugfix` may go on in the
 session of the worker that built the change (its `trunk`), on trial against a fresh worker.
 
 A single task with no review chain is `locks run "<request>"`: cheaper, checked by locks' own
 check and, where the risk calls for it, the independent verifier.
+
+The six TRACER templates (`tracer-contract`, `tracer-spec`, `tracer-empathy`, `tracer-design`,
+`tracer-slices`, `tracer-slice`) are no longer bundled: they are examples in
+`docs/extensions/tracer/`, installed one by one with `locks workflow save docs/extensions/tracer/<file>.json`.

@@ -6,7 +6,7 @@ reads, except where marked as the person's opt-in.
 ## The trace (`trace`, off by default)
 
 `traces/<session>.jsonl` in the locks home holds every hook event (`hook:<Event>`), every tool call
-with its input and output (`tool:<name>`; `livespec_tool` marks livespec's tools), the context a
+with its input and output (`tool:<name>`), the context a
 hook injected (`inject:<Event>`) and every event locks recorded on the session's tasks
 (`locks:<event>`). The session's transcript is copied beside it at each Stop. Secrets are masked.
 Read it with `locks trace`, or audit it with the `insight` skill.

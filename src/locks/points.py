@@ -3,8 +3,7 @@
 Two readings, never by a model. The **estimate** is made when the task is
 planned, from what the plan already knows: how many criteria the request lists,
 its kind, its risk tier and the areas that raised it, the files and surfaces it
-names, how many symbols livespec says it reaches (when the index is readable),
-and its length, the weakest signal. The **realized** size is read when it ends,
+names, and its length, the weakest signal. The **realized** size is read when it ends,
 from what git and the attempts measured: files and lines changed, turns, wall
 time, attempts. Both are on the same scale, so the two can be compared.
 
@@ -31,7 +30,6 @@ STARTS = (0, 1, 2, 3, 5, 7)
 #: (at or above, weight) for each signal of the estimate.
 CRITERIA_WEIGHTS = ((2, 1), (4, 2), (7, 3))
 NAMED_WEIGHTS = ((3, 1), (6, 2))
-REACHED_WEIGHTS = ((5, 1), (20, 2))
 #: The kinds whose work is larger than their words: everything else weighs nothing for its kind.
 KIND_WEIGHTS = {"feature": 1, "debug-unclear": 1, "review-critical": 1, "plan": 1, "frontier": 2}
 #: The areas of risk counted, one weight each: a third says no more than two did.
@@ -120,9 +118,8 @@ def sweeping(text: str) -> str | None:
 
 
 def estimate(*, criteria: int, kind: str, tier: str, areas: Sequence[tuple[str, str]], named: int,
-             reached: int | None, chars: int, sweep: str | None = None) -> Score:
-    """A task's size before the work, from the plan's signals. `reached` is None when no
-    readable index said it: then it says nothing, rather than zero."""
+             chars: int, sweep: str | None = None) -> Score:
+    """A task's size before the work, from the plan's signals."""
     weight, reasons = 0, []
 
     def add(value: int, reason: str) -> None:
@@ -137,7 +134,6 @@ def estimate(*, criteria: int, kind: str, tier: str, areas: Sequence[tuple[str, 
     add(1 if tier == "high" else 0, "risk high")
     add(KIND_WEIGHTS.get(kind, 0), f"kind {kind}")
     add(_weight(named, NAMED_WEIGHTS), f"names {named} files")
-    add(_weight(reached or 0, REACHED_WEIGHTS), f"reaches {reached} symbols")
     add(1 if chars >= LONG_CHARS else 0, f"long request ({chars} chars)")
     add(SWEEPING_WEIGHT if sweep else 0, f"asks for it everywhere ({sweep!r})")
     return Score(on_scale(weight), tuple(reasons))
@@ -149,13 +145,13 @@ def named(text: str, surfaces: Sequence[str] = ()) -> list[str]:
 
 
 def of_request(text: str, kind: str, risk: risk_mod.Risk, *, surfaces: Sequence[str] = (),
-               reached: int | None = None, where: str | Path | None = None) -> Score:
+               where: str | Path | None = None) -> Score:
     """The estimate a plan makes of its request. With `where`, the work directory, the items of a
     document section the request points to count as its criteria (`pointed.section`, #200)."""
     own = len(criteria_mod.items(text))
     found = pointed.section(text, where) if where is not None and own < 2 else None
     score = estimate(criteria=len(found.items) if found else own, kind=kind, tier=risk.tier,
-                     areas=risk_mod.areas(risk), named=len(named(text, surfaces)), reached=reached,
+                     areas=risk_mod.areas(risk), named=len(named(text, surfaces)),
                      chars=len(text), sweep=sweeping(text))
     if found and score.reasons and score.reasons[0] == f"{len(found.items)} criteria":
         score = Score(score.points, (found.line(), *score.reasons[1:]))

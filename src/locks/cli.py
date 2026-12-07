@@ -2668,7 +2668,10 @@ def cmd_extract_notes(args: argparse.Namespace) -> int:
     trace.action(os.environ, args.session, "notes_filed", repo=key, fork=side,
                  notes=[{"id": f["id"], "new": bool(f["new"]), "topic": f["topic"]} for f in filed])
     for f in filed:
-        print(f"{'kept' if f['new'] else 'already known'} #{f['id']} [{f['topic']}] {f['title']}")
+        if f["id"] is None:
+            print(f"not filed: {f['title']} ({f['unplaced']})")
+        else:
+            print(f"{'kept' if f['new'] else 'already known'} #{f['id']} [{f['topic']}] {f['title']}")
     return 0
 
 

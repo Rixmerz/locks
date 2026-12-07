@@ -1038,7 +1038,8 @@ EXTRACT_PROMPT = (
     "of the listed), title (three to eight words), duplicate_of (the id of an existing note that already says "
     "it, else null), links to existing notes (depends_on, explains, replaces, contradicts, example_of), paths "
     "(only files the conversation itself names as what the fact is about; usually none) and new_topic (a short "
-    "name only when no topic fits). Never invent ids."
+    "name only when no topic fits). Never invent ids. Text locks or a plugin put in the session (its notices, "
+    "lines that start with `locks:`, hook feedback) is neither the person's word nor the project's: never keep it."
 )
 
 
@@ -1222,12 +1223,158 @@ def conversation(path: Path, offset: int) -> tuple[str, int]:
                 texts = []
             for text in texts:
                 text = _REMINDER.sub("", str(text)).strip()
-                if not text or _COMMAND.match(text):
+                if not text or _COMMAND.match(text) or (role == "user" and _injected(text)):
                     continue
                 said.append(f"{'Person' if role == 'user' else 'Agent'}: {text[:MESSAGE_CHARS]}")
     except OSError:
         return "", offset
     return "\n\n".join(said)[-TRANSCRIPT_CHARS:], end
+
+
+def _injected(text: str) -> bool:
+    """A user message locks or a plugin put in the session (an endings notice, a plugin's message,
+    hook feedback, a compaction notice): not the person's words, whatever it says."""
+    from locks.compaction import NOTICE_RE
+    from locks.hooks import _PLUGIN_SENT
+
+    first = text.removeprefix("Stop hook feedback:").lstrip()
+    return first.startswith("locks:") or bool(_PLUGIN_SENT.match(first) or NOTICE_RE.match(first))
+
+
+#: A shell call that moves into a directory or runs git in one: where a session ran commands.
+_CD = re.compile(r"(?:^|[;&|(]|\s)(?:cd|pushd)\s+([^\s;&|)]+)|\bgit\s+-C\s+([^\s;&|)]+)")
+#: A path in a fact's words that can lie outside the session's checkout: absolute, home or upward.
+_FAR_PATH = re.compile(r"(?<![\w./~-])(?:~/|\.\./|/)[\w./~-]+")
+#: A repository is named by its folder's name as a word only from this length on.
+# ponytail: a repository named like a short common word ("api", "web") is never named by its words, only by
+# a path; one with a longer common name ("notes") can still pull a fact; a stop-word list is the upgrade.
+REPO_NAME_MIN = 5
+
+
+def _dir_of(target: Path) -> Path | None:
+    for here in (target, *target.parents):
+        if here.is_dir():
+            return here
+    return None
+
+
+def _checkout(where: Path, found: dict[str, Path]) -> None:
+    here = _dir_of(where)
+    top = repo.toplevel(here) if here is not None else None
+    if top is None or top in (Path.home(), Path("/")):
+        return  # no checkout, or the home directory's: no project
+    key = repo.key(top)
+    if key is not None:
+        found.setdefault(key, top)
+
+
+def _targets(entry: Mapping[str, Any]) -> Iterable[str]:
+    content = (entry.get("message") or {}).get("content") if entry.get("type") == "assistant" else None
+    for block in content if isinstance(content, list) else ():
+        args = block.get("input") if isinstance(block, dict) and block.get("type") == "tool_use" else None
+        if not isinstance(args, dict):
+            continue
+        for name in ("file_path", "notebook_path", "path"):
+            if isinstance(args.get(name), str) and args[name]:
+                yield args[name]
+        if isinstance(args.get("command"), str):
+            yield from (a or b for a, b in _CD.findall(args["command"]))
+
+
+def checkouts(path: Path, cwd: Path) -> dict[str, Path]:
+    """The checkouts a session worked in, by project key: the directories its records ran in,
+    the ones its commands moved into (`cd`, `git -C`) and the files its tools named."""
+    from locks.usage import _records
+
+    dirs: set[Path] = set()
+    try:
+        for _position, entry in _records(path, 0):
+            if not isinstance(entry, dict):
+                continue
+            here = Path(entry["cwd"]) if isinstance(entry.get("cwd"), str) else cwd
+            dirs.add(here)
+            for target in _targets(entry):
+                where = (here / Path(target).expanduser()).resolve()
+                dirs.add(where if where.is_dir() else where.parent)
+    except OSError:
+        pass
+    found: dict[str, Path] = {}
+    for where in sorted(dirs):
+        if not any(where.is_relative_to(top) for top in found.values()):
+            _checkout(where, found)
+    return found
+
+
+def _names_repo(fact: str, key: str, top: Path) -> bool:
+    home_form = f"~/{top.relative_to(Path.home())}" if top.is_relative_to(Path.home()) else None
+    if str(top) in fact or (home_form and home_form in fact):
+        return True
+    names = {top.name, key.rstrip("/").rsplit("/", 1)[-1]}
+    return any(len(n) >= REPO_NAME_MIN and re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", fact, re.IGNORECASE)
+               for n in names)
+
+
+def place(fact: str, project: str, repo_dir: Path | None, seen: Mapping[str, Path]) -> tuple[str, Path | None] | None:
+    """The project a session's fact is about: the session's own unless its words or paths name
+    another checkout (one the session worked in, or a path under one); None when they name
+    several, or another beside its own, so it cannot be placed."""
+    if repo_dir is None:
+        return project, repo_dir
+    own = repo.toplevel(repo_dir) or repo_dir
+    others = dict(seen)
+    for token in _FAR_PATH.findall(fact):
+        _checkout((own / Path(token).expanduser()).resolve(), others)
+    others.pop(project, None)
+    named = {k: t for k, t in others.items() if t != own and _names_repo(fact, k, t)}
+    if not named:
+        return project, repo_dir
+    if len(named) == 1 and not _names_repo(fact, project, own):
+        return next(iter(named.items()))
+    return None
+
+
+def _names_file(fact: str, path: str, top: Path, symbol_paths: set[str]) -> bool:
+    """A fact names a file by its path, its file name, or a symbol it holds (the index's, else
+    a code-like word of the fact found in the file as a whole word)."""
+    if path in fact or Path(path).name in fact or path in symbol_paths:
+        return True
+    from locks.adapters.livespec import _IDENT, _looks_like_code
+
+    names = {t.rsplit(".", 1)[-1] for t in _IDENT.findall(fact) if _looks_like_code(t)}
+    names = {n for n in names if len(n) >= 4 and _looks_like_code(n)}
+    if not names or not (top / path).is_file():
+        return False
+    try:
+        held = (top / path).read_text(encoding="utf-8", errors="replace")[:200_000]
+    except OSError:
+        return False
+    return any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", held) for n in names)
+
+
+def _file_said(store: Store, project: str, fact: str, entry: Mapping[str, Any], names: Sequence[str],
+               known: set[int], *, session_id: str, repo_dir: Path | None, seen: Mapping[str, Path],
+               symbols_of: Symbols | None) -> dict | None:
+    """One fact a session established, filed under the project it is about, anchored only to
+    the files it names."""
+    placed = place(fact, project, repo_dir, seen)
+    if placed is None:
+        return {"id": None, "new": False, "topic": entry.get("topic"), "title": entry.get("title") or fact,
+                "unplaced": "it names more than one repository"}
+    target, where = placed
+    if target != project:
+        # Another project's note: its topics, none of this project's notes to link, its own index.
+        names, known = list(topics(store, target)), set()
+        symbols_of = livespec_symbols(where) if symbols_of is not None and where is not None else None
+        entry = {**entry, "duplicate_of": None, "links": []}
+    symbols = symbols_of(fact) if symbols_of else []
+    top = (repo.toplevel(where) or where) if where is not None else None
+    # A file the fact itself does not name is a guess, and a wrong anchor sends a right note to review.
+    held = {path for _name, path in symbols}
+    entry = {**entry, "paths": [p for p in entry.get("paths") or [] if isinstance(p, str) and p and top is not None
+                                and _names_file(fact, p, top, held)]}
+    return _file_one(store, target, fact, entry, names, known, author="session", source=f"session {session_id}",
+                     task_id=None, session_id=session_id, repo_dir=where, allowed_paths=None, commit=None,
+                     symbols_of=(lambda _fact: symbols) if symbols_of else None)
 
 
 def extract(
@@ -1240,8 +1387,9 @@ def extract(
     symbols_of: Callable[[str], list[tuple[str, str]]] | None = None,
     ask: Ask | None = None,
 ) -> list[dict]:
-    """Keep what a session established since the last extraction. The offset only
-    moves when Haiku answered: a failed call is tried again next time."""
+    """Keep what a session established since the last extraction, each fact under the project
+    it is about (`place`). The offset only moves when Haiku answered: a failed call is tried
+    again next time. A fact that cannot be placed comes back with `id` None and `unplaced`."""
     key = f"notes:{transcript}"
     text, end = conversation(transcript, store.transcript_offset(key))
     if len(text) < MIN_CONVERSATION:
@@ -1256,6 +1404,7 @@ def extract(
         return []
     store.set_transcript_offset(key, end)
     known = {int(n["id"]) for n in candidates}
+    seen = checkouts(transcript, repo_dir) if repo_dir is not None else {}
     filed = []
     for entry in (out.get("facts") or [])[:MAX_FACTS]:
         if not isinstance(entry, dict):
@@ -1263,13 +1412,8 @@ def extract(
         fact = clean_fact(str(entry.get("text") or ""))
         if fact is None:
             continue
-        # A file the conversation never names is a guess, and a wrong anchor
-        # sends a right note to review.
-        entry = {**entry, "paths": [p for p in entry.get("paths") or []
-                                    if isinstance(p, str) and p and (p in text or Path(p).name in text)]}
-        filed.append(_file_one(store, project, fact, entry, names, known, author="session",
-                               source=f"session {session_id}", task_id=None, session_id=session_id,
-                               repo_dir=repo_dir, allowed_paths=None, commit=None, symbols_of=symbols_of))
+        filed.append(_file_said(store, project, fact, entry, names, known, session_id=session_id,
+                                repo_dir=repo_dir, seen=seen, symbols_of=symbols_of))
     return [f for f in filed if f]
 
 

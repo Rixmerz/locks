@@ -109,3 +109,53 @@ def test_a_rule_no_check_showed_is_kept_as_a_fact(git_repo, store: Store, monkey
         classifier=kind("implement"), notes_ask=ask)
     assert notes.constraints(store, repo.key(git_repo)) == []
     assert asked and POLICY in asked[0]
+
+
+
+PITFALL = "Loyalty discounts stack with coupons only after the gift card lines are taken out of the subtotal"
+
+
+def _pitfall(store: Store, git_repo) -> int:
+    return notes.add(store, repo.key(git_repo), PITFALL, topic="code", author="person", filed_by="person",
+                     paths=["app.py"], repo_dir=git_repo)[0]
+
+
+def _block(prompt: str, header: str) -> str:
+    """The paragraph of a verifier brief that starts with `header`, empty when there is none."""
+    return next((part for part in prompt.split("\n\n") if part.startswith(header)), "")
+
+
+def test_the_verifier_gets_the_briefed_notes_as_pitfalls_and_the_constraints_still_as_rules(
+        git_repo, store: Store, monkeypatch):
+    monkeypatch.setenv("LOCKS_NOTES", "on")
+    monkeypatch.setenv("LOCKS_VERIFIER", "on")
+    # The check runs in this process, on every pass: neither late nor let through by sampling.
+    monkeypatch.setenv("LOCKS_LATE_VERIFIER", "off")
+    monkeypatch.setenv("LOCKS_TRUST", "off")
+    _rule(store, repo.key(git_repo))
+    fact = _pitfall(store, git_repo)
+    script = Script(ok(), ok(), write="app.py")
+    report = run("add a loyalty discount in app.py", git_repo, store, registry={}, launcher=script,
+                 classifier=kind("implement"), notes_ask=lambda *a, **kw: (None, 0.0, ""))
+    assert fact in store.last_event(report.task_id, "briefed")["data"][notes.BRIEFED]
+    checks = [s.prompt for s in script.specs if "Check this change" in s.prompt]
+    assert len(checks) == 1
+    pitfalls = _block(checks[0], "Known pitfalls here (not rules)")
+    rules = _block(checks[0], "Constraints this project keeps")
+    assert PITFALL in pitfalls
+    assert "is a finding, shown with the case that breaks it" in pitfalls
+    assert "never proof" in pitfalls
+    assert POLICY in rules
+    assert PITFALL not in rules
+
+
+def test_a_note_that_covers_the_change_asks_the_verifier_no_less(git_repo, store: Store):
+    note = notes.expand(store, [_pitfall(store, git_repo)])
+    _rule(store, repo.key(git_repo))
+    args = ("add a loyalty discount in app.py", "implement", git_repo, "abc", ["app.py"])
+    rules = notes.constraints(store, repo.key(git_repo))
+    without = verifier_brief(*args, why=["code with no test beside it"], rules=rules)
+    covered = verifier_brief(*args, why=["code with no test beside it"], rules=rules, pitfalls=note)
+    assert PITFALL in covered
+    assert [part for part in without.split("\n\n") if part not in covered] == []
+    assert len(covered) > len(without)

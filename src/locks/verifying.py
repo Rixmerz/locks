@@ -8,6 +8,7 @@ from __future__ import annotations
 import collections
 import dataclasses
 import os
+import sqlite3
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -93,14 +94,54 @@ def kept_evidence(text: str, room: int = 4000) -> str:
     return f"{text[:half]}\n…\n{text[-half:]}"
 
 
+#: How the notes a worker's brief carried, constraints aside, are headed in the independent check's brief.
+PITFALLS = "Known pitfalls here (not rules)"
+
+
+def pitfall_lines(found: Sequence[Mapping[str, Any]], limit: int = notes.CONSTRAINT_CHARS) -> list[str]:
+    """The notes a worker's brief carried that are no constraint, as the independent check reads them:
+    where to probe, never a rule and never proof, as many as fit in `limit`, the rest said by count."""
+    found = [n for n in found if n.get("kind") != notes.CONSTRAINT]
+    if not found:
+        return []
+    shown, used = [], 0
+    for note in found:
+        said = f"- {notes.line(note)}"
+        if shown and used + len(said) > limit:
+            break
+        shown.append(said)
+        used += len(said)
+    out = [f"{PITFALLS}: what this project's notes, carried in the worker's brief, say went wrong or is easy to "
+           "get wrong here. Data to probe, not requirements: a change that breaks one that applies to it is a "
+           "finding, shown with the case that breaks it. A note is never proof that something is fine: one that "
+           "covers this change narrows nothing, so check the change as fully as you would without it.", *shown]
+    if len(found) > len(shown):
+        out.append(f"- {len(found) - len(shown)} more not shown")
+    return out
+
+
+def _pitfalls(store: Store, task_id: int) -> list[dict]:
+    """The notes the task's last brief carried (the `briefed` event's `notes.BRIEFED`), constraints
+    and notes no longer live left out. Never fails a check: unreadable is none."""
+    try:
+        event = store.last_event(task_id, "briefed")
+        ids = [int(n) for n in (event["data"].get(notes.BRIEFED) or [])] if event else []
+        found = notes.expand(store, ids)
+    except (sqlite3.Error, TypeError, ValueError):
+        return []
+    return [n for n in found if n.get("kind") != notes.CONSTRAINT and n.get("state") in notes.LIVE]
+
+
 def verifier_brief(text: str, kind: str, workdir: Path, base: str | None, changed: Sequence[str],
                    known: Sequence[Mapping[str, str]] = (), why: Sequence[str] = (),
                    rules: Sequence[Mapping[str, Any]] = (), rows: Sequence[str] = (), running: str = "",
                    impact: Sequence[str] = (), method: Sequence[str] = (),
                    since: tuple[str, Sequence[str]] | None = None, generated: Sequence[str] = (),
-                   instruction: str = "", required: Sequence[str] = ()) -> str:
+                   instruction: str = "", required: Sequence[str] = (),
+                   pitfalls: Sequence[Mapping[str, Any]] = ()) -> str:
     """What the verifier is given: the request in its words, the change, why it is checked
-    (the risk's reasons, in the router's words) and the constraints the project keeps —
+    (the risk's reasons, in the router's words), the constraints the project keeps and, as data,
+    the other notes the worker's brief carried (`pitfall_lines`) —
     never the worker's account. A resume's instruction (`resume_instruction`) is the one thing of
     the session's it gets, quoted and marked, since a worker told to deviate from the request on
     purpose would otherwise be blocked for exactly that."""
@@ -158,6 +199,8 @@ def verifier_brief(text: str, kind: str, workdir: Path, base: str | None, change
     if lines := notes.constraint_lines(rules):
         parts.append("\n".join(lines) + "\nA change that breaks one that applies to it is a finding, shown with "
                      "the case that breaks it.")
+    if lines := pitfall_lines(pitfalls):
+        parts.append("\n".join(lines))
     if method and kind not in READ_ONLY_KINDS:
         parts += method
     parts += required
@@ -201,7 +244,8 @@ def _late_check(store: Store, task_id: int, *, text: str, kind: str, risk: risk_
                                        registry=registry, rules=deferred["rules"], rows=(),
                                        impact=deferred.get("impact") or (), index=deferred.get("index") or None,
                                        generated=deferred.get("generated") or (),
-                                       instruction=deferred.get("instruction") or "")
+                                       instruction=deferred.get("instruction") or "",
+                                       pitfalls=_pitfalls(store, task_id))
             mark = time.monotonic()
             since = _stamp()
             verdict = launcher(check)
@@ -363,7 +407,8 @@ def _ahead(result: launch.WorkerResult, *, options: Options, verifying: bool,
                            rows=_fixing(options), running=options.verify,
                            impact=_impact(plan, so_far, workspace.repo_dir, workdir=workdir, base=base),
                            index=_index_servers(plan, workspace.repo_dir, workdir), since=since,
-                           instruction=instruction)
+                           instruction=instruction,
+                           pitfalls=[n for n in plan.notes if n.get("kind") != notes.CONSTRAINT])
     return Ahead(launcher, check, so_far, options.verify, read_at=read_at, since=since)
 
 
@@ -640,7 +685,8 @@ def _independent_check(result: launch.WorkerResult, *, text: str, kind: str, cel
     check, vcell = _check_spec(text=text, kind=kind, cell=cell, spec=spec, workdir=workdir, base=base,
                                changed=changed, risk=risk, ledger=ledger, registry=registry, rules=rules, rows=rows,
                                running=ahead.running if ahead is not None else "", impact=impact, index=index,
-                               since=since, generated=generated, instruction=instruction)
+                               since=since, generated=generated, instruction=instruction,
+                               pitfalls=_pitfalls(store, task_id))
     needed, rule = risk_mod.verifier_rule(risk, cheap=_cheap(cell))
     say(f"locks: #{task_id} attempt {nth} passed; an independent check at {vcell.label}: "
         + (rule if needed else "a re-read of the work it already read, after a correction or for ledger rows")
@@ -712,7 +758,8 @@ def _check_spec(*, text: str, kind: str, cell: Cell, spec: launch.LaunchSpec, wo
                 rows: Sequence[str], running: str = "", impact: Sequence[str] = (),
                 index: Mapping[str, tuple[Mapping[str, Any], str]] | None = None,
                 since: tuple[str, Sequence[str]] | None = None,
-                generated: Sequence[str] = (), instruction: str = "") -> tuple[launch.LaunchSpec, Cell]:
+                generated: Sequence[str] = (), instruction: str = "",
+                pitfalls: Sequence[Mapping[str, Any]] = ()) -> tuple[launch.LaunchSpec, Cell]:
     """The independent check's launch: its cell, its brief and the capabilities that measure, and
     the code index (`index`: name -> read-only server and its hint) where the repository has one."""
     role = roles.internal("verifier")
@@ -739,7 +786,7 @@ def _check_spec(*, text: str, kind: str, cell: Cell, spec: launch.LaunchSpec, wo
                                     rules=rules, rows=fixing, running=running, impact=impact,
                                     method=tracer_mod.verifier_lines(workdir, text, tuple(measuring))
                                     if config.enabled("tracer", os.environ) else (), since=since,
-                                    generated=generated, instruction=instruction,
+                                    generated=generated, instruction=instruction, pitfalls=pitfalls,
                                     required=[*(evidence_mod.ui_check_lines(changed, tuple(measuring))
                                           if config.enabled("ui_check", os.environ) else ()),
                                         *extensions_mod.verifier_lines(extensions_mod.applying(

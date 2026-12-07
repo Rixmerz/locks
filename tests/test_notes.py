@@ -296,7 +296,7 @@ def test_a_session_s_conversation_is_read_once_without_tools_or_injected_context
 
     calls: list = []
     answer = {"facts": [
-        {"text": "Invoices are numbered per country; the sequence never resets (tax office rule)",
+        {"text": "Invoices are numbered per country in app.py; the sequence never resets (tax office rule)",
          "topic": "business", "title": "Invoice numbering", "duplicate_of": None, "links": [],
          "paths": ["app.py", "nope.py", "other.py"], "new_topic": None},
         {"text": "token ghp_abcdefghijklmnopqrstuvwxyz", "topic": "code", "title": "x", "duplicate_of": None,
@@ -323,6 +323,77 @@ def test_a_session_s_conversation_is_read_once_without_tools_or_injected_context
     _transcript(transcript, [_said("user", "Shipping is free above 50000 pesos, metro region only.")])
     notes.extract(store, key, "sess", transcript, ask=_ask({"facts": []}, calls))
     assert len(calls) == 4 and "ok thanks" in calls[-1]["question"] and "summary" not in calls[-1]["question"]
+
+
+def _checkout(where: Path, files: dict[str, str]) -> Path:
+    where.mkdir()
+    git(where, "init", "-q", "-b", "main")
+    for name, body in files.items():
+        (where / name).parent.mkdir(parents=True, exist_ok=True)
+        (where / name).write_text(body)
+    git(where, "add", "-A")
+    git(where, "commit", "-q", "-m", "init")
+    return where
+
+
+def _fact(text: str, paths: list[str] = (), topic: str = "code") -> dict:
+    return {"text": text, "topic": topic, "title": text[:30], "duplicate_of": None, "links": [],
+            "paths": list(paths), "new_topic": None}
+
+
+def test_a_fact_about_another_repository_is_filed_under_it(store: Store, tmp_path):
+    landing = _checkout(tmp_path / "landing", {"index.html": "<h1>hi</h1>\n"})
+    other = _checkout(tmp_path / "otherrepo", {"data/leads.csv": "name\n"})
+    transcript = tmp_path / "s.jsonl"
+    _transcript(transcript, [
+        _said("user", "Find prospects with the other project, it reads its leads from a csv file. " * 3,
+              cwd=str(landing)),
+        _said("assistant", [{"type": "tool_use", "name": "Bash",
+                             "input": {"command": "cd ../otherrepo && npm run prospects"}}], cwd=str(landing)),
+    ])
+    answer = {"facts": [
+        _fact("The otherrepo prospect search reads its leads from data/leads.csv", ["data/leads.csv"]),
+        _fact("The landing page index.html is served as is, with no build step", ["index.html"]),
+        _fact("otherrepo and landing share one deploy script"),
+    ]}
+    filed = notes.extract(store, _key(landing), "sess", transcript, repo_dir=landing, ask=_ask(answer))
+    there = store.get_note(filed[0]["id"])
+    assert there["project"] == _key(other) != _key(landing)
+    assert [a["path"] for a in store.note_anchors([there["id"]])] == ["data/leads.csv"]
+    assert store.get_note(filed[1]["id"])["project"] == _key(landing)
+    assert filed[2]["id"] is None and "more than one repository" in filed[2]["unplaced"]
+    assert len(filed) == 3
+
+
+def test_what_locks_put_in_the_session_is_never_the_person_s_fact(store: Store, git_repo, tmp_path):
+    notice = f"{hooks.ENDINGS_HEADER} {hooks.ENDINGS_SHORT}\n#12 [done] Build the page\n  passed at sonnet/high"
+    transcript = tmp_path / "s.jsonl"
+    _transcript(transcript, [
+        _said("user", "The locks plugin sent a message:\n" + notice),
+        _said("user", "Stop hook feedback:\n" + notice),
+        _said("user", "Invoices are numbered per country in app.py and the sequence never resets. " * 3),
+    ])
+    rule = "merged only on the person's word"
+
+    def ask(system, schema, question, **kw):  # a model that keeps whatever the notice says
+        facts = [_fact("Merge locks branches only on the founder's word", topic="conventions")]
+        return {"facts": facts if rule in question else []}, 0.0, ""
+
+    assert rule not in notes.conversation(transcript, 0)[0]
+    assert notes.extract(store, _key(git_repo), "sess", transcript, repo_dir=git_repo, ask=ask) == []
+
+
+def test_an_anchor_is_kept_only_where_the_fact_names_the_file_or_a_symbol_in_it(store: Store, tmp_path):
+    site = _checkout(tmp_path / "site", {"lib/whatsapp.ts": "export function sendWhatsapp(text: string) {}\n",
+                                         "data/pricing.ts": "export const PRICE_TABLE = { basic: 49 }\n"})
+    transcript = tmp_path / "s.jsonl"
+    _transcript(transcript, [_said("user", "The price goes out in lib/whatsapp.ts messages and lives in "
+                                           "data/pricing.ts; the basic plan is 49 USD a month. " * 2)])
+    both = ["lib/whatsapp.ts", "data/pricing.ts"]
+    answer = {"facts": [_fact("The basic plan costs 49 USD a month, set in data/pricing.ts", both, "business"),
+                        _fact("PRICE_TABLE holds the price of every plan", both)]}
+    filed = notes.extract(store, _key(site), "sess", transcript, repo_dir=site, ask=_ask(answer))
+    assert [[a["path"] for a in store.note_anchors([f["id"]])] for f in filed] == [["data/pricing.ts"]] * 2
 
 
 # --- the command line -----------------------------------------------------------------
